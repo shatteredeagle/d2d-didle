@@ -861,6 +861,13 @@ auto Fight::hurt_side(std::span<Foe> side, std::uint32_t now_ms) -> void {
         else if (!died && (foe.hits > 0 || foe.soft_hits > 0) && actor->pmode != kModeGH && actor->pmode != kModeDT && actor->pmode != kModeDD) play_player_hit(now_ms);
     }
 
+auto Fight::debug_blow(int damage, bool merc, std::uint32_t now_ms) -> void {
+        std::array<Foe, 2> foes{ player_foe(now_ms), merc_foe(now_ms) };
+        foes[merc ? 1 : 0].take({ .hit = true, .damage = damage, .physical = damage });
+        hurt_side(std::span(foes), now_ms);
+        if (!merc && !dead() && actor->pmode != kModeGH) set_pmode(kModeGH, now_ms);
+    }
+
 auto Fight::monster_auras(std::vector<Foe>& foes, std::uint32_t now_ms) -> void {
         for (auto& monster : monsters) monster.aura_dmg = monster.aura_th = monster.aura_rate = 0;
         for (auto& aura_monster : monsters) {
