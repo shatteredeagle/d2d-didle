@@ -295,6 +295,7 @@ target_sources(d2d PRIVATE
     devctl/debug.cpp
     devctl/debug_fight.cpp
     devctl/debug_hero.cpp
+    devctl/debug_lab.cpp
     devctl/debug_level.cpp
     devctl/debug_net.cpp
     frontend.cpp
@@ -306,6 +307,7 @@ target_sources(d2d PRIVATE
     items.cpp
     load.cpp
     lobby.cpp
+    lockstep.cpp
     main.cpp
     netgame.cpp
     panels.cpp
