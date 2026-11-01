@@ -33,7 +33,7 @@ int main() {
     items.push_back(charm);
 
     const d2d::game::GameData data;
-    const auto json = d2d::game::gear_stats_json(d2d::game::gear_props(data, items));
+    const auto json = d2d::game::gear_stats_json(d2d::game::worn_props(data, items));
     const char* want = "[{\"stat\":17,\"param\":0,\"sum\":60,\"n\":2},{\"stat\":18,\"param\":0,\"sum\":40,\"n\":1},"
                        "{\"stat\":22,\"param\":0,\"sum\":3,\"n\":1},{\"stat\":83,\"param\":1,\"sum\":2,\"n\":1},"
                        "{\"stat\":107,\"param\":36,\"sum\":3,\"n\":2},{\"stat\":107,\"param\":37,\"sum\":3,\"n\":1},"

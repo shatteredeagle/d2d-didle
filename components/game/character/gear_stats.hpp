@@ -25,7 +25,7 @@ inline bool gear_stat_wanted(int stat) {
 }
 
 // The props of everything that counts as worn (the filter of panel_stats).
-inline std::vector<d2d::d2s::ItemProp> gear_props(const GameData& game_data, const std::vector<d2d::d2s::Item>& items) {
+inline std::vector<d2d::d2s::ItemProp> worn_props(const GameData& game_data, const std::vector<d2d::d2s::Item>& items) {
     std::vector<d2d::d2s::ItemProp> all;
     auto add = [&](const std::vector<d2d::d2s::ItemProp>& props) { all.insert(all.end(), props.begin(), props.end()); };
     for (const auto& item : items) {

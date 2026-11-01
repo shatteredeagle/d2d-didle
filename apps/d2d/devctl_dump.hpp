@@ -87,7 +87,7 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                                panel.defense, panel.res[0], panel.res[1], panel.res[2], panel.res[3],
                                panel.res_cap[0], panel.res_cap[1], panel.res_cap[2], panel.res_cap[3]);
             for (std::size_t i = 0; i < stats.values.size(); ++i) out += (i ? "," : "") + std::to_string(stats.values[i]);
-            out += "],\"gear\":" + d2d::game::gear_stats_json(d2d::game::gear_props(*scene, character.items));
+            out += "],\"gear\":" + d2d::game::gear_stats_json(d2d::game::worn_props(*scene, character.items));
             // worn weapons: the base damage from weapons.txt (the two-hand range for two-handers)
             out += ",\"weapons\":[";
             bool first_weapon = true;
