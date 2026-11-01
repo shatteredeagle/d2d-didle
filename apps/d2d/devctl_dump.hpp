@@ -8,6 +8,8 @@
 #include "devctl/verbs.hpp"
 #include "lockstep.hpp"
 
+#include <gear_stats.hpp>
+
 #include <format>
 #include <set>
 #include <sstream>
@@ -85,6 +87,17 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                                panel.defense, panel.res[0], panel.res[1], panel.res[2], panel.res[3],
                                panel.res_cap[0], panel.res_cap[1], panel.res_cap[2], panel.res_cap[3]);
             for (std::size_t i = 0; i < stats.values.size(); ++i) out += (i ? "," : "") + std::to_string(stats.values[i]);
+            out += "],\"gear\":" + d2d::game::gear_stats_json(d2d::game::gear_props(*scene, character.items));
+            // worn weapons: the base damage from weapons.txt (the two-hand range for two-handers)
+            out += ",\"weapons\":[";
+            bool first_weapon = true;
+            for (const auto& item : character.items) {
+                if (item.location != d2d::d2s::item_location::kEquipped || item.slot < d2d::d2s::body_location::kFirst || item.slot > d2d::d2s::body_location::kLast) continue;
+                const auto base = scene->rules.item_base.find(item.code);
+                if (base == scene->rules.item_base.end() || base->second.maxdam <= 0) continue;
+                out += std::format("{}{{\"code\":{},\"slot\":{},\"mindam\":{},\"maxdam\":{}}}", first_weapon ? "" : ",", jstr(item.code), item.slot, base->second.mindam, base->second.maxdam);
+                first_weapon = false;
+            }
             out += "]}";
         }
         if (want.contains("skills")) {
