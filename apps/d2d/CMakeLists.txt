@@ -299,6 +299,7 @@ target_sources(d2d PRIVATE
     devctl/debug_level.cpp
     devctl/debug_missiles.cpp
     devctl/debug_net.cpp
+    devctl/debug_skills.cpp
     frontend.cpp
     gamemenu.cpp
     gamepad.cpp
