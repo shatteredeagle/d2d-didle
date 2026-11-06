@@ -61,7 +61,7 @@ if portal_ux:
         f.write("main 220\ns0 0\n")
 
 sock_path = os.path.join(tempfile.gettempdir(), f"d2d_pad_use_{os.getpid()}.sock")
-proc = subprocess.Popen([d2d, "--headless", *([] if portal_ux or seed_ux or keyboard_ux else ["--no-save"]), "--seed", "3", "--data", data, "--devctl", sock_path, "--start-screen", "charselect"],
+proc = subprocess.Popen([d2d, "--headless", *([] if portal_ux or seed_ux or keyboard_ux else ["--no-save"]), "--seed", "3", "--data", data, "--devctl", sock_path, "--lab-verbs", "--start-screen", "charselect"],
                         env=env)
 atexit.register(lambda: proc.poll() is None and proc.kill())
 
