@@ -12,9 +12,7 @@ d2d's icon and the launcher's banner, and where each file is used.
 
 ## Licence
 
-`d2d.svg` is the master. Goat skull & pentagram: **Designed by dgim-studio /
-Freepik**, used under the Freepik license (see `LEGAL.md`), not the GPL. The
-binary half is ours.
+ (embeds ), , , ,  and  are original pixel art made for d.idle (GPL-3.0-or-later, like the rest). The Steam art (/) and the wordmark font of  are older and still show the previous Freepik skull (dgim-studio / Freepik, Freepik license, see LEGAL.md); they are launcher/Steam art, not built into d2d.
 
 ## The files
 

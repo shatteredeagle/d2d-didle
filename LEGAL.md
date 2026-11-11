@@ -20,9 +20,8 @@ EU law it relies on. It is not legal advice.
   formats, rules, network messages. Test tools run functions of *your own*
   copy of the 1.14d `Game.exe` (with Unicorn) to check that our code behaves
   the same. Those tools load the program from your disk; they do not ship it.
-- **Two pieces of licensed artwork.** The app icon's goat skull and pentagram
-  (`assets/icon/`) are *Designed by dgim-studio / Freepik*, used under the
-  Freepik license, not the GPL. The binary "decompiling" half is ours.
+- **Two pieces of licensed artwork.** The d2d window icon is now original pixel art (GPL). Only the Steam library art (`assets/icon/steam-*`, launcher only, not built into d2d) still shows the goat skull and pentagram *Designed by dgim-studio / Freepik*, used under the
+  Freepik license, not the GPL.
   The banner's wordmark (`assets/icon/hero.svg`) is set in AvQest, a freeware
   font by GemFonts / Imitation Warehouse, converted to outlines.
 
