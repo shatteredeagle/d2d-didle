@@ -12,7 +12,7 @@ d2d's icon and the launcher's banner, and where each file is used.
 
 ## Licence
 
- (embeds ), , , ,  and  are original pixel art made for d.idle (GPL-3.0-or-later, like the rest). The Steam art (/) and the wordmark font of  are older and still show the previous Freepik skull (dgim-studio / Freepik, Freepik license, see LEGAL.md); they are launcher/Steam art, not built into d2d.
+`d2d.svg` (embeds `d2d.png`), `d2d.png`, `d2d.bmp`, `d2d.ico`, `d2d.icns` and `hero.png` are original pixel art made for d.idle (GPL-3.0-or-later, like the rest). The Steam art (`steam-*.png`/`.svg`) still shows the previous Freepik skull (dgim-studio / Freepik, Freepik license, see LEGAL.md); it is launcher/Steam art, not built into d2d.
 
 ## The files
 
