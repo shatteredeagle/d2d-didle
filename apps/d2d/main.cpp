@@ -51,6 +51,7 @@
 #include <lan.hpp>
 #include <log.hpp>
 #include <mpq.hpp>
+#include <framefeed.hpp>
 #include <palette.hpp>
 #include <screenshot.hpp>
 #ifdef D2D_WITH_SENTRY
@@ -66,6 +67,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -1984,6 +1986,10 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             SDL_RenderPresent(win.renderer);
             crash_frame.update(framebuffer);
         }
+        // A viewer's frame feed copies this drawn frame (never draws one of its own; see framefeed.hpp).
+        if (!d2d::lockstep::skip_draw())
+            d2d::screenshot::frame_feed().offer(framebuffer, std::uint32_t(fb_width(framebuffer)), kScreenHeight,
+                                                frame_count.load() + 1, now_ms);
         if (d2d::lockstep::clock().shot_fn && !d2d::lockstep::skip_draw()) {
             auto fn = std::move(d2d::lockstep::clock().shot_fn);
             d2d::lockstep::clock().shot_fn = nullptr;
@@ -2325,6 +2331,25 @@ int main(int argc, char** argv) {
             return std::string();
         }
         return shoot();
+    });
+    // framefeed PATH EVERY LEASE_MS: copy every EVERY-th drawn frame into the shared file PATH (framefeed.hpp) until
+    // LEASE_MS pass without a renewal; framefeed off stops. Like screenshot it only reads the framebuffer.
+    channel.on("framefeed", [&](const std::vector<std::string>& args) {
+        auto& feed = d2d::screenshot::frame_feed();
+        if (args.size() == 2 && args[1] == "off") {
+            feed.stop();
+            return std::string("ok\n");
+        }
+        const auto number = [](const std::string& text, std::uint32_t& out) {
+            const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), out);
+            return ec == std::errc() && end == text.data() + text.size();
+        };
+        std::uint32_t every = 0, lease = 0;
+        if (args.size() != 4 || !number(args[2], every) || !number(args[3], lease))
+            return std::string("err framefeed <abs path> <every 1..250> <lease ms 100..60000> | framefeed off\n");
+        if (const auto error = feed.start(fs::path(args[1]), every, lease); !error.empty())
+            return "err framefeed: " + error + "\n";
+        return "ok " + std::to_string(fb_width(framebuffer)) + " " + std::to_string(kScreenHeight) + "\n";
     });
     channel.on("quit", [&](const std::vector<std::string>&) {
         quit = true;
