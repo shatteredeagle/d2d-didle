@@ -39,6 +39,7 @@ Without `--lab-verbs` only the read-only `debug` sub-verbs answer: `players leve
 | verb                        | reply                  | notes                                                     |
 |-----------------------------|------------------------|-----------------------------------------------------------|
 | `screenshot <path>`         | `ok <bytes>`           | Writes current framebuffer to `<path>` as PNG. Relative paths land in `<user dir>/screenshots/` (e.g. `~/Library/Preferences/d2d/screenshots/`). |
+| `cursor off` / `cursor on`  | `ok`                   | Leaves the pointer sprite (and the item in hand, and the identify pointer) out of the drawn frame, or draws it again (default). Draw only: the mouse position, the held item, clicks and the game state are untouched. For a viewer that streams a bot's frames. Test: `tests/cursor_verb_d2d.py`. |
 | `info`                      | `w=… h=… frame=…\nok`  | Framebuffer dimensions + current frame counter.           |
 | `quit`                      | `ok`                   | Main loop exits after this pump completes.                |
 | `click <x> <y> [down\|up]`  | `ok`                   | Pushes real SDL motion + left down/up at window coords; handled next frame. `down` or `up` pushes only that one, to hold a press across frames. |

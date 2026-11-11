@@ -407,6 +407,7 @@ static std::string g_start_name;
 static bool        g_start_hardcore = false;
 static bool        g_start_classic = false;
 static bool        g_no_save = false;         // --no-save: nothing is written (scripted tests)
+static std::atomic<bool> g_cursor_off{false};   // the `cursor off` verb: frames are drawn without the pointer and the item in hand (a viewer's picture)
 static int         g_start_cam_x = -1;   // -1 = "use map center"
 static int         g_start_cam_y = -1;
 // A game's map seed (FUN_0052c280): a fixed one if given, else the save's
@@ -1938,7 +1939,10 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             // D2 plays the grab frames in between.
             const int cursor_dx = (fb_width(framebuffer) - int(kScreenWidth)) / 2;
             bool os_cursor = false;   // the OS shows the gauntlet this frame (hw_cursor.hpp)
-            if (screen == Screen::InGame && town.held && !town.use_item.placed()) {   // placed in an item panel: the hand (FUN_00468070(0))
+            if (g_cursor_off.load(std::memory_order_relaxed)) {
+                // `cursor off`: nothing is drawn here. The mouse position, the item in hand and every click work as
+                // before; only this blit into the frame is skipped, so the game's state does not change.
+            } else if (screen == Screen::InGame && town.held && !town.use_item.placed()) {   // placed in an item panel: the hand (FUN_00468070(0))
                 draw_held(framebuffer, *scene, *town.held, mouse.x + cursor_dx, mouse.y);
             } else if (screen == Screen::InGame && town.identify_with >= 0 && scene->cursor_buysell.frames_per_direction() > 0) {
                 // An identify pick: cursor state 6, buysell's frame = Books.txt
@@ -2350,6 +2354,15 @@ int main(int argc, char** argv) {
         if (const auto error = feed.start(fs::path(args[1]), every, lease); !error.empty())
             return "err framefeed: " + error + "\n";
         return "ok " + std::to_string(fb_width(framebuffer)) + " " + std::to_string(kScreenHeight) + "\n";
+    });
+    // cursor off | on: leave the pointer sprite (and the item in hand, and the identify pointer) out of the drawn frame,
+    // or draw it again. For a viewer that streams the frames of a bot: its pointer rests mid-screen and is only noise.
+    // Draw only: input, the held item and the game's state are untouched. Default on.
+    channel.on("cursor", [&](const std::vector<std::string>& args) {
+        if (args.size() != 2 || (args[1] != "on" && args[1] != "off"))
+            return std::string("err cursor on|off\n");
+        g_cursor_off.store(args[1] == "off", std::memory_order_relaxed);
+        return std::string("ok\n");
     });
     channel.on("quit", [&](const std::vector<std::string>&) {
         quit = true;
