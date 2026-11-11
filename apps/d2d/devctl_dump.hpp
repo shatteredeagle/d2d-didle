@@ -209,10 +209,32 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
             out += "}";
         }
         if (want.contains("merc")) {
+            // Patch P5 (merc gear): level, strength and dexterity from the hireling table (the merc's own, gear not added), the exp, the
+            // hireling row id (merc_type), the name id, and what it wears (character.merc_items, the d2s "jf" list, same row shape as the
+            // player's items with loc "merc"; slots 1 head, 3 torso, 4 right arm, 5 left arm). Additive: readers that know only
+            // present/code/x/y/life/dead keep working.
+            const auto ms = d2d::rules::merc_stats(scene->rules, header.merc_type, header.merc_exp);
+            std::string worn;
+            {
+                const auto wearer = d2d::game::wearer(*scene, character.character_class, character.items, character.stats);
+                bool first = true;
+                for (const auto& item : character.merc_items) {
+                    const auto size = d2d::rules::item_size(scene->rules, item.code);
+                    const auto lines = item_lines(*scene, item, ms.level, &wearer);
+                    worn += std::format("{}{{\"id\":{},\"code\":{},\"loc\":\"merc\",\"slot\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"quality\":{},\"ilvl\":{},\"sockets\":{},\"qty\":{},"
+                                        "\"dur\":[{},{}],\"unique\":{},\"set\":{},\"flags\":{{\"identified\":{},\"ethereal\":{},\"socketed\":{},\"runeword\":{}}},\"name\":{}}}",
+                                        first ? "" : ",", item.id, jstr(item.code), item.slot, item.column, item.row, size.first, size.second,
+                                        item.quality, item.ilvl, item.sockets, item.quantity, item.durability, item.max_durability, item.unique_id, item.set_id,
+                                        item.identified, item.ethereal, item.socketed, item.runeword, jstr(lines.empty() ? "" : lines.front().text));
+                    first = false;
+                }
+            }
+            const std::string extra = std::format("\"level\":{},\"str\":{},\"dex\":{},\"exp\":{},\"type\":{},\"name_id\":{},\"items\":[{}]",
+                                                  ms.level, ms.str, ms.dex, header.merc_exp, header.merc_type, header.merc_name, worn);
             if (town.merc && town.hero.merc_npc)
-                out += std::format(",\"merc\":{{\"present\":true,\"code\":{},\"x\":{:.2f},\"y\":{:.2f},\"life\":[{},{}],\"dead\":{}}}", jstr(town.hero.merc_npc->code),
-                                   town.merc->unit.x, town.merc->unit.y, town.merc->hit_points, town.merc->stats.hit_points, header.merc_dead);
-            else out += std::format(",\"merc\":{{\"present\":false,\"dead\":{}}}", header.merc_dead);
+                out += std::format(",\"merc\":{{\"present\":true,\"code\":{},\"x\":{:.2f},\"y\":{:.2f},\"life\":[{},{}],\"dead\":{},{}}}", jstr(town.hero.merc_npc->code),
+                                   town.merc->unit.x, town.merc->unit.y, town.merc->hit_points, town.merc->stats.hit_points, header.merc_dead, extra);
+            else out += std::format(",\"merc\":{{\"present\":false,\"dead\":{},{}}}", header.merc_dead, extra);
         }
         return out + "}\nok\n";
     });
