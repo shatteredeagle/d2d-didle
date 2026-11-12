@@ -184,6 +184,7 @@ int main() try {
             assert(mv(5205, panels::kInventory, 5, 2, false).error == "far");
             assert(mv(5201, 1, 2, 0, true).error == "overlap");                            // would cover the other axe
             assert(mv(5201, 1, 9, 3, true).error == "bounds");
+            { const auto a = mv(5202, panels::kStash, -1, -1, true); assert(a.error.empty() && a.to_col >= 0); }
             const auto to_stash = mv(5201, panels::kStash, 0, 3, true);
             assert(to_stash.error.empty() && to_stash.commands.size() == 2);
             run(world, to_stash);

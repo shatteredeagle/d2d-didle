@@ -54,8 +54,11 @@ class Session:
     def settle(self, want, tries=60):
         for _ in range(tries):
             rows = self.items()
-            if want(rows):
-                return rows
+            try:
+                if want(rows):
+                    return rows
+            except KeyError:                       # an item is in the hand for a moment: not listed
+                pass
             time.sleep(0.1)
         raise AssertionError(f"state never settled: {self.items()}")
 
@@ -111,11 +114,11 @@ try:
     r0 = verbs.cmd(f"item equip {hax[0]} 4")
     m0 = re.match(r"equip id=\d+ slot=4 displaced=(\d+) at=(\d+),(\d+)", r0)
     assert m0, r0
-    verbs.settle(lambda rows: rows[hax[0]][1] == 1 and rows[int(m0.group(1))][1] == 0)
+    verbs.settle(lambda rows: rows.get(hax[0], (0, 0))[1] == 1 and rows.get(int(m0.group(1)), (0, 9))[1] == 0)
     manual.cmd(f"cmd hand {mhax[0]}"); manual.cmd("cmd body 4")
     time.sleep(0.4)
     manual.cmd(f"cmd grid {m0.group(2)} {m0.group(3)}")
-    manual.settle(lambda rows: rows[mhax[0]][1] == 1 and rows[int(m0.group(1))][1] == 0)
+    manual.settle(lambda rows: rows.get(mhax[0], (0, 0))[1] == 1 and rows.get(int(m0.group(1)), (0, 9))[1] == 0)
     assert final_state(verbs.items()) == final_state(manual.items()), (verbs.items(), manual.items())
     r = verbs.cmd(f"item equip {hax[1]} 4")
     m = re.match(r"equip id=\d+ slot=4 displaced=(\d+) at=(\d+),(\d+)", r)

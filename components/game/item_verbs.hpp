@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -160,6 +161,12 @@ inline Plan plan_move(const GameData& game_data, int cls, bool expansion, const 
     const auto& layout = panel == panels::kInventory ? game_data.inv_layout[std::size_t(cls)] : panel == panels::kCube ? game_data.cube_layout
                        : game_data.stash_layout[expansion ? 1 : 0];
     const auto [width, height] = d2d::rules::item_size(game_data.rules, item->code);
+    if (col < 0 && row < 0) {                                  // -1 -1: the first free spot, the player's search order
+        std::vector<const d2d::d2s::Item*> placed;
+        for (const auto& x : items) if (&x != item && x.location == d2d::d2s::item_location::kStored && x.panel == panel) placed.push_back(&x);
+        std::tie(col, row) = d2d::rules::free_spot(game_data.rules, placed, layout.cols, layout.rows, width, height, true);
+        if (col < 0) return refuse("nospace", "no room there");
+    }
     if (col < 0 || row < 0 || col + width > layout.cols || row + height > layout.rows) return refuse("bounds", "outside the grid");
     if (panel == panels::kCube && item->code == "box") return refuse("place", "the cube cannot go in itself");
     auto work = items;
