@@ -165,6 +165,69 @@ int main() try {
             assert(iv::plan_unequip(*data, cls, items, hand, 5006).error == "cursor");
             assert(iv::plan_equip(*data, cls, items, world.actor->character.stats, hand, 5002, 0).error == "cursor");
         }
+
+        // Stage 2 verbs: move, identify, drop, gold. A clean slate again.
+        {
+            items.clear();
+            items.push_back(pack(5201, "hax", 0, 0));
+            items.push_back(pack(5202, "hax", 2, 0));
+            items.push_back(pack(5203, "hax", 4, 0, false));          // unidentified
+            items.push_back(pack(5204, "isc", 7, 0));                  // a Scroll of Identify
+            auto stashed = pack(5205, "cap", 0, 0); stashed.panel = d2d::d2s::item_panel::kStash; items.push_back(stashed);
+            namespace panels = d2d::d2s::item_panel;
+            const auto mv = [&](int id, int panel, int col, int row, bool chest) {
+                return iv::plan_move(*data, cls, world.actor->character.expansion, items, world.actor->held, id, panel, col, row, chest);
+            };
+            assert(mv(9999, 1, 0, 0, true).error == "item");
+            assert(mv(5201, 1, 0, 0, true).noop);                                         // already there
+            assert(mv(5201, panels::kStash, 0, 3, false).error == "far");                 // the stash only at the chest
+            assert(mv(5205, panels::kInventory, 5, 2, false).error == "far");
+            assert(mv(5201, 1, 2, 0, true).error == "overlap");                            // would cover the other axe
+            assert(mv(5201, 1, 9, 3, true).error == "bounds");
+            const auto to_stash = mv(5201, panels::kStash, 0, 3, true);
+            assert(to_stash.error.empty() && to_stash.commands.size() == 2);
+            run(world, to_stash);
+            assert(by_id(world, 5201)->panel == panels::kStash && by_id(world, 5201)->row == 3 && !world.actor->held);
+            const auto back = mv(5205, panels::kInventory, 5, 2, true);
+            run(world, back);
+            assert(by_id(world, 5205)->panel == panels::kInventory && by_id(world, 5205)->column == 5 && by_id(world, 5205)->row == 2);
+
+            // identify: the scroll is used up, the item identified; no tool, no move.
+            assert(iv::plan_identify(items, 5201, -1, true).noop);                         // already identified
+            assert(iv::plan_identify(items, 5203, 9999, true).error == "notool");
+            const auto ident = iv::plan_identify(items, 5203, -1, true);
+            assert(ident.error.empty() && ident.displaced == 5204);
+            run(world, ident);
+            assert(by_id(world, 5203)->identified && !by_id(world, 5204));
+            items.push_back(pack(5206, "hax", 6, 3, false));
+            assert(iv::plan_identify(items, 5206, -1, true).error == "notool");
+            auto tome = pack(5207, "ibk", 8, 0); tome.quantity = 2; items.push_back(tome);
+            run(world, iv::plan_identify(items, 5206, -1, true));
+            assert(by_id(world, 5206)->identified && by_id(world, 5207)->quantity == 1);
+
+            // drop: leaves the backpack, lands on the ground; not worn, not stash.
+            assert(iv::plan_drop(items, world.actor->held, 5201, false).error == "place");   // the stash item
+            assert(iv::plan_drop(items, world.actor->held, 5202, true).error == "dead");
+            run(world, iv::plan_drop(items, world.actor->held, 5202, false));
+            assert(!by_id(world, 5202) && !world.actor->held);
+
+            // gold: the handler's limits named first.
+            auto& stats = world.actor->character.stats;
+            stats.values[d2d::d2s::kGold] = 1000; stats.values[d2d::d2s::kGoldBank] = 0;
+            const auto level = stats.get(d2d::d2s::kLevel);
+            assert(iv::plan_gold(stats, true, 500, false).error == "far");
+            assert(iv::plan_gold(stats, true, 5000, true).error == "gold");
+            assert(iv::plan_gold(stats, true, 0, true).error == "amount");
+            const auto dep = iv::plan_gold(stats, true, 600, true);
+            assert(dep.bank == 600 && dep.carried == 400);
+            run(world, dep);
+            assert(stats.get(d2d::d2s::kGold) == 400 && stats.get(d2d::d2s::kGoldBank) == 600);
+            stats.values[d2d::d2s::kGold] = level * 10000 - 10; 
+            assert(iv::plan_gold(stats, false, 600, true).error == "limit");
+            assert(iv::plan_gold(stats, false, 5, true).error.empty());
+            run(world, iv::plan_gold(stats, false, 5, true));
+            assert(stats.get(d2d::d2s::kGoldBank) == 595);
+        }
         std::printf("OK: class %d item verbs\n", cls);
     }
     return 0;

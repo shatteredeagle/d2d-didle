@@ -16,6 +16,8 @@
 #include <d2s_items.hpp>
 #include <rules.hpp>
 
+#include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -32,6 +34,7 @@ struct Plan {
     int slot = 0;                         // equip: the body slot used
     int displaced = -1;                   // equip: unit id of the item that came off, -1 none
     int to_col = -1, to_row = -1;         // where that item (or the unequipped one) lands in the backpack
+    std::int64_t bank = -1, carried = -1; // gold: the balances the commands will leave
 };
 
 inline Plan refuse(std::string error, std::string detail = {}) { return Plan{ .error = std::move(error), .detail = std::move(detail) }; }
@@ -138,6 +141,95 @@ inline Plan plan_unequip(const GameData& game_data, int cls, const std::vector<d
     if (col < 0) return refuse("nospace", "no room in the backpack");
     Plan plan{ .slot = item->slot, .to_col = col, .to_row = row };
     plan.commands = { cmd::ToCursor{ id }, cmd::ToGrid{ d2d::d2s::item_panel::kInventory, col, row } };
+    return plan;
+}
+
+// Put pack, stash or cube item `id` at (col, row) of `panel` (1 inventory, 4 cube, 5 stash). The stash is only
+// reachable from the chest (`at_chest`: the same 2 cell test the stash panel opens with); a move that would swap with
+// another item is refused, so the hand is never left holding something.
+inline Plan plan_move(const GameData& game_data, int cls, bool expansion, const std::vector<d2d::d2s::Item>& items,
+                      const std::optional<d2d::d2s::Item>& held, int id, int panel, int col, int row, bool at_chest) {
+    namespace panels = d2d::d2s::item_panel;
+    const auto* item = detail::find(items, id);
+    if (!item) return refuse("item", "no such item");
+    if (item->location != d2d::d2s::item_location::kStored) return refuse("place", item->location == d2d::d2s::item_location::kEquipped ? "worn: use item unequip" : "not in a grid");
+    if (panel != panels::kInventory && panel != panels::kCube && panel != panels::kStash) return refuse("place", "panel must be inventory, cube or stash");
+    if ((panel == panels::kStash || item->panel == panels::kStash) && !at_chest) return refuse("far", "the stash opens only at the chest");
+    if (item->panel == panel && item->column == col && item->row == row) return Plan{ .noop = true, .to_col = col, .to_row = row };
+    if (held) return refuse("cursor", "the hand is not empty");
+    const auto& layout = panel == panels::kInventory ? game_data.inv_layout[std::size_t(cls)] : panel == panels::kCube ? game_data.cube_layout
+                       : game_data.stash_layout[expansion ? 1 : 0];
+    const auto [width, height] = d2d::rules::item_size(game_data.rules, item->code);
+    if (col < 0 || row < 0 || col + width > layout.cols || row + height > layout.rows) return refuse("bounds", "outside the grid");
+    if (panel == panels::kCube && item->code == "box") return refuse("place", "the cube cannot go in itself");
+    auto work = items;
+    std::optional<d2d::d2s::Item> hand;
+    d2d::rules::pick_up(work, hand, std::size_t(item - items.data()));
+    if (!d2d::rules::put_in_grid(game_data.rules, work, hand, panel, layout.cols, layout.rows, col, row)) return refuse("overlap", "it would cover two items");
+    if (hand) return refuse("overlap", "another item is there: move it first");
+    Plan plan{ .to_col = col, .to_row = row };
+    plan.commands = { cmd::ToCursor{ id }, cmd::ToGrid{ panel, col, row } };
+    return plan;
+}
+
+// Identify unidentified item `id` with scroll or tome `with` (-1: a tome with charges, else a loose scroll), as
+// IdentifyWith does (FUN_00561ed0: an isc is used up, an ibk loses a charge). A stash item needs the chest.
+inline Plan plan_identify(const std::vector<d2d::d2s::Item>& items, int id, int with, bool at_chest) {
+    namespace panels = d2d::d2s::item_panel;
+    const auto* item = detail::find(items, id);
+    if (!item) return refuse("item", "no such item");
+    if (item->identified) return Plan{ .noop = true };
+    if (item->location == d2d::d2s::item_location::kStored && item->panel == panels::kStash && !at_chest) return refuse("far", "the stash opens only at the chest");
+    if (item->location != d2d::d2s::item_location::kStored && item->location != d2d::d2s::item_location::kEquipped) return refuse("place", "not in a grid or worn");
+    const auto usable = [&](const d2d::d2s::Item& tool) {
+        return tool.location == d2d::d2s::item_location::kStored && tool.panel == panels::kInventory && (tool.code == "isc" || (tool.code == "ibk" && tool.quantity > 0));
+    };
+    const d2d::d2s::Item* tool = nullptr;
+    if (with >= 0) {
+        tool = detail::find(items, with);
+        if (!tool || tool == item || !usable(*tool)) return refuse("notool", "that is not a Scroll of Identify or a Tome with charges in the backpack");
+    } else {
+        for (const char* code : { "ibk", "isc" })
+            for (const auto& x : items) if (!tool && x.code == code && usable(x)) tool = &x;
+        if (!tool) return refuse("notool", "no Scroll or Tome of Identify in the backpack");
+    }
+    Plan plan;
+    plan.commands = { cmd::IdentifyWith{ tool->id, id } };
+    plan.displaced = tool->id;                       // the tool used
+    return plan;
+}
+
+// Drop backpack item `id` at the hero's feet (ToCursor, Drop: FUN_0054ab40, refused while dead).
+inline Plan plan_drop(const std::vector<d2d::d2s::Item>& items, const std::optional<d2d::d2s::Item>& held, int id, bool dead) {
+    const auto* item = detail::find(items, id);
+    if (!item) return refuse("item", "no such item");
+    if (dead) return refuse("dead", "not while dead");
+    if (item->location != d2d::d2s::item_location::kStored || item->panel != d2d::d2s::item_panel::kInventory) return refuse("place", "only backpack items");
+    if (held) return refuse("cursor", "the hand is not empty");
+    Plan plan;
+    plan.commands = { cmd::ToCursor{ id }, cmd::Drop{ id } };
+    return plan;
+}
+
+// Gold to or from the stash (FUN_00564d50): the same limits as the handler, named before anything is sent.
+inline Plan plan_gold(const d2d::d2s::Stats& stats, bool deposit, std::int64_t amount, bool at_chest) {
+    using namespace d2d::d2s;
+    constexpr std::int64_t kStashGoldMax = 2500000;
+    if (!at_chest) return refuse("far", "the stash opens only at the chest");
+    if (amount <= 0) return refuse("amount", "a positive amount");
+    const std::int64_t carried = stats.get(kGold), bank = stats.get(kGoldBank);
+    Plan plan;
+    plan.commands = { cmd::StashGold{ int(amount), deposit } };
+    if (deposit) {
+        if (amount > carried) return refuse("gold", "not that much carried");
+        const std::int64_t moved = std::min(amount, std::max<std::int64_t>(kStashGoldMax - bank, 0));
+        if (moved <= 0) return refuse("full", "the stash holds 2,500,000");
+        plan.bank = bank + moved; plan.carried = carried - moved;
+    } else {
+        if (amount > bank) return refuse("gold", "not that much in the stash");
+        if (carried + amount > stats.get(kLevel) * 10000) return refuse("limit", "you carry at most level x 10,000 gold");
+        plan.bank = bank - amount; plan.carried = carried + amount;
+    }
     return plan;
 }
 

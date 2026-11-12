@@ -176,8 +176,11 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else if (verb == "hand" && verb_args.size() >= 3) town.send(cmd::ToCursor{ int_arg(2) });
         else if (verb == "use" && verb_args.size() >= 3) town.send(cmd::UseItem{ int_arg(2) });
         else if (verb == "grid" && verb_args.size() >= 4)    // the held item into the inventory (or "cube") at col, row
-            town.send(cmd::ToGrid{ verb_args.size() >= 5 && verb_args[4] == "cube" ? d2d::d2s::item_panel::kCube : d2d::d2s::item_panel::kInventory, int_arg(2), int_arg(3) });
+            town.send(cmd::ToGrid{ verb_args.size() >= 5 && verb_args[4] == "cube" ? d2d::d2s::item_panel::kCube : verb_args.size() >= 5 && verb_args[4] == "stash" ? d2d::d2s::item_panel::kStash : d2d::d2s::item_panel::kInventory, int_arg(2), int_arg(3) });
         else if (verb == "body" && verb_args.size() >= 3) town.send(cmd::ToBody{ int_arg(2, 0) });   // the held item onto body slot n (1..10): what item equip sends
+        else if (verb == "drop" && verb_args.size() >= 3) town.send(cmd::Drop{ int_arg(2) });             // the held item onto the ground
+        else if (verb == "idwith" && verb_args.size() >= 4) town.send(cmd::IdentifyWith{ int_arg(2), int_arg(3) });   // scroll/tome id, item id
+        else if (verb == "stashgold" && verb_args.size() >= 4) town.send(cmd::StashGold{ int_arg(2, 0), verb_args[3] == "deposit" });
         else if (verb == "transmute") town.send(cmd::Transmute{});
         else if (verb == "said" && verb_args.size() >= 4) town.send(cmd::QuestMessage{ int_arg(2), int_arg(3, 0) });
         else if (verb == "chat" && verb_args.size() >= 3) town.send(cmd::Chat{ int_arg(2) });
@@ -187,7 +190,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else if (verb == "close") town.send(cmd::CloseTrade{});
         else return std::string("err cmd move <x> <y> | skill <id> <x> <y> [unit] [left] | interact <npc> | pickup <unit> | resurrect"
                                 " | stat <stat> [n] | skillpt <index> | select <skill> <left> | belt <slot> | belt put <item> [box] | tobelt <box> | waypoint <npc> <level>"
-                                " | caravan <npc> | imbue <npc> [item] | place <object> [item] | hand <item> | body <slot> | grid <col> <row> | use <item> | said <npc> <string> | chat <npc|-1>"
+                                " | caravan <npc> | imbue <npc> [item] | place <object> [item] | hand <item> | body <slot> | drop <item> | idwith <tool> <item> | stashgold <n> deposit|withdraw | grid <col> <row> | use <item> | said <npc> <string> | chat <npc|-1>"
                                 " | trade <npc> [gamble] | buy <stock> | sell <item> | close\n");
         return std::string("ok\n");
     });
@@ -303,29 +306,54 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
         std::string list = "state.caps";
-        if (DebugVerbs::lab_verbs()) list += ",item.equip,item.unequip";
+        if (DebugVerbs::lab_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash";
         return "caps=" + list + "\nok\n";
     });
-    // item equip <id> [slot] | item unequip <id>: the server's own item handlers (ToCursor, ToBody, ToGrid) in one
-    // step, planned first on a copy with the same rules (components/game/item_verbs.hpp). A refusal moves nothing and
-    // answers `err <code> <why>`; the commands are applied at the next tick, so read `items` for the end state.
-    channel.on("item", [&](const std::vector<std::string>& verb_args) {
-        if (!DebugVerbs::lab_verbs()) return std::string("err lab verbs off: item needs d2d --lab-verbs\n");
-        if (!scene || !town.world.actor) return std::string("err not in a game\n");
-        if (verb_args.size() < 3) return std::string("err item equip <id> [slot] | item unequip <id>\n");
+    // item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool-id] | drop <id>
+    // and gold deposit|withdraw <n>: the server's own item handlers (ToCursor, ToBody, ToGrid, IdentifyWith, Drop,
+    // StashGold) in one step, planned first on a copy with the same rules (components/game/item_verbs.hpp). A refusal
+    // moves nothing and answers `err <code> <why>`; the commands are applied at the next tick, so read `items`.
+    // Stash and stash gold only at the chest: the same 2 cell test the stash panel opens with.
+    auto item_verb = [&](const std::vector<std::string>& verb_args) {
+        const std::string usage = "err item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool] | drop <id> ; gold deposit|withdraw <n>\n";
+        if (!DebugVerbs::lab_verbs()) return std::string("err lab verbs off: ") + verb_args[0] + " needs d2d --lab-verbs\n";
+        if (!scene || !town.world.actor || !town.world.level) return std::string("err not in a game\n");
         namespace iv = d2d::game::item_verbs;
-        const auto& actor = *town.world.actor;
-        const int id = std::atoi(verb_args[2].c_str());
+        const auto& world = town.world;
+        const auto& actor = *world.actor;
+        const bool gold = verb_args[0] == "gold";
+        if (verb_args.size() < 3) return usage;
+        const std::string& what = verb_args[1];
+        const auto num = [&](std::size_t at, int fallback = -1) { return at < verb_args.size() ? std::atoi(verb_args[at].c_str()) : fallback; };
         const int cls = actor.character.header.cls;
+        bool at_chest = false;
+        if (actor.interact_npc >= 0 && std::size_t(actor.interact_npc) < world.level->npcs.size()) {
+            const auto& npc = world.level->npcs[std::size_t(actor.interact_npc)];
+            at_chest = npc.operate_fn == d2d::rules::operate_fn::kStash && std::hypot(npc.x - actor.player.x, npc.y - actor.player.y) < 2.f;
+        }
         iv::Plan plan;
-        if (verb_args[1] == "equip") plan = iv::plan_equip(*scene, cls, actor.character.items, actor.character.stats, actor.held, id, verb_args.size() > 3 ? std::atoi(verb_args[3].c_str()) : 0);
-        else if (verb_args[1] == "unequip") plan = iv::plan_unequip(*scene, cls, actor.character.items, actor.held, id);
-        else return std::string("err item equip <id> [slot] | item unequip <id>\n");
+        const auto& items = actor.character.items;
+        if (gold) {
+            if (what != "deposit" && what != "withdraw") return usage;
+            plan = iv::plan_gold(actor.character.stats, what == "deposit", std::atoll(verb_args[2].c_str()), at_chest);
+        } else if (what == "equip") plan = iv::plan_equip(*scene, cls, items, actor.character.stats, actor.held, num(2), verb_args.size() > 3 ? num(3) : 0);
+        else if (what == "unequip") plan = iv::plan_unequip(*scene, cls, items, actor.held, num(2));
+        else if (what == "move" && verb_args.size() >= 6) {
+            const std::string& panel = verb_args[3];
+            const int code = panel == "inv" ? d2d::d2s::item_panel::kInventory : panel == "cube" ? d2d::d2s::item_panel::kCube : panel == "stash" ? d2d::d2s::item_panel::kStash : 0;
+            plan = iv::plan_move(*scene, cls, actor.character.expansion, items, actor.held, num(2), code, num(4), num(5), at_chest);
+        }
+        else if (what == "identify") plan = iv::plan_identify(items, num(2), verb_args.size() > 3 ? num(3) : -1, at_chest);
+        else if (what == "drop") plan = iv::plan_drop(items, actor.held, num(2), world.fight.dead());
+        else return usage;
         if (!plan.error.empty()) return "err " + plan.error + " " + plan.detail + "\n";
         if (plan.noop) return std::format("noop slot={} at={},{}\nok\n", plan.slot, plan.to_col, plan.to_row);
         for (const auto& command : plan.commands) town.send(command);
-        return std::format("{} id={} slot={} displaced={} at={},{}\nok\n", verb_args[1], id, plan.slot, plan.displaced, plan.to_col, plan.to_row);
-    });
+        if (gold) return std::format("gold bank={} carried={}\nok\n", plan.bank, plan.carried);
+        return std::format("{} id={} slot={} displaced={} at={},{}\nok\n", what, num(2), plan.slot, plan.displaced, plan.to_col, plan.to_row);
+    };
+    channel.on("item", item_verb);
+    channel.on("gold", item_verb);
     // Every item of the in-game character with its hover text, one item
     // per paragraph (headless check for the tooltips).
     channel.on("items", [&](const std::vector<std::string>&) {

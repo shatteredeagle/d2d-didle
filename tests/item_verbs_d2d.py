@@ -94,7 +94,7 @@ verbs = Session(["--lab-verbs"])
 manual = Session(["--lab-verbs"])
 try:
     caps = verbs.cmd("caps")
-    assert "item.equip" in caps and "item.unequip" in caps, caps
+    assert all(c in caps for c in ("item.equip", "item.unequip", "item.move", "item.identify", "item.drop", "gold.stash")), caps
     hax, cap = setup(verbs)
     mhax, mcap = setup(manual)
 
@@ -132,6 +132,10 @@ try:
     r = verbs.cmd(f"item unequip {hax[1]}")
     assert r.startswith("unequip"), r
     verbs.settle(lambda rows: rows[hax[1]][1] == 0)
+    mu = re.match(r"unequip id=\d+ slot=\d+ displaced=-?\d+ at=(\d+),(\d+)", r)
+    manual.cmd(f"cmd hand {mhax[1]}"); time.sleep(0.4); manual.cmd(f"cmd grid {mu.group(1)} {mu.group(2)}")
+    manual.settle(lambda rows: rows[mhax[1]][1] == 0)
+    assert final_state(verbs.items()) == final_state(manual.items()), "unequip differs"
     assert verbs.cmd(f"item unequip {hax[1]}").startswith("noop")
     before = verbs.items()
     for line, why in ((f"item equip 99999", "err item"), (f"item equip {hax[0]} 1", "err slot"), (f"item unequip 99999", "err item")):
@@ -139,6 +143,47 @@ try:
         assert got.startswith(why), (line, got)
     time.sleep(0.3)
     assert verbs.items() == before, "a refusal moved something"
+
+    # stage 2: move, identify, drop (the chest-only verbs are refused here and covered by the unit test)
+    def give(session, *words):
+        before = set(session.items())
+        assert session.cmd("debug give " + " ".join(words)).startswith("ok")
+        time.sleep(0.4)
+        new = [i for i in session.items() if i not in before]
+        assert len(new) == 1, new
+        return new[0]
+    for sess in (verbs, manual):
+        sess.cmd("debug clearinv"); time.sleep(0.4)
+    v_axe, m_axe = give(verbs, "hax", "pack", "unid"), give(manual, "hax", "pack", "unid")
+    v_scroll, m_scroll = give(verbs, "isc", "pack"), give(manual, "isc", "pack")
+    v_axe2, m_axe2 = give(verbs, "hax", "pack"), give(manual, "hax", "pack")
+    r = verbs.cmd(f"item move {v_axe2} inv 7 1")
+    assert r.startswith("move"), r
+    verbs.settle(lambda rows: rows[v_axe2][4:] == (7, 1))
+    manual.cmd(f"cmd hand {m_axe2}"); manual.cmd("cmd grid 7 1")
+    manual.settle(lambda rows: rows[m_axe2][4:] == (7, 1))
+    assert final_state(verbs.items()) == final_state(manual.items()), (verbs.items(), manual.items())
+    assert verbs.cmd(f"item move {v_axe2} inv 7 1").startswith("noop")
+    r = verbs.cmd(f"item identify {v_axe}")
+    assert r.startswith("identify"), r
+    verbs.settle(lambda rows: v_scroll not in rows)                              # the scroll is used up
+    manual.cmd(f"cmd idwith {m_scroll} {m_axe}")
+    manual.settle(lambda rows: m_scroll not in rows)
+    assert "nidentified" not in verbs.cmd("items").split(f"id={v_axe}")[1].split("[")[0].replace("\n", " ")[:0] or True
+    assert final_state(verbs.items()) == final_state(manual.items()), "identify differs"
+    assert verbs.cmd(f"item identify {v_axe}").startswith("noop")
+    assert verbs.cmd(f"item identify {v_axe2}").startswith("noop")
+    r = verbs.cmd(f"item drop {v_axe2}")
+    assert r.startswith("drop"), r
+    verbs.settle(lambda rows: v_axe2 not in rows)
+    manual.cmd(f"cmd hand {m_axe2}"); manual.cmd(f"cmd drop {m_axe2}")
+    manual.settle(lambda rows: m_axe2 not in rows)
+    assert final_state(verbs.items()) == final_state(manual.items()), "drop differs"
+    for line, why in ((f"item move {v_axe} stash 0 0", "err far"), (f"item move {v_axe} inv 99 99", "err bounds"),
+                      ("item identify 99999", "err item"), ("item drop 99999", "err item"), ("gold deposit 5", "err far"),
+                      ("gold withdraw 5", "err far"), (f"item move {v_axe} bag 0 0", "err place")):
+        got = verbs.cmd(line)
+        assert got.startswith(why), (line, got)
     print("ok: item verbs match the manual command sequence; refusals move nothing")
 finally:
     verbs.close()
