@@ -49,7 +49,7 @@ std::uint32_t g_now = 100 * kTickMs;
 // Sends the plan's commands as one client would (they are applied in order on the tick).
 void run(World& world, const iv::Plan& plan) {
     std::vector<Order> orders;
-    for (const auto& command : plan.commands) orders.push_back({ 0, command });
+    for (const auto& command : plan.commands) orders.push_back({ world.actor->id, command });
     world.tick(orders, g_now, g_now - kTickMs);
     g_now += kTickMs;
 }
@@ -121,7 +121,8 @@ int main() try {
         // A two-hander over a worn weapon alone is fine (one item comes off); with a shield worn too it is refused.
         {
             const auto staff = plan_eq(5003, body::kRightArm);
-            if (staff.error.empty()) {                                               // the class can hold a staff in the hand
+            assert(staff.error.empty() && staff.displaced == 5001);                   // one item comes off: fine
+            {
                 auto shield = worn(5102, "buc", body::kLeftArm);
                 items.push_back(shield);
                 const auto both = plan_eq(5003, body::kRightArm);
@@ -129,8 +130,11 @@ int main() try {
                 items.pop_back();
             }
         }
+        // Another class's item: a Sorceress orb on a Paladin.
+        if (cls == 3) { items.push_back(pack(5009, "ob1", 9, 3)); assert(plan_eq(5009, 0).error == "class"); items.pop_back(); }
         // Full backpack: the plan refuses before anything moves.
         {
+            items.push_back(pack(5008, "dgr", 9, 0));        // a dagger: smaller than the axe it would replace
             auto before = world.actor->character.items;
             for (int row = 0; row < 4; ++row)
                 for (int col = 0; col < 10; ++col) {
@@ -142,7 +146,7 @@ int main() try {
                     }
                     if (!used) items.push_back(pack(6000 + row * 10 + col, "key", col, row));   // 1x1 fillers
                 }
-            const auto full = plan_eq(5002, body::kRightArm);
+            const auto full = plan_eq(5008, body::kRightArm);
             assert(full.error == "nospace" && full.commands.empty());
             const auto unequip_full = iv::plan_unequip(*data, cls, items, world.actor->held, 5001);
             assert(unequip_full.error == "nospace");
