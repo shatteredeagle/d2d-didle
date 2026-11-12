@@ -20,7 +20,7 @@ EU law it relies on. It is not legal advice.
   formats, rules, network messages. Test tools run functions of *your own*
   copy of the 1.14d `Game.exe` (with Unicorn) to check that our code behaves
   the same. Those tools load the program from your disk; they do not ship it.
-- **Artwork.** The d2d window icon and the launcher banner are original pixel art (GPL-3.0-or-later, `assets/icon/README.md`). The earlier Steam library art and the banner source `hero.svg` (which carried a Freepik skull and a freeware font whose terms could not be verified) were removed from the tree; none of it was built into d2d.
+- **Artwork.** The d2d window icon, the launcher banner and the Steam library art are original pixel art or plain compositions of it (GPL-3.0-or-later, `assets/icon/README.md`). The earlier Freepik skull, the AvQest wordmark and `hero.svg` were removed from the tree; none of it was built into d2d.
 
 ## The EU Software Directive
 
