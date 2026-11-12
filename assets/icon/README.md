@@ -4,7 +4,7 @@ d2d's icon and the launcher's banner, and where each file is used.
 
 ## Change it
 
-1. Edit `d2d.svg` (or `hero.svg` for the banner).
+1. Edit `d2d.svg` (the banner `hero.png` is a standalone original).
 2. Re-render the files in the table below from it (rsvg-convert,
    ImageMagick, macOS iconutil). The exact commands weren't recorded:
    match each file's size and format as listed.
@@ -12,8 +12,7 @@ d2d's icon and the launcher's banner, and where each file is used.
 
 ## Licence
 
-`d2d.svg` (embeds `d2d.png`), `d2d.png`, `d2d.bmp`, `d2d.ico`, `d2d.icns` and `hero.png` are original pixel art made for d.idle (GPL-3.0-or-later, like the rest). The Steam art (`steam-*.png`/`.svg`) still shows the previous Freepik skull (dgim-studio / Freepik, Freepik license, see LEGAL.md); it is launcher/Steam art, not built into d2d.
-
+`d2d.svg` (embeds `d2d.png`), `d2d.png`, `d2d.bmp`, `d2d.ico`, `d2d.icns` and `hero.png` are original pixel art made for d.idle (GPL-3.0-or-later, like the rest). 
 ## The files
 
 The rest are rendered from it (rsvg-convert, ImageMagick, macOS iconutil):
@@ -24,8 +23,4 @@ The rest are rendered from it (rsvg-convert, ImageMagick, macOS iconutil):
 | `d2d.ico` + `d2d.rc` | d2d-launcher.exe, d2d.exe (Windows) |
 | `d2d.png` (256) | the launcher's window icon (Qt resource) |
 | `d2d.bmp` (64, BMP4 with alpha) | d2d's window/dock icon (SDL_LoadBMP, embedded at configure) |
-| `hero.png` (1120 wide) from `hero.svg` | the launcher's banner, 2x its 560 px width |
-| `steam-*.png` from `steam-*.svg` (`steam-render.sh`) | Steam library art for the Deck's Non-Steam Game: capsule 600x900, wide 920x430, hero 1920x620, logo (the wordmark, transparent) |
-
-`hero.svg` draws `d2d.svg` beside the wordmark: AvQest (freeware, GemFonts / Imitation Warehouse; the Exocet look-alike famfonts offers for Diablo),
-converted to outlines, so no font is needed to render it.
+| `hero.png` (1120 wide) | the launcher's banner, 2x its 560 px width |

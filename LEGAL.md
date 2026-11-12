@@ -20,10 +20,7 @@ EU law it relies on. It is not legal advice.
   formats, rules, network messages. Test tools run functions of *your own*
   copy of the 1.14d `Game.exe` (with Unicorn) to check that our code behaves
   the same. Those tools load the program from your disk; they do not ship it.
-- **Two pieces of licensed artwork.** The d2d window icon is now original pixel art (GPL). Only the Steam library art (`assets/icon/steam-*`, launcher only, not built into d2d) still shows the goat skull and pentagram *Designed by dgim-studio / Freepik*, used under the
-  Freepik license, not the GPL.
-  The banner's wordmark (`assets/icon/hero.svg`) is set in AvQest, a freeware
-  font by GemFonts / Imitation Warehouse, converted to outlines.
+- **Artwork.** The d2d window icon and the launcher banner are original pixel art (GPL-3.0-or-later, `assets/icon/README.md`). The earlier Steam library art and the banner source `hero.svg` (which carried a Freepik skull and a freeware font whose terms could not be verified) were removed from the tree; none of it was built into d2d.
 
 ## The EU Software Directive
 
