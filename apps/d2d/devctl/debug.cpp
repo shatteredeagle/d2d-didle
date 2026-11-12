@@ -33,10 +33,13 @@ void DebugVerbs::add(const std::string& name, Verb verb) {
 
 namespace {
 std::atomic<bool> g_lab_verbs{false};
+std::atomic<bool> g_item_verbs{false};
 }
 
 void DebugVerbs::set_lab_verbs(bool on) { g_lab_verbs = on; }
 bool DebugVerbs::lab_verbs() { return g_lab_verbs; }
+void DebugVerbs::set_item_verbs(bool on) { g_item_verbs = on; }
+bool DebugVerbs::item_verbs() { return g_item_verbs || g_lab_verbs; }
 
 // Allow-list, not deny-list: a sub-verb added later is gated until someone lists it here.
 bool DebugVerbs::read_only(const Args& args) {

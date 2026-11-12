@@ -306,7 +306,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
         std::string list = "state.caps";
-        if (DebugVerbs::lab_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash";
+        if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash";
         return "caps=" + list + "\nok\n";
     });
     // item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool-id] | drop <id>
@@ -316,7 +316,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // Stash and stash gold only at the chest: the same 2 cell test the stash panel opens with.
     auto item_verb = [&](const std::vector<std::string>& verb_args) {
         const std::string usage = "err item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool] | drop <id> ; gold deposit|withdraw <n>\n";
-        if (!DebugVerbs::lab_verbs()) return std::string("err lab verbs off: ") + verb_args[0] + " needs d2d --lab-verbs\n";
+        if (!DebugVerbs::item_verbs()) return std::string("err lab verbs off: ") + verb_args[0] + " needs d2d --item-verbs\n";
         if (!scene || !town.world.actor || !town.world.level) return std::string("err not in a game\n");
         namespace iv = d2d::game::item_verbs;
         const auto& world = town.world;
@@ -326,11 +326,12 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         const std::string& what = verb_args[1];
         const auto num = [&](std::size_t at, int fallback = -1) { return at < verb_args.size() ? std::atoi(verb_args[at].c_str()) : fallback; };
         const int cls = actor.character.header.cls;
+        // At the chest: the stash panel is open (the client opens it only when the hero walked up to the chest) and the hero
+        // still stands within 3 cells of a stash object. interact_npc is not used: it is cleared once the panel opened.
         bool at_chest = false;
-        if (actor.interact_npc >= 0 && std::size_t(actor.interact_npc) < world.level->npcs.size()) {
-            const auto& npc = world.level->npcs[std::size_t(actor.interact_npc)];
-            at_chest = npc.operate_fn == d2d::rules::operate_fn::kStash && std::hypot(npc.x - actor.player.x, npc.y - actor.player.y) < 2.f;
-        }
+        if (town.stash_open)
+            for (const auto& npc : world.level->npcs)
+                if (npc.operate_fn == d2d::rules::operate_fn::kStash && std::hypot(npc.x - actor.player.x, npc.y - actor.player.y) < 3.f) at_chest = true;
         iv::Plan plan;
         const auto& items = actor.character.items;
         if (gold) {

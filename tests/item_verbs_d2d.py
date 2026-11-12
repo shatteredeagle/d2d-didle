@@ -92,6 +92,15 @@ try:
 finally:
     off.close()
 
+# 1b. With --item-verbs alone: the item verbs answer, the cheat verbs stay refused.
+only = Session(["--item-verbs"])
+try:
+    assert "item.equip" in only.cmd("caps"), only.cmd("caps")
+    assert only.cmd("debug clearinv").startswith("err lab verbs off"), only.cmd("debug clearinv")
+    assert only.cmd("item equip 99999").startswith("err item"), only.cmd("item equip 99999")
+finally:
+    only.close()
+
 # 2. With --lab-verbs: the verbs, then the differential against the manual sequence.
 verbs = Session(["--lab-verbs"])
 manual = Session(["--lab-verbs"])

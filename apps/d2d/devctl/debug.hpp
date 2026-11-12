@@ -42,6 +42,9 @@ public:
     // `--lab-verbs` (default off). Set once in main() before the channel listens.
     static void set_lab_verbs(bool on);
     [[nodiscard]] static bool lab_verbs();
+    // `--item-verbs` (default off): only the item verbs (caps, item, gold: components/game/item_verbs.hpp), none of the cheat verbs. --lab-verbs implies it.
+    static void set_item_verbs(bool on);
+    [[nodiscard]] static bool item_verbs();
     // Whether `debug <args...>` only reads (the allow-list the gate leaves open).
     [[nodiscard]] static bool read_only(const Args& args);
 
