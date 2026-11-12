@@ -177,6 +177,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else if (verb == "use" && verb_args.size() >= 3) town.send(cmd::UseItem{ int_arg(2) });
         else if (verb == "grid" && verb_args.size() >= 4)    // the held item into the inventory (or "cube") at col, row
             town.send(cmd::ToGrid{ verb_args.size() >= 5 && verb_args[4] == "cube" ? d2d::d2s::item_panel::kCube : d2d::d2s::item_panel::kInventory, int_arg(2), int_arg(3) });
+        else if (verb == "body" && verb_args.size() >= 3) town.send(cmd::ToBody{ int_arg(2, 0) });   // the held item onto body slot n (1..10): what item equip sends
         else if (verb == "transmute") town.send(cmd::Transmute{});
         else if (verb == "said" && verb_args.size() >= 4) town.send(cmd::QuestMessage{ int_arg(2), int_arg(3, 0) });
         else if (verb == "chat" && verb_args.size() >= 3) town.send(cmd::Chat{ int_arg(2) });
@@ -186,7 +187,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else if (verb == "close") town.send(cmd::CloseTrade{});
         else return std::string("err cmd move <x> <y> | skill <id> <x> <y> [unit] [left] | interact <npc> | pickup <unit> | resurrect"
                                 " | stat <stat> [n] | skillpt <index> | select <skill> <left> | belt <slot> | belt put <item> [box] | tobelt <box> | waypoint <npc> <level>"
-                                " | caravan <npc> | imbue <npc> [item] | place <object> [item] | hand <item> | grid <col> <row> | use <item> | said <npc> <string> | chat <npc|-1>"
+                                " | caravan <npc> | imbue <npc> [item] | place <object> [item] | hand <item> | body <slot> | grid <col> <row> | use <item> | said <npc> <string> | chat <npc|-1>"
                                 " | trade <npc> [gamble] | buy <stock> | sell <item> | close\n");
         return std::string("ok\n");
     });
