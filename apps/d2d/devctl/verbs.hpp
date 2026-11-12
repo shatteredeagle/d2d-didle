@@ -20,6 +20,7 @@
 #include <d2s_items.hpp>
 #include <devctl.hpp>
 #include <hire_list.hpp>
+#include <item_verbs.hpp>
 #include <rules.hpp>
 
 #include <algorithm>
@@ -296,6 +297,33 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // `debug <sub-verb>`: debug_*.cpp, one handler each.
     channel.on("debug", [debug = std::make_shared<DebugVerbs>(character, town, scene)](const std::vector<std::string>& args) {
         return debug->run(args);
+    });
+    // Capabilities the bot can feature-detect: `caps` lists the verb names this build answers (item verbs only with
+    // --lab-verbs; they are lab tooling like the debug set-ups).
+    channel.on("caps", [](const std::vector<std::string>&) {
+        std::string list = "state.caps";
+        if (DebugVerbs::lab_verbs()) list += ",item.equip,item.unequip";
+        return "caps=" + list + "\nok\n";
+    });
+    // item equip <id> [slot] | item unequip <id>: the server's own item handlers (ToCursor, ToBody, ToGrid) in one
+    // step, planned first on a copy with the same rules (components/game/item_verbs.hpp). A refusal moves nothing and
+    // answers `err <code> <why>`; the commands are applied at the next tick, so read `items` for the end state.
+    channel.on("item", [&](const std::vector<std::string>& verb_args) {
+        if (!DebugVerbs::lab_verbs()) return std::string("err lab verbs off: item needs d2d --lab-verbs\n");
+        if (!scene || !town.world.actor) return std::string("err not in a game\n");
+        if (verb_args.size() < 3) return std::string("err item equip <id> [slot] | item unequip <id>\n");
+        namespace iv = d2d::game::item_verbs;
+        const auto& actor = *town.world.actor;
+        const int id = std::atoi(verb_args[2].c_str());
+        const int cls = actor.character.header.cls;
+        iv::Plan plan;
+        if (verb_args[1] == "equip") plan = iv::plan_equip(*scene, cls, actor.character.items, actor.character.stats, actor.held, id, verb_args.size() > 3 ? std::atoi(verb_args[3].c_str()) : 0);
+        else if (verb_args[1] == "unequip") plan = iv::plan_unequip(*scene, cls, actor.character.items, actor.held, id);
+        else return std::string("err item equip <id> [slot] | item unequip <id>\n");
+        if (!plan.error.empty()) return "err " + plan.error + " " + plan.detail + "\n";
+        if (plan.noop) return std::format("noop slot={} at={},{}\nok\n", plan.slot, plan.to_col, plan.to_row);
+        for (const auto& command : plan.commands) town.send(command);
+        return std::format("{} id={} slot={} displaced={} at={},{}\nok\n", verb_args[1], id, plan.slot, plan.displaced, plan.to_col, plan.to_row);
     });
     // Every item of the in-game character with its hover text, one item
     // per paragraph (headless check for the tooltips).
