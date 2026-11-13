@@ -10,7 +10,9 @@ This is a derivative of [psi29a/d2decomped](https://github.com/psi29a/d2decomped
 * Dump verbs: read-only JSON of the player, stats, skills, items, quests, UI rectangles, mercenary and time.
 * Lab and debug verbs (spawn, give, quest set, mana, states, cast, missile listing and more) for oracle tests against the original game. They are OFF by default and only exist behind `--lab-verbs`.
 * `--overlay-dir`: a table row overlay on top of the game data (default off).
-* Freeze/resume and Frozen Armor oracle tests.
+* Frame feed (`framefeed`) and `cursor on|off` verbs for a local viewer.
+* Item verbs (`caps`, `item equip|unequip|move|identify|drop`, gold deposit/withdraw) behind `--item-verbs` (off by default; `--lab-verbs` implies it).
+* Original d.idle pixel-art window icon and Steam library art (no third-party art).
 
 ## What is NOT in it
 
@@ -28,6 +30,7 @@ build/apps/d2d/d2d --data /path/to/your/MPQ-folder
 
 ## Branches and tags
 
+* `didle/rebase-20261113`: the whole patch set re-applied on upstream main 73bf565b (2026-11-13). Upstream now carries the Frozen Armor and freeze-resume fixes (#159), the warp arrival rule (#490) and the Zeal action-frame fix, so this branch no longer does; the lab ctrl-click sell is dropped for upstream's own Ctrl sale. Older branches below are kept unchanged for provenance.
 * `didle/main` (default branch): the working fork. Tag `didle-overlay-1` = ece607de1832141fdc7867d48b90ee9ac9f398e0 (this README is added on top).
 * `didle/lab3-labverbs`, tag `didle-gate2-lab3` = f75816c616c8253930d88277b90936e3eabe3bc8.
 * `didle/lab2-freezeresume`, tag `didle-gate2-lab2` = ee5e06d8ef990200b699e61779c64ded1451c33d.
