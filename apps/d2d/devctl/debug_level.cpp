@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <string>
@@ -238,11 +239,23 @@ void DebugVerbs::add_level() {
         town.hero.interact_npc = -1;
         return std::string("ok\n");
     });
-    add("warps", [this](const Args& /*args*/) -> Reply {   // the level's warps: index, cell, where to
+    // The level's warps: index, cell, where to; then (d.idle fork) the tile unit's cell and a cell whose click lands
+    // in the middle of LvlWarp's Select box, the rule World::warp_clicked takes a warp by (upstream 66aece1a). A
+    // client that clicks a warp needs that point: the tile's own cell is outside the box for cave mouths.
+    add("warps", [this](const Args& /*args*/) -> Reply {
         if (!town.level) return std::nullopt;
         std::string out;
-        for (std::size_t i = 0; i < town.level->warps.size(); ++i)
-            out += std::format("{}\t{:.1f}\t{:.1f}\t{}\n", i, town.level->warps[i].x, town.level->warps[i].y, town.level->warps[i].destination);
+        for (std::size_t i = 0; i < town.level->warps.size(); ++i) {
+            const auto& warp = town.level->warps[i];
+            // warp_clicked's pixel transform inverted at the box centre: x - y = (px + (ux - uy) * 16) / 80,
+            // x + y = (py + (ux + uy) * 8) / 40, with ux, uy the unit's subtile.
+            const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
+            const auto [select_x, select_y, select_dx, select_dy] = warp.select;
+            const float diff = (float(select_x) + float(select_dx) / 2 + float((unit_x - unit_y) * 16)) / 80;
+            const float sum = (float(select_y) + float(select_dy) / 2 + float((unit_x + unit_y) * 8)) / 40;
+            out += std::format("{}\t{:.1f}\t{:.1f}\t{}\t{:.2f}\t{:.2f}\t{:.2f}\t{:.2f}\n", i, warp.x, warp.y, warp.destination,
+                               warp.unit_x, warp.unit_y, (sum + diff) / 2, (sum - diff) / 2);
+        }
         return out + "ok\n";
     });
     add("wp", [this](const Args& args) -> Reply {   // activate waypoint index n, `all`, or `level <id>` (the waypoint of that Levels.txt id)
