@@ -253,8 +253,19 @@ void DebugVerbs::add_level() {
             const auto [select_x, select_y, select_dx, select_dy] = warp.select;
             const float diff = (float(select_x) + float(select_dx) / 2 + float((unit_x - unit_y) * 16)) / 80;
             const float sum = (float(select_y) + float(select_dy) / 2 + float((unit_x + unit_y) * 8)) / 40;
+            // A client clicks subtile centres: report the centre nearest the box's middle whose click
+            // warp_clicked accepts (the box spans several subtiles; -1 -1 when none within 3 does).
+            const int mid_x = int(std::floor((sum + diff) / 2 * 5)), mid_y = int(std::floor((sum - diff) / 2 * 5));
+            float click_x = -1, click_y = -1;
+            for (int ring = 0; ring <= 3 && click_x < 0; ++ring)
+                for (int dy = -ring; dy <= ring && click_x < 0; ++dy)
+                    for (int dx = -ring; dx <= ring && click_x < 0; ++dx) {
+                        if (std::max(std::abs(dx), std::abs(dy)) != ring) continue;
+                        const float cx = (float(mid_x + dx) + 0.5f) / 5, cy = (float(mid_y + dy) + 0.5f) / 5;
+                        if (d2d::game::World::warp_clicked(warp, cx, cy)) { click_x = cx; click_y = cy; }
+                    }
             out += std::format("{}\t{:.1f}\t{:.1f}\t{}\t{:.2f}\t{:.2f}\t{:.2f}\t{:.2f}\n", i, warp.x, warp.y, warp.destination,
-                               warp.unit_x, warp.unit_y, (sum + diff) / 2, (sum - diff) / 2);
+                               warp.unit_x, warp.unit_y, click_x, click_y);
         }
         return out + "ok\n";
     });
