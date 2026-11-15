@@ -24,21 +24,11 @@ inline bool gear_stat_wanted(int stat) {
     return (stat >= 16 && stat <= 25) || stat == 83 || stat == 107 || stat == 127 || stat == 188;
 }
 
-// The props of everything that counts as worn (the filter of panel_stats).
+// The props of everything that counts as worn: the panel's and the fight's
+// own filter and sum (gear_props, gear_active: broken or short-of-requirement
+// items and short charms excluded).
 inline std::vector<d2d::d2s::ItemProp> worn_props(const GameData& game_data, const std::vector<d2d::d2s::Item>& items) {
-    std::vector<d2d::d2s::ItemProp> all;
-    auto add = [&](const std::vector<d2d::d2s::ItemProp>& props) { all.insert(all.end(), props.begin(), props.end()); };
-    for (const auto& item : items) {
-        const bool worn = item.location == d2d::d2s::item_location::kEquipped && item.slot >= d2d::d2s::body_location::kFirst && item.slot <= d2d::d2s::body_location::kLast;
-        const bool charm = item.location == d2d::d2s::item_location::kStored && item.panel == d2d::d2s::item_panel::kInventory
-                        && (item.code == "cm1" || item.code == "cm2" || item.code == "cm3");
-        if ((!worn && !charm) || d2d::rules::broken(item)) continue;
-        add(item.props);
-        for (const auto& socketed : item.socketed_items) add(socket_props(game_data, item, socketed));
-        add(set_bonus_props(game_data, items, item));
-    }
-    add(set_props(game_data, items));
-    return all;
+    return gear_props(game_data, items);
 }
 
 // `[{"stat":17,"param":0,"sum":40,"n":2},...]` sorted by stat then param;

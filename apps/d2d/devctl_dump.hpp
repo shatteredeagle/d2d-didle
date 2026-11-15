@@ -9,6 +9,7 @@
 #include "lockstep.hpp"
 
 #include <gear_stats.hpp>
+#include <hero_stats.hpp>
 
 #include <format>
 #include <set>
@@ -88,6 +89,7 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                                panel.res_cap[0], panel.res_cap[1], panel.res_cap[2], panel.res_cap[3]);
             for (std::size_t i = 0; i < stats.values.size(); ++i) out += (i ? "," : "") + std::to_string(stats.values[i]);
             out += "],\"gear\":" + d2d::game::gear_stats_json(d2d::game::worn_props(*scene, character.items));
+            out += ",\"hero\":" + d2d::game::hero_stats_json(d2d::game::hero_stats(*scene, character));
             // worn weapons: the base damage from weapons.txt (the two-hand range for two-handers)
             out += ",\"weapons\":[";
             bool first_weapon = true;
