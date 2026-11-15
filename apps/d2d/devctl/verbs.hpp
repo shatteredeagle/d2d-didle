@@ -306,7 +306,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
         std::string list = "state.caps";
-        if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash";
+        if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         return "caps=" + list + "\nok\n";
     });
     // item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool-id] | drop <id>
@@ -315,7 +315,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // moves nothing and answers `err <code> <why>`; the commands are applied at the next tick, so read `items`.
     // Stash and stash gold only at the chest: the same 2 cell test the stash panel opens with.
     auto item_verb = [&](const std::vector<std::string>& verb_args) {
-        const std::string usage = "err item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool] | drop <id> ; gold deposit|withdraw <n>\n";
+        const std::string usage = "err item equip <id> [slot] | unequip <id> | merc-equip <id> | merc-unequip <head|torso|rhand|lhand> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool] | drop <id> ; gold deposit|withdraw <n>\n";
         if (!DebugVerbs::item_verbs()) return std::string("err lab verbs off: ") + verb_args[0] + " needs d2d --item-verbs\n";
         if (!scene || !town.world.actor || !town.world.level) return std::string("err not in a game\n");
         namespace iv = d2d::game::item_verbs;
@@ -343,6 +343,11 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
             const std::string& panel = verb_args[3];
             const int code = panel == "inv" ? d2d::d2s::item_panel::kInventory : panel == "cube" ? d2d::d2s::item_panel::kCube : panel == "stash" ? d2d::d2s::item_panel::kStash : 0;
             plan = iv::plan_move(*scene, cls, actor.character.expansion, items, actor.held, num(2), code, num(4), num(5), at_chest);
+        }
+        else if (what == "merc-equip" || what == "merc-unequip") {
+            const auto merc = iv::merc_view(world, *scene);
+            plan = what == "merc-equip" ? iv::plan_merc_equip(*scene, cls, items, actor.held, merc, num(2))
+                                        : iv::plan_merc_unequip(*scene, cls, items, actor.held, merc, iv::merc_slot_of(verb_args[2]));
         }
         else if (what == "identify") plan = iv::plan_identify(items, num(2), verb_args.size() > 3 ? num(3) : -1, at_chest);
         else if (what == "drop") plan = iv::plan_drop(items, actor.held, num(2), world.fight.dead());

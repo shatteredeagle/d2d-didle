@@ -145,6 +145,110 @@ inline Plan plan_unequip(const GameData& game_data, int cls, const std::vector<d
     return plan;
 }
 
+// The mercenary as the server's 0x61 handler sees him (commands.cpp, cmd::MercItem): who is hired, alive, and his
+// level, strength and dexterity WITH his worn gear (FUN_0062eaf0), plus what he wears. Built by the caller from the World.
+struct MercView {
+    bool present = false, alive = false, expansion = false;
+    int cls = 0, str = 0, dex = 0, level = 0;                 // cls: Hireling.txt Class (271 rogue, 338 guard, 359 wolf, 560/561 barbarian)
+    const std::vector<d2d::d2s::Item>* worn = nullptr;        // character.merc_items
+};
+
+// The view of the acting player's mercenary, from a World (a template: this header does not include world.hpp). His stats are
+// read as commands.cpp's 0x61 handler does: the hireling row's, plus his worn gear (Fight::merc_gear, FUN_0062eaf0).
+template <class WorldT>
+inline MercView merc_view(const WorldT& world, const GameData& game_data) {
+    const auto& actor = *world.actor;
+    MercView merc{ .present = actor.merc.has_value(), .alive = actor.merc && actor.merc->hit_points > 0 && !world.fight.dead(),
+                   .expansion = actor.character.expansion, .worn = &actor.character.merc_items };
+    if (merc.present) {
+        const auto gear = world.fight.merc_gear();
+        const auto* hireling = d2d::rules::hireling_row(game_data.rules, int(actor.character.header.merc_type), actor.merc_st.level);
+        merc.cls = hireling ? hireling->cls : 0;
+        merc.level = actor.merc_st.level;
+        merc.str = int(actor.merc_st.str + gear.sum[std::size_t(d2d::d2s::kStr)]);
+        merc.dex = int(actor.merc_st.dex + gear.sum[std::size_t(d2d::d2s::kDex)]);
+    }
+    return merc;
+}
+
+// Body slot of a mercenary slot name (the wire names of `item merc-unequip`); 0 for anything else.
+inline int merc_slot_of(const std::string& name) {
+    namespace body = d2d::d2s::body_location;
+    if (name == "head") return body::kHead;
+    if (name == "torso") return body::kTorso;
+    if (name == "rhand") return body::kRightArm;
+    if (name == "lhand") return body::kLeftArm;
+    return 0;
+}
+
+namespace detail {
+// The refusals every mercenary verb shares, in the order the server's own checks come: classic game, no hire, dead.
+inline std::string merc_gate(const MercView& merc) {
+    if (!merc.present || !merc.worn) return "no mercenary is with you";
+    if (!merc.expansion) return "mercenary gear needs an expansion character";
+    return {};
+}
+}  // namespace detail
+
+// Give backpack item `id` to the mercenary: ToCursor, then 0x61 slot 0 (FUN_0054d430). The server's rule picks the
+// slot (rules::merc_slot, the same call and the same stats); what he wore there comes into the hand and goes to the
+// first free backpack spot. A potion is never fed (the server would drink it): it is refused `merctype`.
+// Codes beyond the hero verbs': `merc` (none hired, or classic), `dead`, `merctype` (his type cannot carry it),
+// `broken`.
+inline Plan plan_merc_equip(const GameData& game_data, int cls, const std::vector<d2d::d2s::Item>& items,
+                            const std::optional<d2d::d2s::Item>& held, const MercView& merc, int id) {
+    namespace body = d2d::d2s::body_location;
+    const auto& tables = game_data.rules;
+    if (const auto why = detail::merc_gate(merc); !why.empty()) return refuse("merc", why);
+    if (!merc.alive) return refuse("dead", "the mercenary is dead");
+    const auto* item = detail::find(items, id);
+    if (!item) return refuse("item", "no such item");
+    if (item->location != d2d::d2s::item_location::kStored || item->panel != d2d::d2s::item_panel::kInventory)
+        return refuse("place", "only backpack items");
+    if (held) return refuse("cursor", "the hand is not empty");
+    if (!d2d::rules::info_of(tables, *item)) return refuse("item", "unknown item code");
+    if (!item->identified) return refuse("identified", "identify it first");
+    if (item->max_durability > 0 && item->durability == 0) return refuse("broken", "a broken item");
+    constexpr int kAny = 9999;                                  // the type test: stats out of the way
+    if (d2d::rules::merc_slot(tables, *item, merc.cls, kAny, kAny, kAny) == 0)
+        return refuse("merctype", "this mercenary's type does not carry that item");
+    const int slot = d2d::rules::merc_slot(tables, *item, merc.cls, merc.str, merc.dex, merc.level);
+    if (slot == 0) return refuse("requirements", "his level, strength or dexterity is too low");
+    // The two server steps on copies: the item leaves the pack, what he wore there comes back into the hand.
+    auto work = items;
+    std::optional<d2d::d2s::Item> hand;
+    d2d::rules::pick_up(work, hand, std::size_t(item - items.data()));
+    Plan plan{ .slot = slot };
+    plan.commands = { cmd::ToCursor{ id }, cmd::MercItem{ 0 } };
+    if (const auto off = std::ranges::find(*merc.worn, slot, &d2d::d2s::Item::slot); off != merc.worn->end()) {
+        const auto [col, row] = detail::backpack_spot(game_data, cls, work, *off);
+        if (col < 0) return refuse("nospace", "no room in the backpack for the item that comes off");
+        plan.displaced = off->id;
+        plan.to_col = col;
+        plan.to_row = row;
+        plan.commands.push_back(cmd::ToGrid{ d2d::d2s::item_panel::kInventory, col, row });
+    }
+    return plan;
+}
+
+// Take what the mercenary wears in `slot` (a body slot: head 1, torso 3, right 4, left 5) into the first free backpack
+// spot: 0x61 with that slot and an empty hand, then ToGrid. The slot's item id is `displaced` in the answer.
+inline Plan plan_merc_unequip(const GameData& game_data, int cls, const std::vector<d2d::d2s::Item>& items,
+                              const std::optional<d2d::d2s::Item>& held, const MercView& merc, int slot) {
+    if (const auto why = detail::merc_gate(merc); !why.empty()) return refuse("merc", why);
+    if (!merc.alive) return refuse("dead", "the mercenary is dead");
+    if (slot != d2d::d2s::body_location::kHead && slot != d2d::d2s::body_location::kTorso && slot != d2d::d2s::body_location::kRightArm
+        && slot != d2d::d2s::body_location::kLeftArm) return refuse("slot", "a mercenary slot is head, torso, rhand or lhand");
+    const auto off = std::ranges::find(*merc.worn, slot, &d2d::d2s::Item::slot);
+    if (off == merc.worn->end()) return refuse("place", "he wears nothing there");
+    if (held) return refuse("cursor", "the hand is not empty");
+    const auto [col, row] = detail::backpack_spot(game_data, cls, items, *off);
+    if (col < 0) return refuse("nospace", "no room in the backpack");
+    Plan plan{ .slot = slot, .displaced = off->id, .to_col = col, .to_row = row };
+    plan.commands = { cmd::MercItem{ slot }, cmd::ToGrid{ d2d::d2s::item_panel::kInventory, col, row } };
+    return plan;
+}
+
 // Put pack, stash or cube item `id` at (col, row) of `panel` (1 inventory, 4 cube, 5 stash). The stash is only
 // reachable from the chest (`at_chest`: the same 2 cell test the stash panel opens with); a move that would swap with
 // another item is refused, so the hand is never left holding something.
