@@ -218,7 +218,10 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
             {
                 const auto wearer = d2d::game::wearer(*scene, character.character_class, character.items, character.stats);
                 bool first = true;
-                for (const auto& item : character.merc_items) {
+                // The World's list is the live one (the 0x61 handler writes it; the town's copy is only the save's): read it when
+                // the game is local, so a merc-equip shows at once. A joined game keeps the town's copy.
+                const auto& live_worn = town.world.actor && !town.net_game && !town.lan_client ? town.world.actor->character.merc_items : character.merc_items;
+                for (const auto& item : live_worn) {
                     const auto size = d2d::rules::item_size(scene->rules, item.code);
                     const auto lines = item_lines(*scene, item, ms.level, &wearer);
                     worn += std::format("{}{{\"id\":{},\"code\":{},\"loc\":\"merc\",\"slot\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"quality\":{},\"ilvl\":{},\"sockets\":{},\"qty\":{},"
