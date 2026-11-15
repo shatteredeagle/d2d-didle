@@ -41,9 +41,10 @@ int main() {
 
     const auto got = d2d::game::hero_stats(data, hero);
     // low 3*140/100 = 4, high 10*140/100 + 5 = 19; pct 20 + 60*100/100 = 80;
-    // block (30 + 30 + 10) * (50 - 15) / (20 * 2) = 61; ar 50*5 - 35 + 20 + 40 = 275
+    // block (30 + 30 + 10) * (50 - 15) / (20 * 2) = 61; ar 50*5 - 35 + 20 + 40 = 275;
+    // fists: 1 and 2 + 5 flat = 7, x1.2 (stat 25 = 20) = 1 and 8
     const char* want = "{\"defense\":123,\"block\":61,\"shield\":true,\"ar\":275,\"ar_base\":275,\"ar_pct\":0,\"dmgpct\":20,"
-                       "\"hands\":[{\"slot\":4,\"code\":\"lsd\",\"min\":4,\"max\":19,\"pct\":80}],\"bare\":[1,2]}";
+                       "\"hands\":[{\"slot\":4,\"code\":\"lsd\",\"min\":4,\"max\":19,\"pct\":80}],\"bare\":[1,8]}";
     const auto json = d2d::game::hero_stats_json(got);
     if (json != want) { std::printf("FAIL\n got %s\nwant %s\n", json.c_str(), want); return 1; }
 
