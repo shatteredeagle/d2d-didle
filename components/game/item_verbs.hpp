@@ -14,6 +14,7 @@
 #include "protocol.hpp"
 
 #include <d2s_items.hpp>
+#include <merc.hpp>
 #include <rules.hpp>
 
 #include <algorithm>

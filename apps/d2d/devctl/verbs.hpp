@@ -178,6 +178,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else if (verb == "grid" && verb_args.size() >= 4)    // the held item into the inventory (or "cube") at col, row
             town.send(cmd::ToGrid{ verb_args.size() >= 5 && verb_args[4] == "cube" ? d2d::d2s::item_panel::kCube : verb_args.size() >= 5 && verb_args[4] == "stash" ? d2d::d2s::item_panel::kStash : d2d::d2s::item_panel::kInventory, int_arg(2), int_arg(3) });
         else if (verb == "body" && verb_args.size() >= 3) town.send(cmd::ToBody{ int_arg(2, 0) });   // the held item onto body slot n (1..10): what item equip sends
+        else if (verb == "merc" && verb_args.size() >= 3) town.send(cmd::MercItem{ int_arg(2, 0) });     // 0x61: slot 0 gives the held item to the merc, 1..10 takes that slot into the hand: what item merc-equip sends
         else if (verb == "drop" && verb_args.size() >= 3) town.send(cmd::Drop{ int_arg(2) });             // the held item onto the ground
         else if (verb == "idwith" && verb_args.size() >= 4) town.send(cmd::IdentifyWith{ int_arg(2), int_arg(3) });   // scroll/tome id, item id
         else if (verb == "stashgold" && verb_args.size() >= 4) town.send(cmd::StashGold{ int_arg(2, 0), verb_args[3] == "deposit" });
