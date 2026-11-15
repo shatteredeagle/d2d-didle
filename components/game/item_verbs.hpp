@@ -159,9 +159,12 @@ struct MercView {
 template <class WorldT>
 inline MercView merc_view(const WorldT& world, const GameData& game_data) {
     const auto& actor = *world.actor;
-    MercView merc{ .present = actor.merc.has_value(), .alive = actor.merc && actor.merc->hit_points > 0 && !world.fight.dead(),
+    const auto& header = actor.character.header;
+    // A merc that died is gone from the field (`actor.merc` reset) but still hired until revived: header.merc_dead.
+    MercView merc{ .present = actor.merc.has_value() || (header.merc_dead && header.merc_seed != 0),
+                   .alive = actor.merc && actor.merc->hit_points > 0 && !header.merc_dead && !world.fight.dead(),
                    .expansion = actor.character.expansion, .worn = &actor.character.merc_items };
-    if (merc.present) {
+    if (merc.present && merc.alive) {
         const auto gear = world.fight.merc_gear();
         const auto* hireling = d2d::rules::hireling_row(game_data.rules, int(actor.character.header.merc_type), actor.merc_st.level);
         merc.cls = hireling ? hireling->cls : 0;
