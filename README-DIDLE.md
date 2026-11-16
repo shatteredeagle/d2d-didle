@@ -30,6 +30,7 @@ build/apps/d2d/d2d --data /path/to/your/MPQ-folder
 
 ## Branches and tags
 
+* `didle/rebase-20261115`: the patch set re-applied on upstream main 485fe535 (2026-11-15). Upstream now carries our merged PRs up to #557 (among them #490 warp arrival, #547 clicked warp walk, #530 swing start, #541 block length, #548 get-hit, #553 missile block, #557 big-hit interrupt), so the nearest-free warp walk patches are dropped. Adds on top of rebase-20261114b: item merc-equip / merc-unequip verbs, dump stats hero block and gear sums, the merc live gear list.
 * `didle/rebase-20261113`: the whole patch set re-applied on upstream main 73bf565b (2026-11-13). Upstream now carries the Frozen Armor and freeze-resume fixes (#159), the warp arrival rule (#490) and the Zeal action-frame fix, so this branch no longer does; the lab ctrl-click sell is dropped for upstream's own Ctrl sale. Older branches below are kept unchanged for provenance.
 * `didle/main` (default branch): the working fork. Tag `didle-overlay-1` = ece607de1832141fdc7867d48b90ee9ac9f398e0 (this README is added on top).
 * `didle/lab3-labverbs`, tag `didle-gate2-lab3` = f75816c616c8253930d88277b90936e3eabe3bc8.
