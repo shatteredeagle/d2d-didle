@@ -6,9 +6,15 @@
 //   item create <hex> [stash|inv] [col row]   put a recorded item into the hero's stash or pack (first free spot
 //                               without col row), reusing the save codec: the bytes are parsed by the save reader
 //                               (d2s_items.hpp) and the item takes the id and the cell of a new unit.
+//   ground take <id>            V1: `ground full <id>` then remove the unit from the floor (the bot keeps it in the DB)
+//   item vault <id>             V1: `item full <id>` then remove the carried (grid or belt) item from the hero
+//   (V1) `item create` also takes `key=<token>`: a second create with the same token in this process answers `err dup`
+//   (the item `uid` is 0 on every d2d item, so the seed cannot identify a record; the caller's key can).
 // `raw` is the item as the save writer (d2s_write.hpp) writes it, as it lies; `norm` is the same item with its
-// place cleared (stored, stash, 0,0), so two copies of one item compare byte for byte whatever the cell. SPIKE: no
-// chest-proximity rule, no ledger line; the V1 verb adds both.
+// place cleared (stored, stash, 0,0), so two copies of one item compare byte for byte whatever the cell. V1: dead hero refuses
+// (`err state`); no chest-proximity rule (U, lab verb: the bot walks first); every create, take and vault logs a
+// ledger line and bumps a counter (`vault stats`). The verbs run on the main loop's pump, so each one is atomic
+// within a tick (no Command round trip is needed).
 #pragma once
 
 #include <d2s_items.hpp>
@@ -21,6 +27,8 @@
 #include <character.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <set>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
@@ -28,6 +36,11 @@
 #include <vector>
 
 namespace d2d::client::vault {
+
+// The ledger: how many records this process created, took off the floor and vaulted from the pack.
+inline std::atomic<int> g_creates{0}, g_takes{0}, g_vaults{0};
+inline std::set<std::string>& created_keys() { static std::set<std::string> keys; return keys; }
+inline std::string stats() { return std::format("vault creates={} takes={} vaults={}\nok\n", g_creates.load(), g_takes.load(), g_vaults.load()); }
 
 inline std::uint32_t file_version(const d2d::d2s::Header& header) { return header.version ? header.version : 0x60; }
 
@@ -61,16 +74,44 @@ inline std::string view(const d2d::d2s::Item& item) {
     return out;
 }
 
-inline std::string line(const d2d::d2s::Item& item, int id, const d2d::d2s::ItemTables& tables, std::uint32_t version) {
-    return std::format("#{} raw={} norm={} {}\n", id, write_hex(item, tables, version), write_hex(normalized(item), tables, version), view(item));
+inline std::string line(const d2d::d2s::Item& item, int id, const d2d::d2s::ItemTables& tables, std::uint32_t version, const std::string& extra = {}) {
+    return std::format("#{} raw={} norm={} {}{}\n", id, write_hex(item, tables, version), write_hex(normalized(item), tables, version), extra, view(item));
 }
 
 inline std::string ground_full(const std::vector<d2d::game::Loot::GroundItem>& ground, const d2d::d2s::ItemTables& tables, int only) {
     std::string out;
     for (const auto& entry : ground) {
         if (entry.gold > 0 || (only >= 0 && entry.id != only)) continue;
-        out += line(entry.item, entry.id, tables, 0x60);
+        out += line(entry.item, entry.id, tables, 0x60, std::format("at={:.1f},{:.1f} ", entry.x, entry.y));
     }
+    return out + "ok\n";
+}
+
+// V1: peek (the same line as `ground full <id>`), then remove the unit from the floor. Gold is not an item record.
+inline std::string ground_take(std::vector<d2d::game::Loot::GroundItem>& ground, const d2d::d2s::ItemTables& tables, int id, bool dead) {
+    if (dead) return "err state hero is dead\n";
+    const auto found = std::ranges::find_if(ground, [&](const auto& entry) { return entry.id == id; });
+    if (found == ground.end()) return "err item no such ground item\n";
+    if (found->gold > 0) return "err gold gold is not an item record\n";
+    const std::string out = line(found->item, found->id, tables, 0x60, std::format("at={:.1f},{:.1f} ", found->x, found->y));
+    ground.erase(found);
+    ++g_takes;
+    d2d::log::info("vault take: ground unit {} removed (takes={})", id, g_takes.load());
+    return out + "ok\n";
+}
+
+// V1: a carried grid or belt item into the record (the same line as `item full <id>`), then out of the hero.
+inline std::string item_vault(std::vector<d2d::d2s::Item>& items, const d2d::d2s::ItemTables& tables, int id, bool dead) {
+    if (dead) return "err state hero is dead\n";
+    const auto found = std::ranges::find_if(items, [&](const auto& item) { return item.id == id; });
+    if (found == items.end()) return "err item no such item\n";
+    if (found->location == d2d::d2s::item_location::kEquipped) return "err place worn: take it off first\n";
+    if (found->location == d2d::d2s::item_location::kCursor) return "err cursor the item is in the hand\n";
+    if (found->location == d2d::d2s::item_location::kSocketed) return "err place socketed into another item\n";
+    const std::string out = line(*found, found->id, tables, 0x60);
+    items.erase(found);
+    ++g_vaults;
+    d2d::log::info("vault item: unit {} removed from the hero (vaults={})", id, g_vaults.load());
     return out + "ok\n";
 }
 
@@ -90,7 +131,14 @@ inline std::string item_purge(std::vector<d2d::d2s::Item>& items, int id) {
 }
 
 template <class SceneT, class GameDataT, class CharacterT>
-std::string item_create(const SceneT& scene, const GameDataT& game_data, CharacterT& hero, const std::vector<std::string>& args) {
+std::string item_create(const SceneT& scene, const GameDataT& game_data, CharacterT& hero, const std::vector<std::string>& all_args, bool dead) {
+    if (dead) return "err state hero is dead\n";
+    std::vector<std::string> args;
+    std::string key;
+    for (const auto& arg : all_args) {
+        if (arg.rfind("key=", 0) == 0) key = arg.substr(4); else args.push_back(arg);
+    }
+    if (!key.empty() && created_keys().count(key)) return "err dup key already created in this game\n";
     if (args.size() < 3) return "err item create <hex> [stash|inv] [col row]\n";
     const std::string& hex = args[2];
     if (hex.size() < 8 || hex.size() % 2) return "err parse odd or short hex\n";
@@ -130,6 +178,9 @@ std::string item_create(const SceneT& scene, const GameDataT& game_data, Charact
     std::optional<d2d::d2s::Item> held = std::move(item);
     if (!d2d::rules::put_in_grid(scene.rules, hero.items, held, panel, cols, rows, col, row) || held) return "err place overlap or outside the grid\n";
     hero.items.back().id = next_id;
+    if (!key.empty()) created_keys().insert(key);
+    ++g_creates;
+    d2d::log::info("vault create: {} as unit {} at {},{} (creates={})", hero.items.back().code, next_id, col, row, g_creates.load());
     return std::format("create id={} at={},{}\nok\n", next_id, col, row);
 }
 

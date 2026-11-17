@@ -48,8 +48,13 @@ void DebugVerbs::add_hero() {
         const bool unid = std::ranges::find(args.begin() + 3, args.end(), std::string("unid")) != args.end();   // `give <code> [quality] [unid]`: not identified, whatever the quality
         const int quality = args.size() >= 4 && args[3] != "unid" ? std::atoi(args[3].c_str()) : 2;
         if (quality < 0 || quality > 8) return std::string("err quality 0..8 (0 by the item level, 1 low, 2 normal, 3 superior, 4 magic, 5 set, 6 rare, 7 unique, 8 crafted)\n");
+        const std::size_t before = town.world.loot.ground.size();
+        const int next_before = town.world.loot.next_id;
         town.world.loot.put({ .code = args[2], .quality = quality }, town.hero.player.x, town.hero.player.y, 30,
                             town.world.fight.spawning.game, town.world.now);
+        // Loot::land puts nothing on the floor for a code with no ground animation (a type like `bow`, not a base item like `sbw`):
+        // without this the reply named the PREVIOUS item's id.
+        if (town.world.loot.ground.size() == before || town.world.loot.next_id == next_before) return std::string("err nothing landed: unknown item code or no ground animation\n");
         if (unid) town.world.loot.ground.back().item.identified = false;
         return std::format("ok #{} quality={} identified={}\n", town.world.loot.ground.back().id, quality, town.world.loot.ground.back().item.identified ? 1 : 0);
     });

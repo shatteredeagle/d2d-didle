@@ -91,6 +91,8 @@ if (Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cursor_verb_d2d.py $<TARGET_FILE:d2d>)
     add_test(NAME item_verbs_d2d
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/item_verbs_d2d.py $<TARGET_FILE:d2d>)
+    add_test(NAME vault_verbs_d2d
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vault_verbs_d2d.py $<TARGET_FILE:d2d>)
     add_test(NAME merc_verbs_d2d
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/merc_verbs_d2d.py $<TARGET_FILE:d2d>)
     # Local co-op over devctl's virtual pads (docs/design/local-coop.md).
@@ -127,7 +129,7 @@ if (Python3_Interpreter_FOUND)
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/quests_d2d.py $<TARGET_FILE:d2d> ${act})
         list(APPEND d2d_quest_tests quests_act${act})
     endforeach()
-    set_tests_properties(smoke_d2d lab_verbs_d2d item_verbs_d2d merc_verbs_d2d cursor_verb_d2d overlay_d2d coop_d2d coop_lobby_d2d keyboard_bindings_d2d pad_identify_classic_d2d pad_identify_d2d pad_controls_ux_d2d pad_portal_d2d pad_seed_d2d pad_skill_use_d2d pad_use_d2d touch_controls_d2d touch_corpse_d2d ${d2d_quest_tests}
+    set_tests_properties(smoke_d2d lab_verbs_d2d item_verbs_d2d vault_verbs_d2d merc_verbs_d2d cursor_verb_d2d overlay_d2d coop_d2d coop_lobby_d2d keyboard_bindings_d2d pad_identify_classic_d2d pad_identify_d2d pad_controls_ux_d2d pad_portal_d2d pad_seed_d2d pad_skill_use_d2d pad_use_d2d touch_controls_d2d touch_corpse_d2d ${d2d_quest_tests}
                          PROPERTIES SKIP_RETURN_CODE ${d2d_skip_code})
 endif()
 
@@ -161,6 +163,6 @@ if (d2d_test_env)
     set_tests_properties(${d2d_cpp_tests} PROPERTIES ENVIRONMENT "${d2d_test_env}")
     set_tests_properties(test_load_gold_missing_cases PROPERTIES ENVIRONMENT "${d2d_test_env}")   # loads the tables before the cases file
     if (TARGET d2d AND Python3_Interpreter_FOUND)
-        set_tests_properties(smoke_d2d lab_verbs_d2d item_verbs_d2d merc_verbs_d2d cursor_verb_d2d overlay_d2d coop_d2d coop_lobby_d2d keyboard_bindings_d2d pad_identify_classic_d2d pad_identify_d2d pad_controls_ux_d2d pad_portal_d2d pad_seed_d2d pad_skill_use_d2d pad_use_d2d touch_controls_d2d touch_corpse_d2d ${d2d_quest_tests} PROPERTIES ENVIRONMENT "${d2d_test_env}")
+        set_tests_properties(smoke_d2d lab_verbs_d2d item_verbs_d2d vault_verbs_d2d merc_verbs_d2d cursor_verb_d2d overlay_d2d coop_d2d coop_lobby_d2d keyboard_bindings_d2d pad_identify_classic_d2d pad_identify_d2d pad_controls_ux_d2d pad_portal_d2d pad_seed_d2d pad_skill_use_d2d pad_use_d2d touch_controls_d2d touch_corpse_d2d ${d2d_quest_tests} PROPERTIES ENVIRONMENT "${d2d_test_env}")
     endif()
 endif()

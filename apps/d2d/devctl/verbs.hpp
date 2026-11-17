@@ -309,6 +309,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     channel.on("caps", [](const std::vector<std::string>&) {
         std::string list = "state.caps";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
+        if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,vault.stats";
         return "caps=" + list + "\nok\n";
     });
     // item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool-id] | drop <id>
@@ -317,13 +318,15 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // moves nothing and answers `err <code> <why>`; the commands are applied at the next tick, so read `items`.
     // Stash and stash gold only at the chest: the same 2 cell test the stash panel opens with.
     auto item_verb = [&](const std::vector<std::string>& verb_args) {
-        if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "full" || verb_args[1] == "create" || verb_args[1] == "purge")) {
+        if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "full" || verb_args[1] == "create" || verb_args[1] == "purge" || verb_args[1] == "vault")) {
             if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: item ") + verb_args[1] + " needs d2d --vault-verbs\n";
             if (!scene || !town.world.actor || !town.world.game_data || !town.world.game_data->item_tables) return std::string("err not in a game\n");
             auto& carried = town.world.actor->character;
             if (verb_args[1] == "full") return vault::item_full(carried.items, *town.world.game_data->item_tables, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1);
             if (verb_args[1] == "purge") return vault::item_purge(carried.items, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1);
-            return vault::item_create(*scene, *town.world.game_data, carried, verb_args);
+            const bool dead = town.world.fight.dead();
+            if (verb_args[1] == "vault") return vault::item_vault(carried.items, *town.world.game_data->item_tables, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1, dead);
+            return vault::item_create(*scene, *town.world.game_data, carried, verb_args, dead);
         }
         const std::string usage = "err item equip <id> [slot] | unequip <id> | merc-equip <id> | merc-unequip <head|torso|rhand|lhand> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool] | drop <id> ; gold deposit|withdraw <n>\n";
         if (!DebugVerbs::item_verbs()) return std::string("err lab verbs off: ") + verb_args[0] + " needs d2d --item-verbs\n";
@@ -368,6 +371,11 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         if (gold) return std::format("gold bank={} carried={}\nok\n", plan.bank, plan.carried);
         return std::format("{} id={} slot={} displaced={} at={},{}\nok\n", what, num(2), plan.slot, plan.displaced, plan.to_col, plan.to_row);
     };
+    channel.on("vault", [](const std::vector<std::string>& vault_args) {
+        if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: vault needs d2d --vault-verbs\n");
+        if (vault_args.size() >= 2 && vault_args[1] == "stats") return vault::stats();
+        return std::string("err vault stats\n");
+    });
     channel.on("item", item_verb);
     channel.on("gold", item_verb);
     // Every item of the in-game character with its hover text, one item
@@ -427,10 +435,15 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     });
     // Loot on the ground: "<code>\t<label>\t<sx>\t<sy>" (feet on screen, game pixels).
     channel.on("ground", [&](const std::vector<std::string>& ground_args) {
-        if (ground_args.size() >= 2 && ground_args[1] == "full") {
-            if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: ground full needs d2d --vault-verbs\n");
+        if (ground_args.size() >= 2 && (ground_args[1] == "full" || ground_args[1] == "take")) {
+            if (!DebugVerbs::vault_verbs()) return "err vault verbs off: ground " + ground_args[1] + " needs d2d --vault-verbs\n";
             const auto& game_data = town.world.game_data;
             if (!game_data || !game_data->item_tables) return std::string("err not in a game\n");
+            if (ground_args[1] == "take") {
+                if (town.net_game) return std::string("err state joined game: the floor is the host's\n");
+                if (ground_args.size() < 3) return std::string("err ground take <id>\n");
+                return vault::ground_take(town.loot.ground, *game_data->item_tables, std::atoi(ground_args[2].c_str()), town.world.fight.dead());
+            }
             return vault::ground_full(town.net_game ? town.view.ground : town.loot.ground, *game_data->item_tables, ground_args.size() >= 3 ? std::atoi(ground_args[2].c_str()) : -1);
         }
         std::string out;
