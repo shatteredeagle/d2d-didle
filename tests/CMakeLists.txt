@@ -93,6 +93,8 @@ if (Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/item_verbs_d2d.py $<TARGET_FILE:d2d>)
     add_test(NAME vault_verbs_d2d
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vault_verbs_d2d.py $<TARGET_FILE:d2d>)
+    add_test(NAME labels_d2d
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/labels_d2d.py $<TARGET_FILE:d2d>)
     add_test(NAME merc_verbs_d2d
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/merc_verbs_d2d.py $<TARGET_FILE:d2d>)
     # Local co-op over devctl's virtual pads (docs/design/local-coop.md).

@@ -304,10 +304,25 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     channel.on("debug", [debug = std::make_shared<DebugVerbs>(character, town, scene)](const std::vector<std::string>& args) {
         return debug->run(args);
     });
+    // `labels [on|off|toggle|status]`: the ground item name labels ("Show Items", Alt held), kept on until set off (not a key
+    // press a click or a focus change can release). Same flag family as the item verbs (--item-verbs, implied by
+    // --lab-verbs). Every form answers the state read back: `ok labels=on|off`. The flag lives in Town::alt_held, which no
+    // game start, Character Select switch or save resets within one process; a new process starts off.
+    channel.on("labels", [&town](const std::vector<std::string>& label_args) {
+        if (!DebugVerbs::item_verbs()) return std::string("err lab verbs off: labels needs d2d --item-verbs\n");
+        const std::string what = label_args.size() > 1 ? label_args[1] : "status";
+        if (label_args.size() > 2 || (what != "on" && what != "off" && what != "toggle" && what != "status"))
+            return std::string("err labels [on|off|toggle|status]\n");
+        if (what == "on") town.alt_held = true;
+        else if (what == "off") town.alt_held = false;
+        else if (what == "toggle") town.alt_held = !town.alt_held;
+        return std::string(town.alt_held ? "labels=on\nok\n" : "labels=off\nok\n");
+    });
     // Capabilities the bot can feature-detect: `caps` lists the verb names this build answers (item verbs only with
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
         std::string list = "state.caps";
+        if (DebugVerbs::item_verbs()) list += ",ui.labels";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,vault.stats";
         return "caps=" + list + "\nok\n";
