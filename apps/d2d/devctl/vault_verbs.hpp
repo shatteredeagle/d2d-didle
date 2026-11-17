@@ -2,6 +2,7 @@
 // Vault spike verbs (lab only, d2d --vault-verbs; default off, not implied by --lab-verbs):
 //   ground full [id]            one line per ground item: `#id raw=<hex> norm=<hex> <view>`
 //   item full [id]              the same for carried items (read back what a create made)
+//   item purge <id>             (spike housekeeping) delete a stored item
 //   item create <hex> [stash|inv] [col row]   put a recorded item into the hero's stash or pack (first free spot
 //                               without col row), reusing the save codec: the bytes are parsed by the save reader
 //                               (d2s_items.hpp) and the item takes the id and the cell of a new unit.
@@ -78,6 +79,14 @@ inline std::string item_full(const std::vector<d2d::d2s::Item>& items, const d2d
     for (const auto& item : items)
         if (only < 0 || item.id == only) out += line(item, item.id, tables, 0x60);
     return out + "ok\n";
+}
+
+// SPIKE only (drill housekeeping): remove a stored (grid) item by unit id so a long drill reuses the stash.
+inline std::string item_purge(std::vector<d2d::d2s::Item>& items, int id) {
+    const auto found = std::ranges::find_if(items, [&](const auto& item) { return item.id == id && item.location == d2d::d2s::item_location::kStored; });
+    if (found == items.end()) return "err item no such stored item\n";
+    items.erase(found);
+    return "purge ok\nok\n";
 }
 
 template <class SceneT, class GameDataT, class CharacterT>

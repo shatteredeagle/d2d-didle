@@ -317,11 +317,12 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // moves nothing and answers `err <code> <why>`; the commands are applied at the next tick, so read `items`.
     // Stash and stash gold only at the chest: the same 2 cell test the stash panel opens with.
     auto item_verb = [&](const std::vector<std::string>& verb_args) {
-        if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "full" || verb_args[1] == "create")) {
+        if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "full" || verb_args[1] == "create" || verb_args[1] == "purge")) {
             if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: item ") + verb_args[1] + " needs d2d --vault-verbs\n";
             if (!scene || !town.world.actor || !town.world.game_data || !town.world.game_data->item_tables) return std::string("err not in a game\n");
             auto& carried = town.world.actor->character;
             if (verb_args[1] == "full") return vault::item_full(carried.items, *town.world.game_data->item_tables, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1);
+            if (verb_args[1] == "purge") return vault::item_purge(carried.items, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1);
             return vault::item_create(*scene, *town.world.game_data, carried, verb_args);
         }
         const std::string usage = "err item equip <id> [slot] | unequip <id> | merc-equip <id> | merc-unequip <head|torso|rhand|lhand> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool] | drop <id> ; gold deposit|withdraw <n>\n";
