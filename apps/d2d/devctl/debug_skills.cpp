@@ -127,7 +127,6 @@ void DebugVerbs::add_skills() {
             if (life > monster.stats.hit_points) monster.stats.hit_points = int(life);   // keep life <= max
             out += std::format(" life {} -> {}", monster.hit_points, life);
             monster.hit_points = int(life);
-            monster.last_hp = monster.hit_points;   // no "life dropped" effect from the edit
             if (frac < 0) monster.life_frac = 0;
         }
         if (frac >= 0) { monster.life_frac = int(frac); out += std::format(" frac {}", frac); }
