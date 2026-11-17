@@ -2182,6 +2182,8 @@ int main(int argc, char** argv) {
     bool opt_item_verbs = false;
     app.add_flag("--item-verbs", opt_item_verbs,
                  "Enable the item verbs (caps, item equip|unequip|move|identify|drop, gold deposit|withdraw) without the cheat verbs of --lab-verbs");
+    bool opt_vault_verbs = false;
+    app.add_flag("--vault-verbs", opt_vault_verbs, "SPIKE: the vault verbs (ground full, item full, item create); off by default, not implied by --lab-verbs");
     app.add_flag("--lockstep", opt_lockstep, "Game time moves only by the devctl `step <n>` verb");
     app.add_option("--time-scale", opt_time_scale, "Virtual time runs this many times faster than real time (no frame pacing above 1)");
     app.add_option("--seed", map_seed, "Map seed (act 1 layout and the Blood Moor)");
@@ -2257,6 +2259,7 @@ int main(int argc, char** argv) {
     d2d::client::DebugVerbs::set_lab_verbs(opt_lab_verbs);
     d2d::mpq::overlay::configured_dir() = opt_overlay_dir;
     d2d::client::DebugVerbs::set_item_verbs(opt_item_verbs);
+    d2d::client::DebugVerbs::set_vault_verbs(opt_vault_verbs);
     if (enable_crash_test && (!send_crash_reports || devctl_path.empty())) {
         d2d::log::error("--enable-crash-test requires --send-crash-reports and --devctl <path>");
         return 2;
