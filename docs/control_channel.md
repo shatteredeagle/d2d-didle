@@ -206,3 +206,12 @@ the working directory and in the system directory, not on `PATH`.
 
 No channel: neither has Unix sockets, so `listen()` logs that it didn't
 open the path and d2d runs without one (`docs/d2vita.md`, `docs/switch.md`).
+
+## Vault spike verbs (`--vault-verbs`, lab only, default off, not implied by `--lab-verbs`)
+
+Branch `didle/vault-spike`. SPIKE: not for upstream, no chest-proximity rule, no ledger line. Without the flag each verb answers `err vault verbs off: ... needs d2d --vault-verbs`.
+
+- `ground full [id]`: per non-gold ground item `#<id> raw=<hex> norm=<hex> <view>`. `raw` = the item as `write_item` writes it (file version 0x60); `norm` = same item with its place cleared (stored, stash, 0,0, slot 0) so copies compare whatever the cell.
+- `item full [id]`: the same lines for carried items.
+- `item create <hex> [stash|inv] [col row]`: parses the bytes with the save reader, refuses `parse` (bad hex, truncated, trailing bytes), `version` (item version other than 101), `dup` (carried item with the same non-zero seed and code), `nospace`, `place`; else `create id=<new unit id> at=<col>,<row>`. Takes the first free spot without col/row.
+- `item purge <id>`: drill housekeeping, removes a stored item.
