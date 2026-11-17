@@ -207,11 +207,14 @@ the working directory and in the system directory, not on `PATH`.
 No channel: neither has Unix sockets, so `listen()` logs that it didn't
 open the path and d2d runs without one (`docs/d2vita.md`, `docs/switch.md`).
 
-## Vault spike verbs (`--vault-verbs`, lab only, default off, not implied by `--lab-verbs`)
+## Vault verbs (`--vault-verbs`, lab only, default off, not implied by `--lab-verbs`)
 
-Branch `didle/vault-spike`. SPIKE: not for upstream, no chest-proximity rule, no ledger line. Without the flag each verb answers `err vault verbs off: ... needs d2d --vault-verbs`.
+Branch `didle/vault-verbs` (V1, built on `didle/vault-spike`). Private fork addition: NEVER upstream without the user's go. Code: `apps/d2d/devctl/vault_verbs.hpp`; test: `tests/vault_verbs_d2d.py`. Without the flag each verb answers `err vault verbs off: <verb> needs d2d --vault-verbs` and `caps` does not list them. With it, `caps` adds `ground.full,ground.take,item.full,item.create,item.vault,vault.stats`. The verbs run on the main loop's pump, so each is atomic within a tick; no chest-proximity rule (the bot walks first).
 
-- `ground full [id]`: per non-gold ground item `#<id> raw=<hex> norm=<hex> <view>`. `raw` = the item as `write_item` writes it (file version 0x60); `norm` = same item with its place cleared (stored, stash, 0,0, slot 0) so copies compare whatever the cell.
-- `item full [id]`: the same lines for carried items.
-- `item create <hex> [stash|inv] [col row]`: parses the bytes with the save reader, refuses `parse` (bad hex, truncated, trailing bytes), `version` (item version other than 101), `dup` (carried item with the same non-zero seed and code), `nospace`, `place`; else `create id=<new unit id> at=<col>,<row>`. Takes the first free spot without col/row.
-- `item purge <id>`: drill housekeeping, removes a stored item.
+- `ground full [id]`: per non-gold ground item `#<id> raw=<hex> norm=<hex> at=<x>,<y> <view>`. `raw` = the item as `write_item` writes it (file version 0x60); `norm` = same item with its place cleared (stored, stash, 0,0, slot 0), the key to compare copies.
+- `ground take <id>`: the same line, then the unit leaves the floor. Refuses `err item no such ground item`, `err gold`, `err state` (dead hero, or a joined game).
+- `item full [id]`: the same lines for carried items. `item vault <id>`: the line, then the item leaves the hero (grid or belt); refuses `err item`, `err place` (worn or socketed child), `err cursor`, `err state` (dead).
+- `item create <hex> [stash|inv] [col row] [key=<token>]`: parses with the save reader. Refuses `err parse` (bad hex, truncated, trailing bytes), `err version` (not 101), `err dup` (same non-zero seed and code carried, or the same `key` already created in this process), `err nospace`, `err place`, `err state` (dead hero). Else `create id=<new unit id> at=<col>,<row>`. `uid` is 0 on every d2d item, so a record has no seed identity: dedupe is the caller's `key` (the Go store derives it from the content hash plus the drop), identical content without a key is allowed (two identical normal items are legitimate). Persist with the `save` verb (read-back check and `.bak` are the save writer's).
+- `vault stats`: `vault creates=N takes=N vaults=N` (the ledger; each also logs a line).
+- `item purge <id>`: drill housekeeping only.
+- `debug give <code>` now answers `err nothing landed` for a code with no ground animation (a type code such as `bow`; the base item is `sbw`). Before, the reply named the previous item's id.
