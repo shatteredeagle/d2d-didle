@@ -216,8 +216,8 @@ sv = s.cmd("save").strip()
 check(sv == "ok", f"save: {sv}")
 save_file = os.path.join(home, ".config/d2d/save", "Vt.d2s")
 check(os.path.exists(save_file), "the .d2s exists")
-check(os.path.exists(save_file + ".bak"), "the .bak exists")
 s.close()
+check(os.path.exists(save_file + ".bak"), "the .bak exists after quit (the writer keeps the previous file)")
 s = Session(["--lab-verbs", "--vault-verbs"], home=home, load=True, name="Vt", cls=3)
 norms = {r["norm"] for r in full(s.cmd("item full")).values()}
 for r in keep.values():
