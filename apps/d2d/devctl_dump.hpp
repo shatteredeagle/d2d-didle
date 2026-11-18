@@ -51,7 +51,8 @@ inline const char* item_loc(const d2d::d2s::Item& item) {
 inline std::string inv_colour_json(const Scene& scene, const d2d::d2s::Item& item) {
     if (!DebugVerbs::item_verbs() && !DebugVerbs::vault_verbs()) return {};
     const auto [tint, colour] = scene.inv_tint_colour(item);
-    return std::format(",\"inv_tint\":{},\"inv_colour\":{}", tint, colour);
+    // inv_pic: the item's InvGfx index (ItemTypes VarInvGfx: jewels 0..5, rings 0..4, amulets/charms 0..2), -1 = the base picture.
+    return std::format(",\"inv_tint\":{},\"inv_colour\":{},\"inv_pic\":{}", tint, colour, item.picture);
 }
 
 }  // namespace dump_detail

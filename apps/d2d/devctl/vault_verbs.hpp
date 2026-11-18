@@ -80,7 +80,7 @@ using TintFn = std::function<std::pair<int, int>(const d2d::d2s::Item&)>;
 
 inline std::string line(const d2d::d2s::Item& item, int id, const d2d::d2s::ItemTables& tables, std::uint32_t version, const std::string& extra = {}, const TintFn& tint = {}) {
     std::string colour;
-    if (tint) { const auto [t, c] = tint(item); colour = std::format(" inv_tint={} inv_colour={}", t, c); }
+    if (tint) { const auto [t, c] = tint(item); colour = std::format(" inv_tint={} inv_colour={} inv_pic={}", t, c, item.picture); }
     return std::format("#{} raw={} norm={} {}{}{}\n", id, write_hex(item, tables, version), write_hex(normalized(item), tables, version), extra, view(item), colour);
 }
 

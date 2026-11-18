@@ -21,7 +21,7 @@ def pair(text):
 
 s = Session(["--item-verbs"], name="Ic", cls=3)
 j = json.loads(s.cmd("dump items").split("\n")[0])
-check(all("inv_tint" in it and "inv_colour" in it for it in j["items"]), "dump items carries inv_tint / inv_colour with --item-verbs")
+check(all("inv_tint" in it and "inv_colour" in it and "inv_pic" in it for it in j["items"]), "dump items carries inv_tint / inv_colour / inv_pic with --item-verbs")
 s.close()
 
 s = Session(["--lab-verbs", "--vault-verbs"], name="Ic", cls=3)
