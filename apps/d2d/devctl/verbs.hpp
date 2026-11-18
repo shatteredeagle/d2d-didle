@@ -337,7 +337,8 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
             if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: item ") + verb_args[1] + " needs d2d --vault-verbs\n";
             if (!scene || !town.world.actor || !town.world.game_data || !town.world.game_data->item_tables) return std::string("err not in a game\n");
             auto& carried = town.world.actor->character;
-            if (verb_args[1] == "full") return vault::item_full(carried.items, *town.world.game_data->item_tables, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1);
+            if (verb_args[1] == "full") return vault::item_full(carried.items, *town.world.game_data->item_tables, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1,
+                                                                [&](const d2d::d2s::Item& item) { return scene->inv_tint_colour(item); });
             if (verb_args[1] == "purge") return vault::item_purge(carried.items, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1);
             const bool dead = town.world.fight.dead();
             if (verb_args[1] == "vault") return vault::item_vault(carried.items, *town.world.game_data->item_tables, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1, dead);
@@ -459,7 +460,8 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
                 if (ground_args.size() < 3) return std::string("err ground take <id>\n");
                 return vault::ground_take(town.loot.ground, *game_data->item_tables, std::atoi(ground_args[2].c_str()), town.world.fight.dead());
             }
-            return vault::ground_full(town.net_game ? town.view.ground : town.loot.ground, *game_data->item_tables, ground_args.size() >= 3 ? std::atoi(ground_args[2].c_str()) : -1);
+            return vault::ground_full(town.net_game ? town.view.ground : town.loot.ground, *game_data->item_tables, ground_args.size() >= 3 ? std::atoi(ground_args[2].c_str()) : -1,
+                                     [&](const d2d::d2s::Item& item) { return scene ? scene->inv_tint_colour(item) : std::pair<int, int>{ 0, -1 }; });
         }
         std::string out;
         for (const auto& ground_item : town.net_game ? town.view.ground : town.loot.ground) {   // a joined game: the host's

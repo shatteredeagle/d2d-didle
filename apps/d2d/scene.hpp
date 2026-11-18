@@ -145,6 +145,16 @@ struct Scene : GameData {
                                       item.socketed && !item.socketed_items.empty() ? item.socketed_items[0].code : std::string{}, inv);
         return colour < 0 || colour >= 21 ? nullptr : colormaps[std::size_t(transform)].data() + colour * 256;
     }
+    // The inventory colour pair the item picture is drawn with (fork-only, --item-verbs / --vault-verbs): the base's InvTrans when it
+    // tints (else 0) and the colour index 0..20 (else -1), the same Colours::of(inv) chain as item_map.
+    [[nodiscard]] std::pair<int, int> inv_tint_colour(const d2d::d2s::Item& item) const {
+        const auto piece = item_pieces.find(item.code);
+        const int transform = piece == item_pieces.end() ? 0 : piece->second.inv_transform;
+        const int tint = d2d::compcode::tints_with(transform) ? transform : 0;
+        const int colour = item_colours.of(item.quality, item.unique_id, item.set_id, item.prefix, item.suffix, item.affixes, item.class_affix,
+                                      item.socketed && !item.socketed_items.empty() ? item.socketed_items[0].code : std::string{}, true);
+        return { tint, colour >= 0 && colour < 21 ? colour : -1 };
+    }
     // pal through a colormap (null: pal itself).
     [[nodiscard]] static d2d::palette::Palette mapped(const d2d::palette::Palette& base, const std::uint8_t* map) {
         if (!map) return base;

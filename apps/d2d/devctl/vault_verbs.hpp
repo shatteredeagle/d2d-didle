@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <set>
 #include <cstdint>
 #include <cstdlib>
@@ -74,15 +75,20 @@ inline std::string view(const d2d::d2s::Item& item) {
     return out;
 }
 
-inline std::string line(const d2d::d2s::Item& item, int id, const d2d::d2s::ItemTables& tables, std::uint32_t version, const std::string& extra = {}) {
-    return std::format("#{} raw={} norm={} {}{}\n", id, write_hex(item, tables, version), write_hex(normalized(item), tables, version), extra, view(item));
+// The inventory colour pair of an item (Scene::inv_tint_colour), set by the verbs that have a scene; null: the fields are left out.
+using TintFn = std::function<std::pair<int, int>(const d2d::d2s::Item&)>;
+
+inline std::string line(const d2d::d2s::Item& item, int id, const d2d::d2s::ItemTables& tables, std::uint32_t version, const std::string& extra = {}, const TintFn& tint = {}) {
+    std::string colour;
+    if (tint) { const auto [t, c] = tint(item); colour = std::format(" inv_tint={} inv_colour={}", t, c); }
+    return std::format("#{} raw={} norm={} {}{}{}\n", id, write_hex(item, tables, version), write_hex(normalized(item), tables, version), extra, view(item), colour);
 }
 
-inline std::string ground_full(const std::vector<d2d::game::Loot::GroundItem>& ground, const d2d::d2s::ItemTables& tables, int only) {
+inline std::string ground_full(const std::vector<d2d::game::Loot::GroundItem>& ground, const d2d::d2s::ItemTables& tables, int only, const TintFn& tint = {}) {
     std::string out;
     for (const auto& entry : ground) {
         if (entry.gold > 0 || (only >= 0 && entry.id != only)) continue;
-        out += line(entry.item, entry.id, tables, 0x60, std::format("at={:.1f},{:.1f} ", entry.x, entry.y));
+        out += line(entry.item, entry.id, tables, 0x60, std::format("at={:.1f},{:.1f} ", entry.x, entry.y), tint);
     }
     return out + "ok\n";
 }
@@ -115,10 +121,10 @@ inline std::string item_vault(std::vector<d2d::d2s::Item>& items, const d2d::d2s
     return out + "ok\n";
 }
 
-inline std::string item_full(const std::vector<d2d::d2s::Item>& items, const d2d::d2s::ItemTables& tables, int only) {
+inline std::string item_full(const std::vector<d2d::d2s::Item>& items, const d2d::d2s::ItemTables& tables, int only, const TintFn& tint = {}) {
     std::string out;
     for (const auto& item : items)
-        if (only < 0 || item.id == only) out += line(item, item.id, tables, 0x60);
+        if (only < 0 || item.id == only) out += line(item, item.id, tables, 0x60, {}, tint);
     return out + "ok\n";
 }
 

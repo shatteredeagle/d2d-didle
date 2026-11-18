@@ -47,6 +47,13 @@ inline const char* item_loc(const d2d::d2s::Item& item) {
     return item.panel == item_panel::kStash ? "stash" : item.panel == item_panel::kCube ? "cube" : "inventory";
 }
 
+// Fork-only (--item-verbs / --vault-verbs): the item picture's inventory colour pair, appended to an item row; empty with both flags off.
+inline std::string inv_colour_json(const Scene& scene, const d2d::d2s::Item& item) {
+    if (!DebugVerbs::item_verbs() && !DebugVerbs::vault_verbs()) return {};
+    const auto [tint, colour] = scene.inv_tint_colour(item);
+    return std::format(",\"inv_tint\":{},\"inv_colour\":{}", tint, colour);
+}
+
 }  // namespace dump_detail
 
 inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& character, Town& town, std::optional<Scene>& scene, Screen& screen) {
@@ -115,10 +122,10 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                 const auto size = d2d::rules::item_size(scene->rules, item.code);
                 const auto lines = item_lines(*scene, item, wearer.lvl, &wearer);
                 out += std::format("{}{{\"id\":{},\"code\":{},\"loc\":{},\"slot\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"quality\":{},\"ilvl\":{},\"sockets\":{},\"qty\":{},"
-                                   "\"dur\":[{},{}],\"unique\":{},\"set\":{},\"flags\":{{\"identified\":{},\"ethereal\":{},\"socketed\":{},\"runeword\":{}}},\"name\":{}}}",
+                                   "\"dur\":[{},{}],\"unique\":{},\"set\":{},\"flags\":{{\"identified\":{},\"ethereal\":{},\"socketed\":{},\"runeword\":{}}},\"name\":{}{}}}",
                                    first ? "" : ",", item.id, jstr(item.code), jstr(item_loc(item)), item.slot, item.column, item.row, size.first, size.second,
                                    item.quality, item.ilvl, item.sockets, item.quantity, item.durability, item.max_durability, item.unique_id, item.set_id,
-                                   item.identified, item.ethereal, item.socketed, item.runeword, jstr(lines.empty() ? "" : lines.front().text));
+                                   item.identified, item.ethereal, item.socketed, item.runeword, jstr(lines.empty() ? "" : lines.front().text), inv_colour_json(*scene, item));
                 first = false;
             }
             out += "]";
@@ -240,10 +247,10 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                     const auto size = d2d::rules::item_size(scene->rules, item.code);
                     const auto lines = item_lines(*scene, item, ms.level, &wearer);
                     worn += std::format("{}{{\"id\":{},\"code\":{},\"loc\":\"merc\",\"slot\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"quality\":{},\"ilvl\":{},\"sockets\":{},\"qty\":{},"
-                                        "\"dur\":[{},{}],\"unique\":{},\"set\":{},\"flags\":{{\"identified\":{},\"ethereal\":{},\"socketed\":{},\"runeword\":{}}},\"name\":{}}}",
+                                        "\"dur\":[{},{}],\"unique\":{},\"set\":{},\"flags\":{{\"identified\":{},\"ethereal\":{},\"socketed\":{},\"runeword\":{}}},\"name\":{}{}}}",
                                         first ? "" : ",", item.id, jstr(item.code), item.slot, item.column, item.row, size.first, size.second,
                                         item.quality, item.ilvl, item.sockets, item.quantity, item.durability, item.max_durability, item.unique_id, item.set_id,
-                                        item.identified, item.ethereal, item.socketed, item.runeword, jstr(lines.empty() ? "" : lines.front().text));
+                                        item.identified, item.ethereal, item.socketed, item.runeword, jstr(lines.empty() ? "" : lines.front().text), inv_colour_json(*scene, item));
                     first = false;
                 }
             }
