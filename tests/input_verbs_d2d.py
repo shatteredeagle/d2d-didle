@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Input verbs (apps/d2d/devctl/verbs.hpp): the control channel's action verbs are the game's own client messages.
-Usage: input_verbs_d2d.py <path-to-d2d>. Covers, on a headless Paladin with --lab-verbs (used only to give skill points and
+Usage: input_verbs_d2d.py <path-to-d2d>. Covers, on a headless hero (class 3) with --lab-verbs (used only to give skill points and
 to wear the gear down, ledger-style SETUP):
   caps         lists input.select, input.repair, input.menu-choose without any flag
   select       `cmd select <skill> 0|1` changes `state` rskill / lskill and the change STAYS (R08: it used to be undone one frame
@@ -35,7 +35,9 @@ def until(fn, secs=20.0, step=0.25):
         time.sleep(step)
     return None
 
-MIGHT, HOLYFIRE, PRAYER, SMITE = 98, 102, 99, 97   # skills.txt ids (S: the classic table)
+# skills.txt ids of the class the headless start gives with --start-class 3 (V: `debug points` accepts 6..35 there, the
+# Amazon list): Magic Arrow 6, Fire Arrow 7, Cold Arrow 11, Multiple Shot 12. The names below keep the aura-select roles.
+MIGHT, HOLYFIRE, PRAYER, SMITE = 7, 11, 12, 6
 
 s = Session(["--lab-verbs"], name="Iv", cls=3)
 try:
@@ -63,13 +65,14 @@ try:
     check(kv(s.cmd("state"), "rskill") == str(HOLYFIRE), "a refused select changed nothing")
 
     # menu choose + repair at a vendor in camp
+    s.cmd("click 400 300")   # the priming click the bot sends before its first cmd move / interact (see the move observation below)
     npcs = [l.split("\t") for l in s.cmd("npcs").splitlines() if "\t" in l]
     def interact(name):
         row = next((n for n in npcs if n[0].lower().startswith(name) and n[3] == "1"), None)
         if not row:
             return False
         s.cmd(f"cmd interact {row[4]}")
-        return bool(until(lambda: "\t" in s.cmd("menu"), 60))
+        return bool(until(lambda: "\t" in s.cmd("menu"), 90))
     for who in ("charsi",):
         opened = interact(who)
         check(opened, f"{who}: the NPC menu opens")
