@@ -141,11 +141,15 @@ std::string item_create(const SceneT& scene, const GameDataT& game_data, Charact
     if (dead) return "err state hero is dead\n";
     std::vector<std::string> args;
     std::string key;
+    int identified = -1;   // identified=1|0: set the identified flag after the parse; absent: the record's own flag (unchanged default)
     for (const auto& arg : all_args) {
-        if (arg.rfind("key=", 0) == 0) key = arg.substr(4); else args.push_back(arg);
+        if (arg.rfind("key=", 0) == 0) key = arg.substr(4);
+        else if (arg == "identified=1" || arg == "identified=0") identified = arg.back() - '0';
+        else if (arg.rfind("identified=", 0) == 0) return "err parse identified=0|1\n";
+        else args.push_back(arg);
     }
     if (!key.empty() && created_keys().count(key)) return "err dup key already created in this game\n";
-    if (args.size() < 3) return "err item create <hex> [stash|inv] [col row]\n";
+    if (args.size() < 3) return "err item create <hex> [stash|inv] [col row] [key=<token>] [identified=0|1]\n";
     const std::string& hex = args[2];
     if (hex.size() < 8 || hex.size() % 2) return "err parse odd or short hex\n";
     std::vector<std::byte> bytes;
@@ -165,6 +169,7 @@ std::string item_create(const SceneT& scene, const GameDataT& game_data, Charact
         return std::string("err parse ") + error.what() + "\n";
     }
     if (item.version != 101) return std::format("err version {}\n", item.version);
+    if (identified >= 0) item.identified = identified != 0;
     if (std::ranges::any_of(hero.items, [&](const auto& have) { return have.uid == item.uid && have.code == item.code && item.uid != 0; })) return "err dup same seed and code already carried\n";
     const bool inv = args.size() >= 4 && args[3] == "inv";
     const int panel = inv ? d2d::d2s::item_panel::kInventory : d2d::d2s::item_panel::kStash;
