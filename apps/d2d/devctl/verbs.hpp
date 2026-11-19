@@ -163,7 +163,19 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else if (verb == "resurrect") town.send(cmd::Resurrect{});
         else if (verb == "stat" && verb_args.size() >= 3) town.send(cmd::StatPoint{ int_arg(2, 0), int_arg(3, 1) });
         else if (verb == "skillpt" && verb_args.size() >= 3) town.send(cmd::SkillPoint{ int_arg(2, 0) });
-        else if (verb == "select" && verb_args.size() >= 4) town.send(cmd::SelectSkill{ int_arg(2, 0), int_arg(3, 0) != 0 });
+        else if (verb == "select" && verb_args.size() >= 4) {
+            // As the skill picker (and the touch pad's aura choice) does: the buttons first, then the message. The client
+            // sends skillbar.left / .right to the World every frame when they differ from the header (walk.cpp), so a bare
+            // 0x3c was undone one frame later and `state` (which reads the skillbar) never changed (deviation R08).
+            const int skill = int_arg(2, 0);
+            const bool left = int_arg(3, 0) != 0;
+            if (!town.world.actor || town.world.fight.dead()) return std::string("err select: not in a game or dead\n");
+            if (skill != 0 && !town.skill_known(town.skillbar.character.name, skill)) return std::string("err select: skill ") + std::to_string(skill) + " is not on the hero\n";
+            town.skillbar.choose(left, { skill, -1 });
+            if (town.net_game) town.net_game->hand(skill, left);
+            town.send(cmd::SelectSkill{ skill, left });
+        }
+        else if (verb == "repair" && verb_args.size() >= 3) town.send(cmd::Repair{ int_arg(2) });   // <item id>, or -1 for the repair-all button (needs the vendor's panel open: the store npc)
         else if (verb == "tobelt" && verb_args.size() >= 3) town.send(cmd::ToBelt{ int_arg(2, 0) });   // the held item into belt box n (0..15)
         else if (verb == "belt" && verb_args.size() >= 4 && verb_args[2] == "put") {   // belt put <item> [box]: a pack item to the belt (no shift-click in d2d)
             town.send(cmd::ToCursor{ int_arg(3) });
@@ -193,7 +205,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else return std::string("err cmd move <x> <y> | skill <id> <x> <y> [unit] [left] | interact <npc> | pickup <unit> | resurrect"
                                 " | stat <stat> [n] | skillpt <index> | select <skill> <left> | belt <slot> | belt put <item> [box] | tobelt <box> | waypoint <npc> <level>"
                                 " | caravan <npc> | imbue <npc> [item] | place <object> [item] | hand <item> | body <slot> | drop <item> | idwith <tool> <item> | stashgold <n> deposit|withdraw | grid <col> <row> | use <item> | said <npc> <string> | chat <npc|-1>"
-                                " | trade <npc> [gamble] | buy <stock> | sell <item> | close\n");
+                                " | trade <npc> [gamble] | buy <stock> | sell <item> | repair <item|-1> | close\n");
         return std::string("ok\n");
     });
     channel.on("key", [&](const std::vector<std::string>& args) {
@@ -321,7 +333,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // Capabilities the bot can feature-detect: `caps` lists the verb names this build answers (item verbs only with
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
-        std::string list = "state.caps";
+        std::string list = "state.caps,input.select,input.repair,input.menu-choose";
         if (DebugVerbs::item_verbs()) list += ",ui.labels";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,vault.stats";
@@ -474,7 +486,20 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     });
     // The open NPC menu's lines: "<text>\t<x>\t<y>" with a point inside
     // each (game pixels), header first; then its list box's rows shown.
-    channel.on("menu", [&](const std::vector<std::string>&) {
+    channel.on("menu", [&](const std::vector<std::string>& menu_args) {
+        // menu choose <text>: the line whose text matches (case-insensitive, first non-header one) is chosen as if pressed, with no
+        // pointer: the same branch the click takes in Town::update (menu_choose). The hire list's rows are not lines.
+        if (menu_args.size() >= 3 && menu_args[1] == "choose") {
+            if (town.npc_menu.npc < 0) return std::string("err menu: no NPC menu is open\n");
+            std::string want = menu_args[2];
+            for (std::size_t i = 3; i < menu_args.size(); ++i) want += " " + menu_args[i];
+            auto lower = [](std::string text) { for (auto& c : text) c = char(std::tolower((unsigned char)c)); return text; };
+            for (std::size_t i = 0; i < town.npc_menu.lines.size(); ++i) {
+                const auto& line = town.npc_menu.lines[i];
+                if (!line.header && lower(line.text) == lower(want)) { town.menu_choose = int(i); return std::string("ok\n"); }
+            }
+            return "err menu: no line \"" + want + "\"\n";
+        }
         std::string out;
         int base = town.npc_menu.y;
         for (const auto& line : town.npc_menu.lines) {

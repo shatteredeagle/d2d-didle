@@ -955,10 +955,11 @@ auto Town::update(std::vector<std::uint8_t>& framebuffer, const Mouse& frame_mou
             if (mouse.release_this_frame) list_release();   // let go in the same frame: game.exe takes its messages in order
         } else if (npc_menu.list && mouse.release_this_frame && (npc_menu.list->pressed >= 0 || npc_menu.list->part != d2d::rules::ListPart::kNone)) {
             list_release();
-        } else if (npc_menu.npc >= 0 && mouse.press_this_frame) {
+        } else if (npc_menu.npc >= 0 && (mouse.press_this_frame || menu_choose >= 0)) {
             menu_click = true;                            // the click is the menu's, not a walk
             menu_press = true;                            // ... and its release (a store button under it)
-            const int line_index = npc_menu.line_at(mouse.x, mouse.y, touch_enabled ? touch::kNpcLinePad : 0);
+            const int chosen = std::exchange(menu_choose, -1);   // the verb's line, or the one under the pointer
+            const int line_index = chosen >= 0 && std::size_t(chosen) < npc_menu.lines.size() ? chosen : npc_menu.line_at(mouse.x, mouse.y, touch_enabled ? touch::kNpcLinePad : 0);
             const auto action = line_index >= 0 ? npc_menu.lines[std::size_t(line_index)].action : NpcMenuState::kClose;
             const int npc_menu_arg = line_index >= 0 ? npc_menu.lines[std::size_t(line_index)].arg : -1;
             const int who = npc_menu.npc;
