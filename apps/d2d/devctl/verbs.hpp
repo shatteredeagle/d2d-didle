@@ -333,7 +333,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // Capabilities the bot can feature-detect: `caps` lists the verb names this build answers (item verbs only with
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
-        std::string list = "state.caps,input.select,input.repair,input.menu-choose";
+        std::string list = "state.caps,input.select,input.repair,input.menu-choose,input.item-equip,input.item-unequip,input.item-move,input.item-identify,input.item-drop,input.gold-stash";
         if (DebugVerbs::item_verbs()) list += ",ui.labels";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,vault.stats";
@@ -357,7 +357,12 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
             return vault::item_create(*scene, *town.world.game_data, carried, verb_args, dead);
         }
         const std::string usage = "err item equip <id> [slot] | unequip <id> | merc-equip <id> | merc-unequip <head|torso|rhand|lhand> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool] | drop <id> ; gold deposit|withdraw <n>\n";
-        if (!DebugVerbs::item_verbs()) return std::string("err lab verbs off: ") + verb_args[0] + " needs d2d --item-verbs\n";
+        // Promoted to ordinary input (Q13, ADR 0021; differential tests/input_items_diff_d2d.py): each is the client's own messages
+        // (ToCursor, ToBody, ToGrid, Drop, IdentifyWith, StashGold) in order, no flag. merc-equip / merc-unequip stay behind --item-verbs.
+        const bool input_item = verb_args.size() >= 2 && ((verb_args[0] == "item" && (verb_args[1] == "equip" || verb_args[1] == "unequip" || verb_args[1] == "move"
+                                                                                       || verb_args[1] == "identify" || verb_args[1] == "drop"))
+                                                          || (verb_args[0] == "gold" && (verb_args[1] == "deposit" || verb_args[1] == "withdraw")));
+        if (!input_item && !DebugVerbs::item_verbs()) return std::string("err lab verbs off: ") + verb_args[0] + " needs d2d --item-verbs\n";
         if (!scene || !town.world.actor || !town.world.level) return std::string("err not in a game\n");
         namespace iv = d2d::game::item_verbs;
         const auto& world = town.world;

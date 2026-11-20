@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Item verbs (apps/d2d/devctl/verbs.hpp, components/game/item_verbs.hpp), end to end on a headless d2d:
-`caps` advertises them only with --lab-verbs; `item equip|unequip` move the item through the server's own handlers and
+the old `item.*` caps names need --lab-verbs, the `input.item-*` names none; `item equip|unequip` move the item through the server's own handlers and
 end where the manual command sequence (`cmd hand`, `cmd body`, `cmd grid`) ends (a differential: both runs start from
 the same seed and the same give); refusals say why and move nothing. Usage: item_verbs_d2d.py <path-to-d2d>.
 Skips without MPQs."""
@@ -87,8 +87,10 @@ def final_state(rows):
 # 1. Without --lab-verbs: no capability, the verb is refused.
 off = Session([])
 try:
-    assert "item.equip" not in off.cmd("caps"), off.cmd("caps")
-    assert off.cmd("item equip 1").startswith("err lab verbs off"), off.cmd("item equip 1")
+    assert "item.equip" not in off.cmd("caps"), off.cmd("caps")             # the old lab names; the input.item-* names are advertised
+    assert "input.item-equip" in off.cmd("caps"), off.cmd("caps")
+    assert off.cmd("item equip 1").startswith("err item"), off.cmd("item equip 1")   # promoted to input (Q13): no flag, just the item check
+    assert off.cmd("item merc-equip 1").startswith("err lab verbs off"), off.cmd("item merc-equip 1")
 finally:
     off.close()
 
