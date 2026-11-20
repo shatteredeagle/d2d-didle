@@ -11,7 +11,7 @@ This is a derivative of [psi29a/d2decomped](https://github.com/psi29a/d2decomped
 * Lab and debug verbs (spawn, give, quest set, mana, states, cast, missile listing and more) for oracle tests against the original game. They are OFF by default and only exist behind `--lab-verbs`.
 * `--overlay-dir`: a table row overlay on top of the game data (default off).
 * Frame feed (`framefeed`) and `cursor on|off` verbs for a local viewer.
-* Item verbs (`caps`, `item equip|unequip|move|identify|drop`, gold deposit/withdraw) behind `--item-verbs` (off by default; `--lab-verbs` implies it).
+* Item verbs (`caps`, `item equip|unequip|move|identify|drop`, gold deposit/withdraw): ordinary input, no flag, since the 2026-11-20 differential (`tests/input_items_diff_d2d.py`); the merc item verbs and `labels` stay behind `--item-verbs` (off by default; `--lab-verbs` implies it).
 * Original d.idle pixel-art window icon and Steam library art (no third-party art).
 
 ## What is NOT in it
