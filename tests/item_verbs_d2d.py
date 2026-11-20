@@ -89,7 +89,7 @@ off = Session([])
 try:
     assert "item.equip" not in off.cmd("caps"), off.cmd("caps")             # the old lab names; the input.item-* names are advertised
     assert "input.item-equip" in off.cmd("caps"), off.cmd("caps")
-    assert off.cmd("item equip 1").startswith("err item"), off.cmd("item equip 1")   # promoted to input (Q13): no flag, just the item check
+    assert off.cmd("item equip 99999").startswith("err item"), off.cmd("item equip 99999")   # promoted to input (Q13): no flag, just the item check
     assert off.cmd("item merc-equip 1").startswith("err lab verbs off"), off.cmd("item merc-equip 1")
 finally:
     off.close()

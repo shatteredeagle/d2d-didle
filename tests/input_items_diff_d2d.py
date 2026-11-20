@@ -74,6 +74,9 @@ class Session:
         if raw:
             for i in (6, 8, 10):       # life, mana, stamina drift with regeneration and potions
                 raw[i] = 0
+        for row in (out["dump_items"].get("items", []) if isinstance(out["dump_items"], dict) else []):
+            for k in ("inv_tint", "inv_colour", "inv_pic"):   # only present with --item-verbs / --vault-verbs: a display extra, not state
+                row.pop(k, None)
         out["ground"] = self.cmd("ground")
         out["items_text"] = self.cmd("items")
         return out
