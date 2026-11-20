@@ -66,6 +66,31 @@ int main() try {
     assert(!d2d::rules::runeword_row(tables, socketed("buc", { "r03", "r01" })));             // a shield isn't Steel's
     assert(!d2d::rules::runeword_row(tables, socketed("lsd", { "r07", "r10", "r09", "r11" })));   // Spirit: a ladder row
     std::printf("OK: order, quality, a free socket, the base's type and ladder rows refuse\n");
+
+    // ADR 0024: the switch. Off is byte-identical to before; on accepts the ladder rows.
+    // Spirit: Tal Thul Ort Amn (r07 r10 r09 r11) in a sword or shield; Insight: Ral Tir Tal Sol in a polearm or staff.
+    const auto spirit = socketed("lsd", { "r07", "r10", "r09", "r11" });
+    const auto digest = [&](d2d::d2s::Item item) {
+        const bool made = d2d::rules::make_runeword(tables, item);
+        std::string out = made ? "1" : "0";
+        out += std::to_string(item.runeword) + "/" + std::to_string(item.runeword_id) + "/" + std::to_string(item.props.size());
+        for (const auto& prop : item.props) out += "," + std::to_string(prop.stat) + ":" + std::to_string(prop.value);
+        return out;
+    };
+    const auto off = digest(spirit);
+    assert(!d2d::rules::ladder_runewords() && off == digest(spirit) && off[0] == '0');
+    d2d::rules::ladder_runewords() = true;
+    const auto* spirit_row = d2d::rules::runeword_row(tables, spirit);
+    assert(spirit_row && spirit_row->ladder);
+    auto sword = spirit;
+    assert(d2d::rules::make_runeword(tables, sword) && sword.runeword && sword.runeword_id == spirit_row->save_id && !sword.props.empty());
+    assert(d2d::rules::runeword_row(tables, socketed("buc", { "r07", "r10", "r09", "r11" })));           // a shield too
+    assert(d2d::rules::runeword_row(tables, socketed("pax", { "r08", "r03", "r07", "r12" })) != nullptr);  // Insight (Ral Tir Tal Sol) in a polearm
+    assert(!d2d::rules::runeword_row(tables, socketed("lsd", { "r07", "r09", "r10", "r11" })));          // wrong order still refuses
+    assert(!d2d::rules::runeword_row(tables, socketed("lsd", { "r07", "r10", "r09" })));                 // too few runes
+    d2d::rules::ladder_runewords() = false;
+    assert(!d2d::rules::runeword_row(tables, spirit) && digest(spirit) == off);                           // off again: same digest
+    std::printf("OK: --ladder-runewords on makes Spirit and Insight, off is the vanilla table\n");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
