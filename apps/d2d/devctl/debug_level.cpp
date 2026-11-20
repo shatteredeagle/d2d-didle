@@ -128,7 +128,7 @@ void DebugVerbs::add_level() {
         std::string out = std::format("{{\"level\":{},\"unit\":\"cell\",\"width\":{},\"height\":{},\"rooms\":[", level.id, level.ds1.width(), level.ds1.height());
         for (std::size_t i = 0; i < level.rooms.size(); ++i) {
             const auto& room = level.rooms[i];
-            out += std::format("{}{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"preset\":{}}}", i ? "," : "", room.x, room.y, room.width, room.height, room.kind == 2 ? "true" : "false");
+            out += std::format("{}{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"preset\":{},\"def\":{}}}", i ? "," : "", room.x, room.y, room.width, room.height, room.kind == 2 ? "true" : "false", room.kind == 2 ? room.def : -1);
         }
         out += "],\"objects\":[";
         bool first = true;
