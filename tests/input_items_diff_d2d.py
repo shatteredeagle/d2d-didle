@@ -185,6 +185,8 @@ print("OK   flagless: caps list the input.* names, the six verbs run without --i
 verb, ref = Session(["--lab-verbs"]), Session(["--lab-verbs"])
 try:
     assert verb.ids() == ref.ids(), (verb.ids(), ref.ids())
+    start = verb.ids()
+    buc, tsc, isc = (next(i for i, r in start.items() if r[0] == code) for code in ("buc", "tsc", "isc"))
 
     # equip / unequip on the starting gear (a shield in the left hand, a javelin in the right)
     def r_unequip(item):
