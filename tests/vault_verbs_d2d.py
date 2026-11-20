@@ -157,7 +157,14 @@ check("creates=" in st and "takes=1" in st and "vaults=2" in st, f"ledger counts
 
 # worn item: refuses
 check(s.cmd("debug equip cap 1").startswith("ok"), "equip a cap")
-worn = [i for i, r in full(s.cmd("item full")).items() if "code=cap " in r["view"]]
+# `debug equip` pushes the item without an id; the game loop numbers it on its next tick. Under load the listing could
+# run first and carry id -1 (devp15 run: a flaky FAIL), so wait for a real id.
+worn = []
+for _ in range(50):
+    worn = [i for i, r in full(s.cmd("item full")).items() if i >= 0 and "code=cap " in r["view"]]
+    if worn:
+        break
+    time.sleep(0.2)
 if worn:
     check(s.cmd(f"item vault {worn[0]}").startswith("err place"), "a worn item is not vaulted")
 

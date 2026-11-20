@@ -36,7 +36,10 @@ def make_save(name, status, cls, level):
     # Char select lists saves newest file time first (FUN_00438ad0): each
     # one made is a minute older than the last, so they list as written.
     made = len(os.listdir(saves))
-    os.utime(path, (2_000_000_000 - made * 60, 2_000_000_000 - made * 60))
+    # Base time is "now - 1 day", not a fixed far-future date: the game rewrites the save it plays on exit with the real
+    # time, which must still sort newest (slot 0) so the roster's second double-click re-opens the same character.
+    stamp = int(time.time()) - 86400 - made * 60
+    os.utime(path, (stamp, stamp))
 
 real = os.environ.get("D2_SAVES_DIR")
 if real:
