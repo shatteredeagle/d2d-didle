@@ -2808,7 +2808,10 @@ inline std::string drink_at(const Tables& tables, std::vector<d2d::d2s::Item>& i
 // .. tempered (quality 4..9) nor a quest item (Items +0x12a), every socket
 // filled, its fillers Rune1.. in order, a `complete` row, none of its
 // etypes, one of its itypes. A `ladder` row only in a ladder game
-// (FUN_00562660: game +0x74), which d2d's never are.
+// (FUN_00562660: game +0x74), which d2d's never are, unless the d.idle
+// mode switch `--ladder-runewords` is on (ADR 0024 of the bot repo; lab
+// patch, not in the original game; default off = vanilla).
+inline bool& ladder_runewords() { static bool on = false; return on; }
 inline const Tables::Runeword* runeword_row(const Tables& tables, const d2d::d2s::Item& item) {
     const auto base = tables.item_base.find(item.code);
     const auto info = tables.item_info.find(item.code);
@@ -2816,7 +2819,7 @@ inline const Tables::Runeword* runeword_row(const Tables& tables, const d2d::d2s
         || item.socketed_items.empty() || int(item.socketed_items.size()) != item.sockets)
         return nullptr;
     for (const auto& row : tables.runewords) {
-        if (!row.complete || row.ladder || row.runes.size() != item.socketed_items.size()) continue;
+        if (!row.complete || (row.ladder && !ladder_runewords()) || row.runes.size() != item.socketed_items.size()) continue;
         if (!std::ranges::equal(row.runes, item.socketed_items, {}, {}, &d2d::d2s::Item::code)) continue;
         if (std::ranges::any_of(row.etypes, [&](const std::string& type) { return type_is(tables, info->second.type, type); })) continue;
         if (std::ranges::any_of(row.itypes, [&](const std::string& type) { return type_is(tables, info->second.type, type); })) return &row;
