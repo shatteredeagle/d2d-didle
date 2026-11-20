@@ -114,6 +114,46 @@ void DebugVerbs::add_level() {
         return std::format("ok {} {:.2f} {:.2f} {} {} {} {}\n", town.level->id, town.player.x, town.player.y,
                            town.level->ds1.width(), town.level->ds1.height(), town.level->world_x, town.level->world_y);
     });
+    // `debug levelmap`: the current level's rooms and objects as one JSON line (K1, read-only, no state is touched).
+    // Units: level cells (a cell is 5 subtiles, the unit `debug level` and `debug presets` use). Only what the engine
+    // already generated for the current level. `objects` is every objects-root unit `debug presets` lists (same walk).
+    add("levelmap", [this](const Args& /*args*/) -> Reply {
+        if (!town.level) return std::nullopt;
+        const auto& level = *town.level;
+        const auto esc = [](const std::string& text) {
+            std::string out;
+            for (const char c : text) { if (c == '"' || c == '\\') out += '\\'; if (static_cast<unsigned char>(c) >= 0x20) out += c; }
+            return out;
+        };
+        std::string out = std::format("{{\"level\":{},\"unit\":\"cell\",\"width\":{},\"height\":{},\"rooms\":[", level.id, level.ds1.width(), level.ds1.height());
+        for (std::size_t i = 0; i < level.rooms.size(); ++i) {
+            const auto& room = level.rooms[i];
+            out += std::format("{}{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"preset\":{}}}", i ? "," : "", room.x, room.y, room.width, room.height, room.kind == 2 ? "true" : "false");
+        }
+        out += "],\"objects\":[";
+        bool first = true;
+        for (std::size_t i = 0; i < level.npcs.size(); ++i) {
+            const auto& npc = level.npcs[i];
+            if (npc.root != "objects" || (npc.object_id == 0 && npc.name.empty())) continue;
+            namespace fn = d2d::rules::operate_fn;
+            const char* kind = npc.operate_fn == fn::kShrine ? "shrine" : npc.operate_fn == fn::kChest ? "chest" : npc.operate_fn == fn::kInifussTree ? "tree"
+                : npc.operate_fn == fn::kCairnStone ? "stone" : npc.operate_fn == fn::kGibbet ? "cage" : npc.operate_fn == fn::kWaypoint ? "waypoint"
+                : npc.operate_fn == fn::kSanctuaryPortal ? "portal" : npc.operate_fn == fn::kDoor ? "door" : "object";
+            const bool hidden = i < town.npc_states.size() && town.npc_states[i].hidden;
+            const std::string_view mode = i < town.npc_states.size() && !town.npc_states[i].mode.empty() ? std::string_view(town.npc_states[i].mode) : std::string_view(npc.mode);
+            out += std::format("{}{{\"index\":{},\"class\":{},\"name\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"kind\":\"{}\",\"state\":\"{}\",\"hidden\":{}}}",
+                               first ? "" : ",", i, npc.object_id, esc(npc.name), npc.x, npc.y, kind, esc(std::string(mode)), hidden ? "true" : "false");
+            first = false;
+        }
+        out += "],\"warps\":[";
+        for (std::size_t i = 0; i < level.warps.size(); ++i)
+            out += std::format("{}{{\"index\":{},\"x\":{:.1f},\"y\":{:.1f},\"to\":{}}}", i ? "," : "", i, level.warps[i].x, level.warps[i].y, level.warps[i].destination);
+        out += "],\"portals\":[";
+        first = true;
+        for (std::size_t i = 0; i < town.world.portal.size(); ++i)
+            if (const auto& open = town.world.portal[i]; open.level) { out += std::format("{}{{\"which\":{},\"level\":{},\"x\":{:.1f},\"y\":{:.1f}}}", first ? "" : ",", i, open.level->id, open.x, open.y); first = false; }
+        return out + "]}\nok\n";
+    });
     add("light", [this](const Args& args) -> Reply {   // the light grid round the player, a level (0..31) a subtile
         const std::pair<float, float> hero_at{ town.player.x, town.player.y };   // the player's light where they stand, as the frame's
         const auto light = frame_light(*town.scene, town.view, town.cam_x, town.cam_y, {}, -1, {}, nullptr, town.now_ms, &hero_at);   // the frame's clock: frame_light's eases keep it
