@@ -30,7 +30,7 @@ def tail_digest(s):   # what a read must not change: the unit list (ids, mode, l
     return s.cmd("monsters"), re.sub(r"tick=\d+|t=\d+|clock=\d+", "", s.cmd("state"))
 
 # gate
-s = Session([], name="Cr", cls=2, seed=5)
+s = Session([], name="Cr", cls=1, seed=5)
 try:
     for verb in ("minions", "skillstate", "combatlog"):
         r = s.cmd("debug " + verb)
@@ -38,7 +38,7 @@ try:
     check("read.minions" not in s.cmd("caps"), "caps lacks read.* without the flag")
 finally:
     s.close()
-s = Session(["--read-combat"], name="Cr", cls=2, seed=5)
+s = Session(["--read-combat"], name="Cr", cls=1, seed=5)
 try:
     caps = s.cmd("caps")
     check(all(c in caps for c in ("read.minions", "read.skillstate", "read.combat-events")), "caps lists read.minions, read.skillstate, read.combat-events with --read-combat")
@@ -49,7 +49,7 @@ finally:
     s.close()
 
 # minions: Necromancer, Clay Golem (75)
-s = Session(["--lab-verbs", "--no-save"], name="Cr", cls=2, seed=5)
+s = Session(["--lab-verbs", "--no-save"], name="Cr", cls=1, seed=5)
 try:
     r = s.cmd("debug points 75 3"); check(r.startswith("ok"), "give Clay Golem 3 points (SETUP): " + r.strip()[:60])
     check(s.cmd("debug mana full").startswith("ok"), "mana full (SETUP)")
@@ -74,7 +74,8 @@ finally:
     s.close()
 
 # skillstate: Paladin (3) and Sorceress (1)
-for cls, name, learn, absent in ((3, "Pa", [(96, "sacrifice"), (112, "blessed hammer")], 122), (1, "So", [(36, "fire bolt"), (59, "blizzard")], 64)):
+# --start-class is the charselect order, not the class id: 0 Sorceress, 1 Necromancer, 2 Paladin (V: `debug skillstate` class 1, 2, 3 on the builder)
+for cls, name, learn, absent in ((2, "Pa", [(96, "sacrifice"), (112, "blessed hammer")], 122), (0, "So", [(36, "fire bolt"), (59, "blizzard")], 64)):
     s = Session(["--lab-verbs", "--no-save"], name=name, cls=cls, seed=5)
     try:
         for sid, _ in learn:
@@ -94,7 +95,7 @@ for cls, name, learn, absent in ((3, "Pa", [(96, "sacrifice"), (112, "blessed ha
         m10 = {k["id"]: k for k in rd(s, "debug skillstate")["skills"]}[learn[1][0]]["mana"]
         check(m10 >= by[learn[1][0]]["mana"], f"class {cls}: mana cost does not fall with level ({by[learn[1][0]]['mana']} -> {m10})")
         check(all("visible" in k and "hidden" in k for k in ss["skills"]), f"class {cls}: every row marked visible/hidden")
-        if cls == 1:   # delay skill: Blizzard
+        if cls == 0:   # delay skill: Blizzard
             s.cmd("debug mana full"); s.cmd("debug goto 2"); time.sleep(2.0)
             s.cmd("debug points 59 3"); s.cmd("debug mana full")
             check(s.cmd("debug cast 59 30 30").startswith("ok"), "cast Blizzard")
@@ -108,7 +109,7 @@ for cls, name, learn, absent in ((3, "Pa", [(96, "sacrifice"), (112, "blessed ha
         s.close()
 
 # combatlog: Sorceress scripted fight
-s = Session(["--lab-verbs", "--no-save"], name="Cl", cls=1, seed=5)
+s = Session(["--lab-verbs", "--no-save"], name="Cl", cls=0, seed=5)
 try:
     s.cmd("debug points 36 5"); s.cmd("debug goto 2"); time.sleep(2.0); s.cmd("debug mana full")
     r = s.cmd("debug spawn fallen 1")
