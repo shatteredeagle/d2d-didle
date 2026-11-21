@@ -5,7 +5,8 @@ Usage: levelobjects_d2d.py <path-to-d2d>. Checks, on Dark Wood (5) and Tristram 
   presets       Dark Wood lists a waypoint object preset (objects.txt Name Waypoint, kind waypoint) with a cell and a room at arrival
   differential  after the player is put there (`debug warp`, SETUP only) the built waypoint of `debug levelmap` sits within 1 cell of the preset
   superset      every built object of `debug levelmap` that is not a random one has a preset within 1 cell
-  tristram      Tristram lists the cage (kind cage) and the five stones (kind stone) as presets
+  tristram      Tristram lists the cage (kind cage) as a preset; the stones are not DS1 presets (printed)
+  tree          Dark Wood lists the Tree of Inifuss (class 30)
   read-only     `state` + `debug presets` + the verb's presets are equal before/after repeats; answers without --lab-verbs
 Skips without MPQs."""
 import json, os, sys, time
@@ -35,6 +36,8 @@ try:
     objs = doc["objpresets"]
     wps = [o for o in objs if o["kind"] == "waypoint"]
     print("level 5:", len(objs), "object presets,", sum(o["built"] for o in objs), "built at arrival; waypoints", wps)
+    print("level 5 trees:", [o for o in objs if o["kind"] == "tree"])
+    check(any(o["kind"] == "tree" and o["class"] == 30 for o in objs), "Dark Wood lists the Tree of Inifuss (class 30) preset")
     check(len(wps) >= 1 and wps[0]["name"] == "Waypoint" and wps[0]["room"] >= 0, "Dark Wood lists a Waypoint object preset with a room")
     check(all(o["x"] > 0 and o["y"] > 0 for o in objs), "object presets have a cell")
     built_at_arrival = len(js(s, "debug levelmap")["objects"])
@@ -62,10 +65,9 @@ try:
     for o in t:
         kinds[o["kind"]] = kinds.get(o["kind"], 0) + 1
     print("level 38 kinds:", kinds)
-    print("level 38 named objects:", sorted({(o["class"], o["name"]) for o in t if o["name"]}))
-    print("level 38 built objects (levelmap):", sorted({(o["class"], o["name"], o["kind"]) for o in js(s, "debug levelmap")["objects"]}))
     check(kinds.get("cage", 0) >= 1, "Tristram lists the cage preset")
-    check(kinds.get("stone", 0) == 5, f"Tristram lists the five stones ({kinds.get('stone', 0)})")
+    # The five Cairn Stones are not DS1 preset units (the quest code makes them): none here, said out loud.
+    print("Tristram stone presets (DS1):", kinds.get("stone", 0))
 finally:
     s.close()
 s2 = Session([], name="Lo", cls=3, seed=5)
