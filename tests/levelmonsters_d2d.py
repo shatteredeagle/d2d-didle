@@ -39,8 +39,10 @@ try:
         check(doc["level"] == level, f"levelmonsters names level {level}")
         mine = sorted((m["id"], m["name"], m["x"], m["y"]) for m in doc["monsters"])
         eng = sorted(walk(s))
-        diff = [m for m in mine if not any(m[:2] == e[:2] and abs(m[2] - e[2]) < 0.06 and abs(m[3] - e[3]) < 0.06 for e in eng)]
-        diff += [e for e in eng if not any(m[:2] == e[:2] and abs(m[2] - e[2]) < 0.06 and abs(m[3] - e[3]) < 0.06 for m in mine)]
+        # monsters walk between the two calls (the game runs): identity (unit id, name) must match, positions within 3 cells
+        diff = [m for m in mine if not any(m[:2] == e[:2] and abs(m[2] - e[2]) < 3 and abs(m[3] - e[3]) < 3 for e in eng)]
+        diff += [e for e in eng if not any(m[:2] == e[:2] and abs(m[2] - e[2]) < 3 and abs(m[3] - e[3]) < 3 for m in mine)]
+        print("superunique monsters:", [(m["id"], m["display"], m["x"], m["y"], m["boss"]) for m in doc["monsters"] if m["boss"] == "superunique"])
         check(not diff, f"level {level}: {len(mine)} monsters, 0 differences against the monsters verb ({diff[:3]})")
         print(f"level {level}: rooms_up {doc['rooms_up']}, {len(doc['presets'])} monster presets, "
               f"superunique presets {[(p['name'], p['x'], p['y'], p['room'], p['up']) for p in doc['presets'] if p['kind'] == 'superunique']}")
@@ -48,11 +50,13 @@ try:
             sup = [p for p in doc["presets"] if p["kind"] == "superunique"]
             check(any("ountess" in p["name"] for p in sup), "Tower Cellar 5 lists the Countess's superunique preset")
             check(all(p["x"] > 0 and p["y"] > 0 and p["room"] >= 0 for p in sup), "superunique presets have a cell and a room")
-        before = (s.cmd("state"), s.cmd("debug presets"), s.cmd("monsters"), s.cmd("debug levelmonsters"))
+        # reads change nothing: the presets part is static, and the reads do not alter the unit ids / names
+        before = (s.cmd("debug presets"), lm(s))
         for _ in range(3):
             s.cmd("debug levelmonsters")
-        after = (s.cmd("state"), s.cmd("debug presets"), s.cmd("monsters"), s.cmd("debug levelmonsters"))
-        check(before[1] == after[1] and before[3] == after[3], f"level {level}: presets and levelmonsters unchanged after reads")
+        after = (s.cmd("debug presets"), lm(s))
+        check(before[0] == after[0] and before[1]["presets"] == after[1]["presets"] and before[1]["level"] == after[1]["level"],
+              f"level {level}: presets and levelmonsters presets unchanged after reads")
 finally:
     s.close()
 s2 = Session([], name="Lm", cls=3, seed=5)   # no --lab-verbs: the verb is on the read-only allow-list
