@@ -56,9 +56,13 @@ try:
     ss = rd(s, "debug skillstate")
     golem = [k for k in ss["skills"] if k["id"] == 75]
     check(len(golem) == 1 and golem[0]["level"] == 3 and golem[0]["base"] == 3 and "clay" in golem[0]["name"].lower(), f"skillstate lists Clay Golem level 3: {golem[:1]}")
-    r = s.cmd("debug cast 75 1 1")
+    cam = re.search(r"cam=([\d.]+),([\d.]+)", s.cmd("state"))
+    r = s.cmd(f"debug cast 75 {cam.group(1)} {cam.group(2)}")
     check(r.startswith("ok"), "cast Clay Golem: " + r.strip()[:60])
-    time.sleep(2.5)
+    for _ in range(30):
+        time.sleep(0.5)
+        if rd(s, "debug minions")["minions"]:
+            break
     mine = rd(s, "debug minions")
     pets = [l for l in s.cmd("debug pets").splitlines() if l and l != "ok"]
     check(len(mine["minions"]) >= 1 and len(mine["minions"]) == len(pets), f"minions {len(mine['minions'])} rows equal the engine walk `debug pets` {len(pets)} rows")
@@ -74,8 +78,8 @@ finally:
     s.close()
 
 # skillstate: Paladin (3) and Sorceress (1)
-# --start-class is the charselect order, not the class id: 0 Sorceress, 1 Necromancer, 2 Paladin (V: `debug skillstate` class 1, 2, 3 on the builder)
-for cls, name, learn, absent in ((2, "Pa", [(96, "sacrifice"), (112, "blessed hammer")], 122), (0, "So", [(36, "fire bolt"), (59, "blizzard")], 64)):
+# --start-class is the charselect order, not the class id: 1 Necromancer, 2 Paladin, 4 Sorceress (V: `state` class= against `debug points` on the builder)
+for cls, name, learn, absent in ((2, "Pa", [(96, "sacrifice"), (112, "blessed hammer")], 122), (4, "So", [(36, "fire bolt"), (59, "blizzard")], 64)):
     s = Session(["--lab-verbs", "--no-save"], name=name, cls=cls, seed=5)
     try:
         for sid, _ in learn:
@@ -95,7 +99,7 @@ for cls, name, learn, absent in ((2, "Pa", [(96, "sacrifice"), (112, "blessed ha
         m10 = {k["id"]: k for k in rd(s, "debug skillstate")["skills"]}[learn[1][0]]["mana"]
         check(m10 >= by[learn[1][0]]["mana"], f"class {cls}: mana cost does not fall with level ({by[learn[1][0]]['mana']} -> {m10})")
         check(all("visible" in k and "hidden" in k for k in ss["skills"]), f"class {cls}: every row marked visible/hidden")
-        if cls == 0:   # delay skill: Blizzard
+        if cls == 4:   # delay skill: Blizzard
             s.cmd("debug mana full"); s.cmd("debug goto 2"); time.sleep(2.0)
             s.cmd("debug points 59 3"); s.cmd("debug mana full")
             check(s.cmd("debug cast 59 30 30").startswith("ok"), "cast Blizzard")
@@ -109,7 +113,7 @@ for cls, name, learn, absent in ((2, "Pa", [(96, "sacrifice"), (112, "blessed ha
         s.close()
 
 # combatlog: Sorceress scripted fight
-s = Session(["--lab-verbs", "--no-save"], name="Cl", cls=0, seed=5)
+s = Session(["--lab-verbs", "--no-save"], name="Cl", cls=4, seed=5)
 try:
     s.cmd("debug points 36 5"); s.cmd("debug goto 2"); time.sleep(2.0); s.cmd("debug mana full")
     r = s.cmd("debug spawn fallen 1")
