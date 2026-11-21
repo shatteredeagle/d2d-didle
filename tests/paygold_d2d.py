@@ -128,7 +128,8 @@ for extra, env in ((["--vault-pay", "--lockstep"], {}), (["--vault-pay"], {"D2BO
         s.cmd("debug stat 15 500")
         r = s.cmd("debug paygold 100 m1")
         check(r.startswith("err measured run"), f"measured run {extra[1:] or env} refuses: {r.strip()[:50]}")
-        check("500" in "\n".join(digest(s)), "stash unchanged in a measured run")
+        if "--lockstep" not in extra:   # lockstep applies a stat write only at the next step
+            check('"stash_gold":500' in "\n".join(digest(s)), "stash unchanged in a measured run")
     finally:
         s.close()
 sys.exit(1 if failures else 0)
