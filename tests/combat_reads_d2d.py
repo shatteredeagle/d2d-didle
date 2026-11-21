@@ -49,9 +49,9 @@ finally:
     s.close()
 
 # minions: Necromancer, Clay Golem (75)
-s = Session(["--lab-verbs"], name="Cr", cls=2, seed=5)
+s = Session(["--lab-verbs", "--no-save"], name="Cr", cls=2, seed=5)
 try:
-    check(s.cmd("debug points 75 3").startswith("ok"), "give Clay Golem 3 points (SETUP)")
+    r = s.cmd("debug points 75 3"); check(r.startswith("ok"), "give Clay Golem 3 points (SETUP): " + r.strip()[:60])
     check(s.cmd("debug mana full").startswith("ok"), "mana full (SETUP)")
     ss = rd(s, "debug skillstate")
     golem = [k for k in ss["skills"] if k["id"] == 75]
@@ -75,7 +75,7 @@ finally:
 
 # skillstate: Paladin (3) and Sorceress (1)
 for cls, name, learn, absent in ((3, "Pa", [(96, "sacrifice"), (112, "blessed hammer")], 122), (1, "So", [(36, "fire bolt"), (59, "blizzard")], 64)):
-    s = Session(["--lab-verbs"], name=name, cls=cls, seed=5)
+    s = Session(["--lab-verbs", "--no-save"], name=name, cls=cls, seed=5)
     try:
         for sid, _ in learn:
             s.cmd(f"debug points {sid} 1")
@@ -108,7 +108,7 @@ for cls, name, learn, absent in ((3, "Pa", [(96, "sacrifice"), (112, "blessed ha
         s.close()
 
 # combatlog: Sorceress scripted fight
-s = Session(["--lab-verbs"], name="Cl", cls=1, seed=5)
+s = Session(["--lab-verbs", "--no-save"], name="Cl", cls=1, seed=5)
 try:
     s.cmd("debug points 36 5"); s.cmd("debug goto 2"); time.sleep(2.0); s.cmd("debug mana full")
     r = s.cmd("debug spawn fallen 1")
