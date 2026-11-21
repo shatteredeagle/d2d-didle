@@ -82,7 +82,8 @@ class Session:
         for row in (out["dump_items"].get("items", []) if isinstance(out["dump_items"], dict) else []):
             for k in ("inv_tint", "inv_colour", "inv_pic"):
                 row.pop(k, None)
-        out["ground"] = self.cmd("ground")
+        # the ground as ids and codes (its screen columns follow the camera, which the pointer path moves a little)
+        out["ground"] = sorted((l.split("\t")[0], l.split("\t")[4]) for l in self.cmd("ground").splitlines() if "\t" in l)
         out["items_text"] = self.cmd("items")
         v = self.dump("vendor")
         out["vendor_stock"] = [[(i.get("code"), i.get("qty")) for i in tab] for tab in v["vendor"]["tabs"]] if isinstance(v, dict) and "vendor" in v else None
@@ -107,7 +108,7 @@ def until(fn, secs):
 results = []   # (verb, scenario, parts that differ)
 
 
-def step(verb, name, v, r, vact, ract, noop=False, wait=1.5, expect=None):
+def step(verb, name, v, r, vact, ract, noop=False, wait=1.5, expect=None, nopos=False):
     """Run vact on the verb session and ract on the reference, settle, compare digests. A step that is not a refusal must
     change the verb session (else two idle runs would pass); a refusal must change nothing and start with `expect`."""
     before = v.digest()
@@ -115,6 +116,11 @@ def step(verb, name, v, r, vact, ract, noop=False, wait=1.5, expect=None):
     ract(r, reply)
     time.sleep(wait)
     dv, dr = v.digest(), r.digest()
+    if nopos:                  # a vendor step: where the hero stands is not the question (the pointer path may nudge it)
+        for d in (dv, dr, before):
+            d.pop("level", None)
+            if isinstance(d.get("dump_player"), dict):
+                d["dump_player"].get("player", {}).pop("x", None); d["dump_player"].get("player", {}).pop("y", None)
     parts = diff(dv, dr)
     if os.environ.get("IID_SHOW") and parts:
         import difflib
@@ -274,14 +280,14 @@ try:
             print(f"SKIPPED buy {label}: Akara stocks no {code}")
             continue
         step("buy", f"{label} ({code}) from Akara: verb vs right-click on the stock cell", verb, ref,
-             lambda s: s.cmd(f"buy {idx} {tab}"), click_buy(tab, col, row), expect="{")
+             lambda s: s.cmd(f"buy {idx} {tab}"), click_buy(tab, col, row), expect="{", nopos=True)
     tab, idx, col, row = stock_cell(verb, "mp1")
-    step("buy", "a second potion type (mp1)", verb, ref, lambda s: s.cmd(f"buy {idx} {tab}"), click_buy(tab, col, row), expect="{")
+    step("buy", "a second potion type (mp1)", verb, ref, lambda s: s.cmd(f"buy {idx} {tab}"), click_buy(tab, col, row), expect="{", nopos=True)
     # refusals: nothing changes on the verb side
-    step("buy", "refusal: no such stock index", verb, ref, lambda s: s.cmd("buy 999 0"), lambda s, rep: None, noop=True, expect="err stock")
+    step("buy", "refusal: no such stock index", verb, ref, lambda s: s.cmd("buy 999 0"), lambda s, rep: None, noop=True, expect="err stock", nopos=True)
     for s in (verb, ref):
         s.cmd("debug stat 14 0"); s.cmd("debug stat 15 0")
-    step("buy", "refusal: out of gold", verb, ref, lambda s: s.cmd(f"buy {idx} {tab}"), lambda s, rep: None, noop=True, expect="err gold")
+    step("buy", "refusal: out of gold", verb, ref, lambda s: s.cmd(f"buy {idx} {tab}"), lambda s, rep: None, noop=True, expect="err gold", nopos=True)
     for s in (verb, ref):
         s.cmd("debug stat 14 50000")
 
@@ -291,12 +297,12 @@ try:
     sellable = [i for i, r in rows.items() if r[0] in ("buc", "jav", "tsc", "isc") and r[1] == 0]   # stored in the pack
     pick = next((i for i, r in rows.items() if r[0] == "isc"), None)
     h1 = give(verb, "hax", "pack"); assert give(ref, "hax", "pack") == h1
-    step("sell", "an axe from the pack: verb vs ctrl-click", verb, ref, lambda s: s.cmd(f"sell {h1}"), click_sell(h1), expect="{")
+    step("sell", "an axe from the pack: verb vs ctrl-click", verb, ref, lambda s: s.cmd(f"sell {h1}"), click_sell(h1), expect="{", nopos=True)
     c1 = give(verb, "cap", "pack"); assert give(ref, "cap", "pack") == c1
-    step("sell", "a cap from the pack: verb vs the Sell message", verb, ref, lambda s: s.cmd(f"sell {c1}"), lambda s, rep: s.cmd(f"cmd sell {c1}"), expect="{")
-    step("sell", "refusal: no such item", verb, ref, lambda s: s.cmd("sell 99999"), lambda s, rep: None, noop=True, expect="err item")
+    step("sell", "a cap from the pack: verb vs the Sell message", verb, ref, lambda s: s.cmd(f"sell {c1}"), lambda s, rep: s.cmd(f"cmd sell {c1}"), expect="{", nopos=True)
+    step("sell", "refusal: no such item", verb, ref, lambda s: s.cmd("sell 99999"), lambda s, rep: None, noop=True, expect="err item", nopos=True)
     close_panels(verb); close_panels(ref)
-    step("sell", "refusal: no window open", verb, ref, lambda s: s.cmd(f"sell {pick}") if pick else "err closed\n", lambda s, rep: None, noop=True, expect="err closed")
+    step("sell", "refusal: no window open", verb, ref, lambda s: s.cmd(f"sell {pick}") if pick else "err closed\n", lambda s, rep: None, noop=True, expect="err closed", nopos=True)
 
     # ---- waypoint: Rogue Encampment -> Cold Plains -> back -----------------------------------------------------------
     close_panels(verb); close_panels(ref)
@@ -330,10 +336,9 @@ try:
     # ---- portal: cast in the field, enter, come back -----------------------------------------------------------------
     for s in (verb, ref):
         s.cmd("debug goto 2"); time.sleep(2.0)
-    tbk = give(verb, "tbk", "pack"); assert give(ref, "tbk", "pack") == tbk
-    x, y = verb.cmd("debug level").split()[2:4]
-    for s in (verb, ref):
-        s.cmd(f"cmd skill 220 {float(x) + 2:.1f} {float(y):.1f} -1 0 {tbk}")
+    tsc = give(verb, "tsc", "pack"); assert give(ref, "tsc", "pack") == tsc
+    for s in (verb, ref):      # a Scroll of Town Portal used from the pack (UseItem, what a right-click sends); the tome's cast is `cmd skill`
+        s.cmd(f"cmd use {tsc}")
     time.sleep(2.0)
     pv = jline(verb.cmd("portal"))["portals"]; pr = jline(ref.cmd("portal"))["portals"]
     assert pv and pv == pr, ("no town portal after the cast", pv, pr)
