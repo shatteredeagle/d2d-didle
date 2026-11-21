@@ -214,6 +214,8 @@ void DebugVerbs::add_level() {
         for (std::size_t i = 0; i < level.units.size(); ++i) {
             const auto& unit = level.units[i];
             if (unit.type != d2d::rules::unit_type::kObject) continue;
+            // A unit of a room laid off the level's grid (an edge room's overhang, a stale offset) is not in the level: none listed.
+            if (unit.x < 0 || unit.y < 0 || unit.x >= level.ds1.width() * 5 || unit.y >= level.ds1.height() * 5) continue;
             std::string name;
             int operate = 0;
             if (builder && unit.id > 0 && unit.id <= 0x23d)

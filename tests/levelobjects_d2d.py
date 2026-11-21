@@ -39,7 +39,8 @@ try:
     print("level 5 trees:", [o for o in objs if o["kind"] == "tree"])
     check(any(o["kind"] == "tree" and o["class"] == 30 for o in objs), "Dark Wood lists the Tree of Inifuss (class 30) preset")
     check(len(wps) >= 1 and wps[0]["name"] == "Waypoint" and wps[0]["room"] >= 0, "Dark Wood lists a Waypoint object preset with a room")
-    check(all(o["x"] > 0 and o["y"] > 0 for o in objs), "object presets have a cell")
+    lmap = js(s, "debug levelmap")
+    check(all(0 <= o["x"] < lmap["width"] and 0 <= o["y"] < lmap["height"] for o in objs), "object presets lie inside the level (no off-grid units)")
     built_at_arrival = len(js(s, "debug levelmap")["objects"])
     check(len(objs) > built_at_arrival, f"presets ({len(objs)}) exceed the objects built at arrival ({built_at_arrival})")
     if wps:
