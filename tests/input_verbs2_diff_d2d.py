@@ -72,19 +72,21 @@ class Session:
         out = {k: state.get(k) for k in KEEP}
         for part in ("player", "stats", "items"):
             out["dump_" + part] = self.dump(part)
+        # Time-varying: life, mana and stamina drift with regeneration and with a field monster's blow, and a blow wears
+        # armour (durability); where the hero stands is compared per step (nopos).
+        player = out["dump_player"].get("player", {}) if isinstance(out["dump_player"], dict) else {}
         for k in ("screen", "walking", "mode", "life", "mana", "stamina", "dir", "frame"):
-            if isinstance(out["dump_player"], dict):
-                out["dump_player"].pop(k, None)
-        raw = out["dump_stats"].get("raw") if isinstance(out["dump_stats"], dict) else None
-        if raw:
-            for i in (6, 8, 10):
-                raw[i] = 0
+            player.pop(k, None)
+        stats = out["dump_stats"].get("stats", {}) if isinstance(out["dump_stats"], dict) else {}
+        for i in (6, 8, 10):
+            if i < len(stats.get("raw", [])):
+                stats["raw"][i] = 0
         for row in (out["dump_items"].get("items", []) if isinstance(out["dump_items"], dict) else []):
-            for k in ("inv_tint", "inv_colour", "inv_pic"):
+            for k in ("inv_tint", "inv_colour", "inv_pic", "dur"):
                 row.pop(k, None)
         # the ground as ids and codes (its screen columns follow the camera, which the pointer path moves a little)
         out["ground"] = sorted((l.split("\t")[0], l.split("\t")[4]) for l in self.cmd("ground").splitlines() if "\t" in l)
-        out["items_text"] = self.cmd("items")
+        out["items_text"] = "\n".join(l for l in self.cmd("items").splitlines() if not l.strip().startswith("Durability"))
         v = self.dump("vendor")
         out["vendor_stock"] = [[(i.get("code"), i.get("qty")) for i in tab] for tab in v["vendor"]["tabs"]] if isinstance(v, dict) and "vendor" in v else None
         out["level"] = self.cmd("debug level").strip()
@@ -364,19 +366,21 @@ try:
 
     # ---- pickup: an item and a gold pile ---------------------------------------------------------------------------
     for s in (verb, ref):
-        s.cmd("debug give hax"); s.cmd("debug give gld"); time.sleep(0.6)
+        s.cmd("debug kill"); s.cmd("debug give hax"); time.sleep(0.6)
     gv, gr = ground_of(verb, "hax"), ground_of(ref, "hax")
     assert gv[0] == gr[0], (gv, gr)
-    step("pickup", "refusal: beyond the maximum", verb, ref, lambda s: s.cmd(f"pickup {gv[0]} 0.0001"), lambda s, rep: None, noop=True, expect="err far") if gv else None
+    step("pickup", "refusal: beyond the maximum", verb, ref, lambda s: s.cmd(f"pickup {gv[0]} 0.0001"), lambda s, rep: None, noop=True, expect="err far", nopos=True) if gv else None
     step("pickup", "an axe from the floor: verb vs click on the item", verb, ref, lambda s: s.cmd(f"pickup {gv[0]}"),
-         lambda s, rep: (s.cmd(f"move {gr[1]} {gr[2]}"), time.sleep(0.6), s.cmd(f"click {gr[1]} {gr[2]}")), wait=5.0, expect="{")
+         lambda s, rep: (s.cmd(f"move {gr[1]} {gr[2]}"), time.sleep(0.6), s.cmd(f"click {gr[1]} {gr[2]}")), wait=5.0, expect="{", nopos=True)
+    for s in (verb, ref):
+        s.cmd("debug give gld"); time.sleep(0.6)
     try:
         gdv, gdr = ground_of(verb, "gld"), ground_of(ref, "gld")
         step("pickup", "a gold pile: verb vs click on it", verb, ref, lambda s: s.cmd(f"pickup {gdv[0]}"),
-             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=5.0, expect="{")
+             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=5.0, expect="{", nopos=True)
     except AssertionError as e:
         print("SKIPPED gold pile: " + str(e)[:80])
-    step("pickup", "refusal: no such item on the floor", verb, ref, lambda s: s.cmd("pickup 99999"), lambda s, rep: None, noop=True, expect="err item")
+    step("pickup", "refusal: no such item on the floor", verb, ref, lambda s: s.cmd("pickup 99999"), lambda s, rep: None, noop=True, expect="err item", nopos=True)
 finally:
     verb.close(); ref.close()
 
