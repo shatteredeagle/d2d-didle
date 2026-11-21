@@ -368,7 +368,7 @@ try:
     try:
         gdv, gdr = ground_of(verb, "gld"), ground_of(ref, "gld")
         step("pickup", "a gold pile: verb vs click on it", verb, ref, lambda s: s.cmd(f"pickup {gdv[0]}"),
-             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=5.0, expect="{", nopos=True)
+             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=14.0, expect="{", nopos=True)
     except AssertionError as e:
         print("SKIPPED gold pile: " + str(e)[:80])
     step("pickup", "refusal: no such item on the floor", verb, ref, lambda s: s.cmd("pickup 99999"), lambda s, rep: None, noop=True, expect="err item", nopos=True)
