@@ -37,6 +37,8 @@ std::atomic<bool> g_lab_verbs{false};
 std::atomic<bool> g_item_verbs{false};
 std::atomic<bool> g_vault_verbs{false};
 std::atomic<bool> g_read_combat{false};
+std::atomic<bool> g_vault_pay{false};
+std::atomic<bool> g_measured_run{false};
 }
 
 void DebugVerbs::set_lab_verbs(bool on) { g_lab_verbs = on; }
@@ -45,6 +47,10 @@ void DebugVerbs::set_item_verbs(bool on) { g_item_verbs = on; }
 bool DebugVerbs::item_verbs() { return g_item_verbs || g_lab_verbs; }
 void DebugVerbs::set_vault_verbs(bool on) { g_vault_verbs = on; }
 bool DebugVerbs::vault_verbs() { return g_vault_verbs; }
+void DebugVerbs::set_vault_pay(bool on) { g_vault_pay = on; }
+bool DebugVerbs::vault_pay() { return g_vault_pay; }
+void DebugVerbs::set_measured_run(bool on) { g_measured_run = on; }
+bool DebugVerbs::measured_run() { return g_measured_run; }
 void DebugVerbs::set_read_combat(bool on) { g_read_combat = on; }
 bool DebugVerbs::read_combat() { return g_read_combat || g_lab_verbs; }
 
@@ -67,7 +73,9 @@ bool DebugVerbs::read_only(const Args& args) {
 std::string DebugVerbs::run(const Args& args) const {
     if (args.size() >= 2 && (args[1] == "minions" || args[1] == "skillstate" || args[1] == "combatlog") && !read_combat())
         return "err read combat off: debug " + args[1] + " needs d2d --read-combat\n";
-    if (!lab_verbs() && !read_only(args)) return "err lab verbs off: debug " + args[1] + " needs d2d --lab-verbs\n";
+    if (args.size() >= 2 && args[1] == "paygold") {   // its own flag: --lab-verbs alone never pays
+        if (!vault_pay()) return "err vault pay off: debug paygold needs d2d --vault-pay\n";
+    } else if (!lab_verbs() && !read_only(args)) return "err lab verbs off: debug " + args[1] + " needs d2d --lab-verbs\n";
     if (args.size() >= 2) {
         if (const auto verb = verbs_.find(args[1]); verb != verbs_.end()) {
             if (auto reply = verb->second(args)) return *std::move(reply);

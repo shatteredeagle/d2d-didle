@@ -338,6 +338,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::read_combat()) list += ",read.minions,read.skillstate,read.combat-events";
         if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,vault.stats";
+        if (DebugVerbs::vault_pay()) list += ",vault.paygold";
         return "caps=" + list + "\nok\n";
     });
     // item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool-id] | drop <id>

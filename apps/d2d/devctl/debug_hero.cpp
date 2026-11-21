@@ -12,6 +12,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <deque>
+#include <log.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -133,6 +136,29 @@ void DebugVerbs::add_hero() {
         if (id < 0 || id > 15) return std::string("err stat 0..15\n");
         town.hero.character.stats.values[std::size_t(id)] = std::atoll(args[3].c_str());   // the World's character: the client's follows
         return std::string("ok\n");
+    });
+    // `paygold <amount> <orderid>` (--vault-pay only, ADR 0029 of the bot repo): take <amount> from the STASH gold (never the purse), once per order id.
+    // Answers one JSON line, then `ok`; a repeated id answers paid:0 already:true. Refused: a measured run, amount <= 0, more than the stash holds.
+    add("paygold", [this](const Args& args) -> Reply {
+        if (args.size() < 4) return std::string("err debug paygold <amount> <orderid>\n");
+        if (measured_run()) return std::string("err measured run: paygold is refused\n");
+        const std::string& order = args[3];
+        const bool id_ok = !order.empty() && order.size() <= 64 && std::ranges::all_of(order, [](const char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == ':'; });
+        if (!id_ok) return std::string("err order id: 1..64 of [A-Za-z0-9._:-]\n");
+        char* end = nullptr;
+        const long long amount = std::strtoll(args[2].c_str(), &end, 10);
+        auto& stats = town.hero.character.stats;
+        const std::int64_t before = stats.get(d2d::d2s::kGoldBank);
+        static std::deque<std::string> paid_orders;   // the last 256 paid order ids of this process
+        if (std::ranges::find(paid_orders, order) != paid_orders.end())
+            return std::format("{{\"ok\":true,\"paid\":0,\"already\":true,\"stash_before\":{},\"stash_after\":{},\"order\":\"{}\"}}\nok\n", before, before, order);
+        if (end == args[2].c_str() || *end != 0 || amount <= 0) return std::string("err amount: a positive whole number\n");
+        if (amount > before) return std::format("err stash: {} asked, the stash holds {}\n", amount, before);
+        stats.values[std::size_t(d2d::d2s::kGoldBank)] = before - amount;
+        paid_orders.push_back(order);
+        if (paid_orders.size() > 256) paid_orders.pop_front();
+        d2d::log::info("vault pay: order {} paid {} from the stash ({} -> {})", order, amount, before, before - amount);
+        return std::format("{{\"ok\":true,\"paid\":{},\"stash_before\":{},\"stash_after\":{},\"order\":\"{}\"}}\nok\n", amount, before, before - amount, order);
     });
     add("statpts", grant_points);
     add("unbuilt", [this](const Args& /*args*/) -> Reply {   // class skills no path in Fight takes

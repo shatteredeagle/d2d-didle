@@ -2188,6 +2188,8 @@ int main(int argc, char** argv) {
     bool opt_read_combat = false;
     app.add_flag("--read-combat", opt_read_combat,
                  "Enable the combat READ verbs (debug minions, skillstate, combatlog) and the combat journal behind the last (reads only, never a write); --lab-verbs implies it");
+    bool opt_vault_pay = false;
+    app.add_flag("--vault-pay", opt_vault_pay, "SPIKE (d.idle fork only): `debug paygold <amount> <orderid>`, the vault gold Reveal's one write (stash gold, once per order id; refused in a measured run); off by default, not implied by --lab-verbs");
     bool opt_vault_verbs = false;
     app.add_flag("--vault-verbs", opt_vault_verbs, "SPIKE: the vault verbs (ground full, item full, item create); off by default, not implied by --lab-verbs");
     app.add_flag("--lockstep", opt_lockstep, "Game time moves only by the devctl `step <n>` verb");
@@ -2269,6 +2271,11 @@ int main(int argc, char** argv) {
     d2d::client::DebugVerbs::set_item_verbs(opt_item_verbs);
     d2d::client::DebugVerbs::set_vault_verbs(opt_vault_verbs);
     d2d::client::DebugVerbs::set_read_combat(opt_read_combat);
+    d2d::client::DebugVerbs::set_vault_pay(opt_vault_pay);
+    {
+        const auto named = [](const char* variable) { const char* value = std::getenv(variable); return value && *value; };
+        d2d::client::DebugVerbs::set_measured_run(opt_lockstep || named("D2BOT_RUN") || named("D2D_MEASURED_RUN"));
+    }
     d2d::game::CombatJournal::set_enabled(opt_read_combat || opt_lab_verbs);
     if (enable_crash_test && (!send_crash_reports || devctl_path.empty())) {
         d2d::log::error("--enable-crash-test requires --send-crash-reports and --devctl <path>");

@@ -212,6 +212,10 @@ the working directory and in the system directory, not on `PATH`.
 No channel: neither has Unix sockets, so `listen()` logs that it didn't
 open the path and d2d runs without one (`docs/d2vita.md`, `docs/switch.md`).
 
+## Vault gold payment (`--vault-pay`, lab fork only, default off, not implied by `--lab-verbs`)
+
+Private fork addition: NEVER upstream without the user's go. Code: `apps/d2d/devctl/debug_hero.cpp` (`debug paygold`); test: `tests/paygold_d2d.py`. `debug paygold <amount> <orderid>` takes <amount> from the STASH gold (never the purse or the pack), once per order id (the last 256 ids of the process are remembered; a repeat answers `paid:0, already:true`). Answers one JSON line, then `ok`: `{"ok":true,"paid":N,"stash_before":A,"stash_after":B,"order":"id"}`. Refuses (`err ...`): no `--vault-pay` (`--lab-verbs` alone does not pay), a measured run (`--lockstep`, or the environment variable D2BOT_RUN or D2D_MEASURED_RUN set when d2d started), amount <= 0 or not a whole number, amount above the stash. `caps` lists `vault.paygold` only with the flag. Each payment logs one info line.
+
 ## Vault verbs (`--vault-verbs`, lab only, default off, not implied by `--lab-verbs`)
 
 Branch `didle/vault-verbs` (V1, built on `didle/vault-spike`). Private fork addition: NEVER upstream without the user's go. Code: `apps/d2d/devctl/vault_verbs.hpp`; test: `tests/vault_verbs_d2d.py`. Without the flag each verb answers `err vault verbs off: <verb> needs d2d --vault-verbs` and `caps` does not list them. With it, `caps` adds `ground.full,ground.take,item.full,item.create,item.vault,vault.stats`. The verbs run on the main loop's pump, so each is atomic within a tick; no chest-proximity rule (the bot walks first).
