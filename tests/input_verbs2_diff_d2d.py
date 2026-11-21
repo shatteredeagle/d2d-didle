@@ -251,7 +251,7 @@ def close_panels(s):
 
 
 def ground_of(s, code):
-    for line in s.cmd("ground").splitlines():
+    for line in reversed(s.cmd("ground").splitlines()):
         f = line.split("\t")
         if len(f) > 5 and f[0] == code:
             return int(f[4].lstrip("#")), int(f[2]), int(f[3])
@@ -363,12 +363,14 @@ try:
     step("pickup", "refusal: beyond the maximum", verb, ref, lambda s: s.cmd(f"pickup {gv[0]} 0.0001"), lambda s, rep: None, noop=True, expect="err far", nopos=True) if gv else None
     step("pickup", "an axe from the floor: verb vs click on the item", verb, ref, lambda s: s.cmd(f"pickup {gv[0]}"),
          lambda s, rep: (s.cmd(f"move {gr[1]} {gr[2]}"), time.sleep(0.6), s.cmd(f"click {gr[1]} {gr[2]}")), wait=5.0, expect="{", nopos=True)
-    for s in (verb, ref):
+    for s in (verb, ref):      # the pile lands at a fixed spot, not at the feet: stand 3 cells from it
         s.cmd("debug give gld"); time.sleep(0.6)
+        piles = [l.split("\t") for l in s.cmd("ground").splitlines() if l.startswith("gld")]
+        s.cmd(f"debug warp {float(piles[-1][5]) + 3:.2f} {float(piles[-1][6]):.2f}"); time.sleep(0.8)
     try:
         gdv, gdr = ground_of(verb, "gld"), ground_of(ref, "gld")
         step("pickup", "a gold pile: verb vs click on it", verb, ref, lambda s: s.cmd(f"pickup {gdv[0]}"),
-             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=14.0, expect="{", nopos=True)
+             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=6.0, expect="{", nopos=True)
     except AssertionError as e:
         print("SKIPPED gold pile: " + str(e)[:80])
     step("pickup", "refusal: no such item on the floor", verb, ref, lambda s: s.cmd("pickup 99999"), lambda s, rep: None, noop=True, expect="err item", nopos=True)
