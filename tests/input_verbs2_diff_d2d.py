@@ -366,7 +366,7 @@ try:
 
     # ---- pickup: an item and a gold pile ---------------------------------------------------------------------------
     for s in (verb, ref):
-        s.cmd("debug kill"); s.cmd("debug give hax"); time.sleep(0.6)
+        s.cmd("debug give hax"); time.sleep(0.6)
     gv, gr = ground_of(verb, "hax"), ground_of(ref, "hax")
     assert gv[0] == gr[0], (gv, gr)
     step("pickup", "refusal: beyond the maximum", verb, ref, lambda s: s.cmd(f"pickup {gv[0]} 0.0001"), lambda s, rep: None, noop=True, expect="err far", nopos=True) if gv else None
