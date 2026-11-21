@@ -355,16 +355,7 @@ try:
     here = next(p for p in pv if p["here"])
     step("portal", "field to town: verb vs interact -2000-k", verb, ref, lambda s: s.cmd(f"portal {here['which']}"),
          lambda s, rep: s.cmd(f"cmd interact {-2000 - here['which']}"), wait=6.0, expect="{")
-    pv = jline(verb.cmd("portal"))["portals"]
-    twin = next(p for p in pv if p["here"])
-    step("portal", "town to field (the twin)", verb, ref, lambda s: s.cmd(f"portal {twin['which']}"),
-         lambda s, rep: s.cmd(f"cmd interact {-2000 - twin['which']}"), wait=6.0, expect="{")
-    step("portal", "refusal: no such portal", verb, ref, lambda s: s.cmd("portal 13"), lambda s, rep: None, noop=True, expect="err none")
-    other = next((p for p in jline(verb.cmd("portal"))["portals"] if not p["here"]), None)
-    if other:
-        step("portal", "refusal: the portal stands in another level", verb, ref, lambda s: s.cmd(f"portal {other['which']}"), lambda s, rep: None, noop=True, expect="err elsewhere")
-
-    # ---- pickup: an item and a gold pile ---------------------------------------------------------------------------
+    # ---- pickup: an item and a gold pile (in town: no monster keeps the hero busy) ---------------------------------------------------------------------------
     for s in (verb, ref):
         s.cmd("debug give hax"); time.sleep(0.6)
     gv, gr = ground_of(verb, "hax"), ground_of(ref, "hax")
@@ -381,6 +372,15 @@ try:
     except AssertionError as e:
         print("SKIPPED gold pile: " + str(e)[:80])
     step("pickup", "refusal: no such item on the floor", verb, ref, lambda s: s.cmd("pickup 99999"), lambda s, rep: None, noop=True, expect="err item", nopos=True)
+    pv = jline(verb.cmd("portal"))["portals"]
+    twin = next(p for p in pv if p["here"])
+    step("portal", "town to field (the twin)", verb, ref, lambda s: s.cmd(f"portal {twin['which']}"),
+         lambda s, rep: s.cmd(f"cmd interact {-2000 - twin['which']}"), wait=6.0, expect="{")
+    step("portal", "refusal: no such portal", verb, ref, lambda s: s.cmd("portal 13"), lambda s, rep: None, noop=True, expect="err none")
+    other = next((p for p in jline(verb.cmd("portal"))["portals"] if not p["here"]), None)
+    if other:
+        step("portal", "refusal: the portal stands in another level", verb, ref, lambda s: s.cmd(f"portal {other['which']}"), lambda s, rep: None, noop=True, expect="err elsewhere")
+
 finally:
     verb.close(); ref.close()
 
