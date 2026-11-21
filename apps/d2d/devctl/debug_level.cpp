@@ -154,6 +154,57 @@ void DebugVerbs::add_level() {
             if (const auto& open = town.world.portal[i]; open.level) { out += std::format("{}{{\"which\":{},\"level\":{},\"x\":{:.1f},\"y\":{:.1f}}}", first ? "" : ",", i, open.level->id, open.x, open.y); first = false; }
         return out + "]}\nok\n";
     });
+    // `debug levelmonsters`: the monsters of the current level, one JSON line (K1, read-only, no state is touched).
+    // `presets` is every monster-type preset unit of the level's DS1 rooms (a superunique's spawn point is one: the Countess's
+    // is a preset unit of the Tower Cellar 5 room, `kind` superunique, `super` its SuperUniques row); they exist from the
+    // level's build, in level cells (subtile + 0.5, / 5, as the objects), `up` whether its room has come into play.
+    // `monsters` is what is made so far: the rooms populate as the player nears them (Fight::rooms_up), so a monster
+    // of a room not up is NOT there yet; its preset above is the read. `rooms_up` lists the room indices in play.
+    add("levelmonsters", [this](const Args& /*args*/) -> Reply {
+        if (!town.level || !town.world.game_data || !scene) return std::nullopt;
+        const auto& level = *town.level;
+        const auto& game_data = *town.world.game_data;
+        const auto esc = [](const std::string& text) {
+            std::string out;
+            for (const char c : text) { if (c == '"' || c == '\\') out += '\\'; if (static_cast<unsigned char>(c) >= 0x20) out += c; }
+            return out;
+        };
+        const auto& spawning = town.world.fight.spawning;
+        const auto state = spawning.levels.find(&level);
+        std::vector<bool> up(level.rooms.size(), false);
+        std::string rooms_up;
+        if (state != spawning.levels.end())
+            for (const auto came_up : state->second.order)
+                if (came_up < up.size() && !up[came_up]) { up[came_up] = true; rooms_up += std::format("{}{}", rooms_up.empty() ? "" : ",", came_up); }
+        const int nmon = int(game_data.mon_bin.size()), nsu = int(game_data.superuniques.size());
+        std::string out = std::format("{{\"level\":{},\"unit\":\"cell\",\"rooms_up\":[{}],\"presets\":[", level.id, rooms_up);
+        bool first = true;
+        for (std::size_t i = 0; i < level.units.size(); ++i) {
+            const auto& unit = level.units[i];
+            if (unit.type != d2d::rules::unit_type::kMonster) continue;
+            const int room = i < level.unit_rooms.size() ? level.unit_rooms[i] : -1;
+            const char* kind = unit.id >= nmon + nsu ? "place" : unit.id >= nmon ? "superunique" : "monster";
+            const int super = unit.id >= nmon && unit.id < nmon + nsu ? unit.id - nmon : -1;
+            std::string name;
+            if (super >= 0) name = game_data.superuniques[std::size_t(super)].name;
+            else if (unit.id >= 0 && unit.id < nmon && std::size_t(game_data.mon_bin[std::size_t(unit.id)]) < scene->monsters.types.size()) name = scene->monsters.types[std::size_t(game_data.mon_bin[std::size_t(unit.id)])].id;
+            out += std::format("{}{{\"index\":{},\"kind\":\"{}\",\"id\":{},\"super\":{},\"name\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"room\":{},\"up\":{}}}",
+                               first ? "" : ",", i, kind, unit.id, super, esc(name), (float(unit.x) + 0.5f) / 5, (float(unit.y) + 0.5f) / 5, room,
+                               room >= 0 && std::size_t(room) < up.size() && up[std::size_t(room)] ? "true" : "false");
+            first = false;
+        }
+        out += "],\"monsters\":[";
+        first = true;
+        static constexpr std::array<const char*, 5> kBoss = { "none", "champion", "unique", "superunique", "minion" };
+        for (const auto& monster : town.world.fight.monsters) {
+            if (monster.gone || std::size_t(monster.type) >= scene->monsters.types.size()) continue;
+            out += std::format("{}{{\"id\":{},\"type\":{},\"name\":\"{}\",\"display\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"boss\":\"{}\",\"super\":{},\"mode\":\"{}\",\"life\":{},\"alive\":{}}}",
+                               first ? "" : ",", monster.id, monster.type, esc(scene->monsters.types[std::size_t(monster.type)].id), esc(monster.npc.name), monster.unit.x, monster.unit.y,
+                               kBoss[std::size_t(monster.boss)], monster.super, esc(std::string(monster.mode)), monster.hit_points, monster.alive() ? "true" : "false");
+            first = false;
+        }
+        return out + "]}\nok\n";
+    });
     add("light", [this](const Args& args) -> Reply {   // the light grid round the player, a level (0..31) a subtile
         const std::pair<float, float> hero_at{ town.player.x, town.player.y };   // the player's light where they stand, as the frame's
         const auto light = frame_light(*town.scene, town.view, town.cam_x, town.cam_y, {}, -1, {}, nullptr, town.now_ms, &hero_at);   // the frame's clock: frame_light's eases keep it
