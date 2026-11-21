@@ -43,6 +43,8 @@ public:
         return { events_.end() - std::ptrdiff_t(take), events_.end() };
     }
     [[nodiscard]] std::uint64_t total() const { return seq_; }
+    // The World sets it each tick, for the sites that have no `now_ms` in reach (Fight::pay).
+    std::uint32_t clock = 0;
 
 private:
     inline static std::atomic<bool> enabled_{ false };

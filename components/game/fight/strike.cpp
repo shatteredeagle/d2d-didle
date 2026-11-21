@@ -323,7 +323,6 @@ auto Fight::start_swing(std::uint32_t now_ms, bool shown) -> bool {
                 const int lvl = cast_level(asked);
                 pay(*skill, lvl);
                 actor->swing_skill = actor->attack_skill;
-                journal.note(now_ms, CombatEvent::Kind::cast, actor->id, actor->attack_mon, actor->attack_skill, int(actor->last_paid >> 8), lvl, true);
                 if (skill->srvstfunc == ServerStartFunction::kDragonTalon || skill->srvstfunc == ServerStartFunction::kRepeatedHit || skill->srvstfunc == ServerStartFunction::kFend) {   // Talon's kicks (FUN_005d5970), Zeal's hits (FUN_005daf40)
                     const auto env = calc_env();
                     int value = d2d::rules::eval_calc(game_data->skills, skill->calc[0], env, skill->id, lvl);

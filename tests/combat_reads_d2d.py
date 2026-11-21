@@ -85,13 +85,14 @@ for cls, name, learn, absent in ((2, "Pa", [(96, "sacrifice"), (112, "blessed ha
         for sid, _ in learn:
             s.cmd(f"debug points {sid} 1")
         s.cmd(f"debug points {learn[0][0]} 5")
-        s.cmd(f"debug skill right {learn[0][0]}")
-        s.cmd(f"debug skill left {learn[1][0]}")
+        s.cmd(f"cmd select {learn[0][0]} 0")   # the hero's own buttons (the header), as the server hears them
+        s.cmd(f"cmd select {learn[1][0]} 1")
+        time.sleep(0.6)
         ss = rd(s, "debug skillstate")
         by = {k["id"]: k for k in ss["skills"]}
         for sid, nm in learn:
             check(sid in by and nm in by[sid]["name"].lower(), f"class {cls}: skill {sid} listed as {by.get(sid, {}).get('name')}")
-        check(by[learn[0][0]]["level"] == 5 and by[learn[1][0]]["level"] == 1, f"class {cls}: levels equal what `debug points` gave")
+        check(by[learn[0][0]]["base"] == 5 and by[learn[1][0]]["base"] == 1 and by[learn[0][0]]["level"] >= 5, f"class {cls}: base points equal what `debug points` gave ({by[learn[0][0]]['base']}, {by[learn[1][0]]['base']}; level {by[learn[0][0]]['level']} with gear)")
         check(absent not in by, f"class {cls}: unlearned skill {absent} absent")
         check(all(k["id"] == 0 or k["id"] in range(36, 66) or k["id"] in range(96, 126) for k in ss["skills"]), f"class {cls}: ids are class ids")
         check(ss["right"] == learn[0][0] and ss["left"] == learn[1][0] and by[learn[0][0]]["right"] and by[learn[1][0]]["left"], f"class {cls}: left/right equal the skill bar {ss['left']}/{ss['right']}")
@@ -122,12 +123,12 @@ try:
     for line in s.cmd("monsters").splitlines():
         f = line.split("\t")
         if len(f) >= 13 and f[11].startswith("#"):
-            mid = int(f[11][1:]); break
+            mid = int(f[11][1:]); mx, my = f[1], f[2]; break
     check(mid is not None, f"a monster id {mid}")
     check(s.cmd(f"debug mon set {mid} life 1").startswith("ok"), "monster life 1 (SETUP)")
     log0 = rd(s, "debug combatlog")
     check(log0["enabled"] is True, "journal enabled")
-    r = s.cmd(f"debug cast 36 unit {mid}")
+    r = s.cmd(f"debug cast 36 {mx} {my}")   # a spot cast: the missile flies and hits (a unit cast first walks the hero up to it)
     check(r.startswith("ok"), "Fire Bolt at it: " + r.strip()[:60])
     ev = []
     for _ in range(40):

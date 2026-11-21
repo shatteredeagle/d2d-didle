@@ -133,6 +133,7 @@ auto Fight::pay(const d2d::rules::Skill& skill, int lvl) -> void {
         if (from_charges(skill.id)) (void)use_charge(actor->character.items, actor->item_charge);
         else if (blood_mana()) { if (skill.mana != 0 || skill.lvlmana != 0) (void)blood_pay(d2d::rules::mana_cost(skill, lvl)); }   // FUN_0056bfe0 -> FUN_005d2b60
         else { actor->last_paid = d2d::rules::mana_paid(skill, lvl, mana); mana -= actor->last_paid; }
+        journal.note(journal.clock, CombatEvent::Kind::cast, actor->id, actor->attack_mon, skill.id, int(actor->last_paid >> 8), lvl, true);
     }
 
 auto Fight::blood_mana() const -> bool {

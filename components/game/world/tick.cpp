@@ -379,6 +379,7 @@ auto World::hand_out_announced() -> void {
 auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std::uint32_t last_ms) -> void {
         const float elapsed = float(now_ms - last_ms) / 1000.f;
         now = now_ms;
+        fight.journal.clock = now_ms;
         // The look follows what's worn (compcode::look, the save header's bytes).
         if (!game_data->item_pieces.empty() && !game_data->comp.empty())
             each_player([&](Player& player) {
