@@ -52,12 +52,13 @@ finally:
 s = Session(["--lab-verbs", "--no-save"], name="Cr", cls=1, seed=5)
 try:
     r = s.cmd("debug points 75 3"); check(r.startswith("ok"), "give Clay Golem 3 points (SETUP): " + r.strip()[:60])
+    check(s.cmd("debug goto 2").startswith("ok"), "goto the Blood Moor: summons need the field (SETUP)")
+    time.sleep(2.5)
     check(s.cmd("debug mana full").startswith("ok"), "mana full (SETUP)")
     ss = rd(s, "debug skillstate")
     golem = [k for k in ss["skills"] if k["id"] == 75]
     check(len(golem) == 1 and golem[0]["level"] == 3 and golem[0]["base"] == 3 and "clay" in golem[0]["name"].lower(), f"skillstate lists Clay Golem level 3: {golem[:1]}")
-    cam = re.search(r"cam=([\d.]+),([\d.]+)", s.cmd("state"))
-    r = s.cmd(f"debug cast 75 {cam.group(1)} {cam.group(2)}")
+    r = s.cmd("debug cast 75 44 24")
     check(r.startswith("ok"), "cast Clay Golem: " + r.strip()[:60])
     for _ in range(30):
         time.sleep(0.5)
@@ -67,7 +68,7 @@ try:
     pets = [l for l in s.cmd("debug pets").splitlines() if l and l != "ok"]
     check(len(mine["minions"]) >= 1 and len(mine["minions"]) == len(pets), f"minions {len(mine['minions'])} rows equal the engine walk `debug pets` {len(pets)} rows")
     for row, line in zip(mine["minions"], pets):
-        m = re.match(r"(\S+) L\d+ hp=(\d+)/(\d+)", line)
+        m = re.match(r"(.+?) L\d+ hp=(\d+)/(\d+)", line)
         check(m and row["name"] == m.group(1) and row["life"] == int(m.group(2)) and row["maxlife"] == int(m.group(3)), f"minion {row['id']} {row['name']} life {row['life']}/{row['maxlife']} equals the pets row {line[:40]}")
         check(row["visible"] is True and row["owner"] == mine["hero"] and row["skill"] == 75, "row visible, owner the hero, made by skill 75")
     before = tail_digest(s)
@@ -128,11 +129,15 @@ try:
     check(s.cmd(f"debug mon set {mid} life 1").startswith("ok"), "monster life 1 (SETUP)")
     log0 = rd(s, "debug combatlog")
     check(log0["enabled"] is True, "journal enabled")
-    r = s.cmd(f"debug cast 36 {mx} {my}")   # a spot cast: the missile flies and hits (a unit cast first walks the hero up to it)
-    check(r.startswith("ok"), "Fire Bolt at it: " + r.strip()[:60])
     ev = []
-    for _ in range(40):
-        time.sleep(0.25)
+    for attempt in range(8):   # the fallen mills about: aim at where it stands now, until it dies
+        row = [l.split("\t") for l in s.cmd("monsters").splitlines() if l.split("\t")[-2:-1] == [f"#{mid}"]]
+        if row:
+            mx, my = row[0][1], row[0][2]
+        r = s.cmd(f"debug cast 36 {mx} {my}")   # a spot cast: the missile flies and hits (a unit cast first walks the hero up to it)
+        if attempt == 0:
+            check(r.startswith("ok"), "Fire Bolt at it: " + r.strip()[:60])
+        time.sleep(1.2)
         ev = rd(s, "debug combatlog")["events"]
         if any(e["kind"] == "kill" for e in ev):
             break
