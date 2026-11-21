@@ -25,8 +25,8 @@ def walk(s):
     rows = []
     for line in s.cmd("monsters").splitlines():
         f = line.split("\t")
-        if len(f) >= 13 and f[12].startswith("#"):
-            rows.append((int(f[12][1:]), f[0], float(f[1]), float(f[2])))
+        if len(f) >= 13 and f[11].startswith("#"):
+            rows.append((int(f[11][1:]), f[0], float(f[1]), float(f[2])))
     return rows
 
 s = Session(["--lab-verbs"], name="Lm", cls=3, seed=5)
@@ -42,6 +42,9 @@ try:
         # monsters walk between the two calls (the game runs): identity (unit id, name) must match, positions within 3 cells
         diff = [m for m in mine if not any(m[:2] == e[:2] and abs(m[2] - e[2]) < 3 and abs(m[3] - e[3]) < 3 for e in eng)]
         diff += [e for e in eng if not any(m[:2] == e[:2] and abs(m[2] - e[2]) < 3 and abs(m[3] - e[3]) < 3 for m in mine)]
+        if diff:
+            ids = {d[0] for d in diff}
+            print("mine:", [m for m in mine if m[0] in ids][:6], "engine:", [e for e in eng if e[0] in ids][:6])
         print("superunique monsters:", [(m["id"], m["display"], m["x"], m["y"], m["boss"]) for m in doc["monsters"] if m["boss"] == "superunique"])
         check(not diff, f"level {level}: {len(mine)} monsters, 0 differences against the monsters verb ({diff[:3]})")
         print(f"level {level}: rooms_up {doc['rooms_up']}, {len(doc['presets'])} monster presets, "
