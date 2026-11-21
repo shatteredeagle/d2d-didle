@@ -22,6 +22,7 @@
 #include <hire_list.hpp>
 #include <item_verbs.hpp>
 #include "vault_verbs.hpp"
+#include "world_verbs.hpp"
 #include <rules.hpp>
 
 #include <algorithm>
@@ -333,7 +334,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // Capabilities the bot can feature-detect: `caps` lists the verb names this build answers (item verbs only with
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
-        std::string list = "state.caps,input.select,input.repair,input.menu-choose,input.item-equip,input.item-unequip,input.item-move,input.item-identify,input.item-drop,input.gold-stash";
+        std::string list = "state.caps,input.select,input.repair,input.menu-choose,input.item-equip,input.item-unequip,input.item-move,input.item-identify,input.item-drop,input.gold-stash,input.buy,input.sell,input.waypoint,input.portal,input.pickup";
         if (DebugVerbs::item_verbs()) list += ",ui.labels";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::read_combat()) list += ",read.minions,read.skillstate,read.combat-events";
@@ -406,6 +407,12 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         if (gold) return std::format("gold bank={} carried={}\nok\n", plan.bank, plan.carried);
         return std::format("{} id={} slot={} displaced={} at={},{}\nok\n", what, num(2), plan.slot, plan.displaced, plan.to_col, plan.to_row);
     };
+    // buy, sell, waypoint, portal, pickup: the client's own messages with the refusal named first (devctl/world_verbs.hpp). Input, no flag.
+    channel.on("buy", [&](const std::vector<std::string>& a) { return world_verbs::buy(town, scene, a); });
+    channel.on("sell", [&](const std::vector<std::string>& a) { return world_verbs::sell(town, scene, a); });
+    channel.on("waypoint", [&](const std::vector<std::string>& a) { return world_verbs::waypoint(town, scene, a); });
+    channel.on("portal", [&](const std::vector<std::string>& a) { return world_verbs::portal(town, scene, a); });
+    channel.on("pickup", [&](const std::vector<std::string>& a) { return world_verbs::pickup(town, scene, a); });
     channel.on("vault", [](const std::vector<std::string>& vault_args) {
         if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: vault needs d2d --vault-verbs\n");
         if (vault_args.size() >= 2 && vault_args[1] == "stats") return vault::stats();
