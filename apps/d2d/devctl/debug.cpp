@@ -17,6 +17,7 @@ namespace d2d::client {
 
 DebugVerbs::DebugVerbs(CharCreateUI& character_ui, Town& in_game, std::optional<Scene>& loaded_scene)
     : character(character_ui), town(in_game), scene(loaded_scene) {
+    add_combat();
     add_fight();
     add_hero();
     add_lab();
@@ -35,6 +36,7 @@ namespace {
 std::atomic<bool> g_lab_verbs{false};
 std::atomic<bool> g_item_verbs{false};
 std::atomic<bool> g_vault_verbs{false};
+std::atomic<bool> g_read_combat{false};
 }
 
 void DebugVerbs::set_lab_verbs(bool on) { g_lab_verbs = on; }
@@ -43,6 +45,8 @@ void DebugVerbs::set_item_verbs(bool on) { g_item_verbs = on; }
 bool DebugVerbs::item_verbs() { return g_item_verbs || g_lab_verbs; }
 void DebugVerbs::set_vault_verbs(bool on) { g_vault_verbs = on; }
 bool DebugVerbs::vault_verbs() { return g_vault_verbs; }
+void DebugVerbs::set_read_combat(bool on) { g_read_combat = on; }
+bool DebugVerbs::read_combat() { return g_read_combat || g_lab_verbs; }
 
 // Allow-list, not deny-list: a sub-verb added later is gated until someone lists it here.
 bool DebugVerbs::read_only(const Args& args) {
@@ -54,12 +58,15 @@ bool DebugVerbs::read_only(const Args& args) {
     };
     const std::string& sub = args[1];
     for (const auto name : kRead) if (sub == name) return true;
+    if (sub == "minions" || sub == "skillstate" || sub == "combatlog") return true;   // gated by --read-combat in run()
     if (sub == "states") return args.size() == 2;                                  // `states set|clear` write
     if (sub == "quest") return (args.size() >= 3 && args[2] == "list") || (args.size() >= 4 && args[3] == "show");
     return false;
 }
 
 std::string DebugVerbs::run(const Args& args) const {
+    if (args.size() >= 2 && (args[1] == "minions" || args[1] == "skillstate" || args[1] == "combatlog") && !read_combat())
+        return "err read combat off: debug " + args[1] + " needs d2d --read-combat\n";
     if (!lab_verbs() && !read_only(args)) return "err lab verbs off: debug " + args[1] + " needs d2d --lab-verbs\n";
     if (args.size() >= 2) {
         if (const auto verb = verbs_.find(args[1]); verb != verbs_.end()) {

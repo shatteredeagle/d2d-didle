@@ -308,7 +308,11 @@ auto Fight::start_swing(std::uint32_t now_ms, bool shown) -> bool {
         if (skill && actor->attack_skill != 0) {
             // The walk's end asks again (FUN_00461250 commands 0x15 / 0x16 -> FUN_00461180 -> FUN_004610c0).
             const int asked = shown ? actor->attack_skill : ask(actor->attack_skill, now_ms);
-            if (asked < 0) { actor->attack_mon = -1; return false; }
+            if (asked < 0) {
+                if (journal.enabled()) journal.note(now_ms, CombatEvent::Kind::refuse, actor->id, -1, actor->attack_skill, skill_status(actor->attack_skill, now_ms), 0, true);
+                actor->attack_mon = -1;
+                return false;
+            }
             if (!skill_built(*skill)) {
                 if (std::ranges::find(told, actor->attack_skill) == told.end()) {
                     told.push_back(actor->attack_skill);
@@ -319,6 +323,7 @@ auto Fight::start_swing(std::uint32_t now_ms, bool shown) -> bool {
                 const int lvl = cast_level(asked);
                 pay(*skill, lvl);
                 actor->swing_skill = actor->attack_skill;
+                journal.note(now_ms, CombatEvent::Kind::cast, actor->id, actor->attack_mon, actor->attack_skill, int(actor->last_paid >> 8), lvl, true);
                 if (skill->srvstfunc == ServerStartFunction::kDragonTalon || skill->srvstfunc == ServerStartFunction::kRepeatedHit || skill->srvstfunc == ServerStartFunction::kFend) {   // Talon's kicks (FUN_005d5970), Zeal's hits (FUN_005daf40)
                     const auto env = calc_env();
                     int value = d2d::rules::eval_calc(game_data->skills, skill->calc[0], env, skill->id, lvl);
@@ -497,8 +502,9 @@ auto Fight::land(std::size_t monster_index, const d2d::rules::Blow& blow, bool b
         // a player's only, not on the ubers (hcIdx 704..709); state 0x34
         // for 120 000 frames.
         if (blow.prevent_heal && striker == player_foe_id() && (target.type < 704 || target.type > 709)) target.no_heal_until = now_ms + 120'000u * 40;
-        if (blow.blocked && !blow.hit) { block_anim(*game_data, target, now_ms); return false; }
-        if (!blow.hit) return false;
+        const int note_source = striker == player_foe_id() ? actor->id : striker, note_skill = by_player ? actor->swing_skill : -1;
+        if (blow.blocked && !blow.hit) { journal.note(now_ms, CombatEvent::Kind::block, note_source, target.id, note_skill, 0, target.hit_points, by_player); block_anim(*game_data, target, now_ms); return false; }
+        if (!blow.hit) { journal.note(now_ms, CombatEvent::Kind::miss, note_source, target.id, note_skill, 0, target.hit_points, by_player); return false; }
         target.hit_class = blow.hit_class;
         if (by_player) {
             auto& life = actor->character.stats.values[kLife];
@@ -551,7 +557,9 @@ auto Fight::land(std::size_t monster_index, const d2d::rules::Blow& blow, bool b
                                          + ((std::int64_t(blow.damage) * calc(*curse, curse->calc[0], target.curse.level) / 100) << 8));
         // Bone Armor's pool takes the record's fine physical (FUN_005c6370 on +8).
         const int taken = soak(target, blow.phys_fine, (blow.damage << 8) + blow.frac);
-        if (hurt(*game_data, target, taken >> 8, now_ms, taken & 255, blow.hit_class, blow.elemental || blow.deadly)) { killed(monster_index, now_ms); return true; }
+        const bool died = hurt(*game_data, target, taken >> 8, now_ms, taken & 255, blow.hit_class, blow.elemental || blow.deadly);
+        journal.note(now_ms, CombatEvent::Kind::hit, note_source, target.id, note_skill, taken >> 8, std::max(target.hit_points, 0), by_player);
+        if (died) { killed(monster_index, now_ms); return true; }
         // Knockback (result flag 8): a monster with GH and KB modes
         // (MonStats2, FUN_0046c140 bits 3 / 13; else it's a GH) goes into
         // KB (LAB_005a77d0): path type 8, 5 subtiles on from the attacker,

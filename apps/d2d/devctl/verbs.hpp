@@ -336,6 +336,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         std::string list = "state.caps,input.select,input.repair,input.menu-choose,input.item-equip,input.item-unequip,input.item-move,input.item-identify,input.item-drop,input.gold-stash";
         if (DebugVerbs::item_verbs()) list += ",ui.labels";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
+        if (DebugVerbs::read_combat()) list += ",read.minions,read.skillstate,read.combat-events";
         if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,vault.stats";
         return "caps=" + list + "\nok\n";
     });

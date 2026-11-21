@@ -7,6 +7,7 @@
 
 #include "ai.hpp"
 #include "character.hpp"
+#include "combat_journal.hpp"
 #include "cues.hpp"
 #include "gamedata.hpp"
 #include "loot.hpp"
@@ -928,6 +929,7 @@ struct Fight {
     void gain_exp(std::int64_t share, const Monster& monster, std::uint32_t now_ms);
     struct Kill { int type; float x, y; int level; int super = -1; int id = -1; int killer = 0; };   // super: its SuperUniques row; id: its unit id; killer: the player's (Hero::id), 0 a monster's
     std::vector<Kill> kills;                       // since the World last looked (its quests' death hooks)
+    CombatJournal journal;                         // the lab patch set's read-only combat event ring (--read-combat; nothing in the fight reads it)
     std::vector<int> cloaks;                       // Cloak of Shadows' state (153) put on a player or a Shadow since then: its auralen
 
     // The merc as a fighter: its hireling damage, attack rating, defense.

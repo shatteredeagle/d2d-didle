@@ -390,6 +390,7 @@ auto Fight::fire_blast(const Monster& monster, std::span<Foe> foes, std::uint32_
 
 auto Fight::killed(std::size_t monster_index, std::uint32_t now_ms, bool credit) -> void {
         auto& monster = monsters[monster_index];
+        journal.note(now_ms, CombatEvent::Kind::kill, credit ? actor->id : -1, monster.id, credit ? actor->swing_skill : -1, 0, credit ? 1 : 0, credit);
         const auto [players, nearby] = drop_counts();
         if (!credit) {                                      // a monster's kill (FUN_0057e7b0: no player behind it)
             if (!monster.no_drop) loot.drop(monster, spawning.game, now_ms, players, nearby);

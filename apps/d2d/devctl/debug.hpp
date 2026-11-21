@@ -48,11 +48,15 @@ public:
     // `--vault-verbs` (default off, SPIKE): `ground full`, `item full`, `item create` (apps/d2d/devctl/vault_verbs.hpp). --lab-verbs does NOT imply it.
     static void set_vault_verbs(bool on);
     [[nodiscard]] static bool vault_verbs();
+    // `--read-combat` (default off): the combat READ verbs `debug minions|skillstate|combatlog` and the journal behind the last one (reads, ADR 0022 and 0026 of the bot repo). --lab-verbs implies it.
+    static void set_read_combat(bool on);
+    [[nodiscard]] static bool read_combat();
     // Whether `debug <args...>` only reads (the allow-list the gate leaves open).
     [[nodiscard]] static bool read_only(const Args& args);
 
 private:
     void add(const std::string& name, Verb verb);
+    void add_combat();     // the lab patch set: the read verbs minions, skillstate, combatlog (--read-combat)
     void add_fight();
     void add_hero();
     void add_lab();   // the lab patch set: the sub-verbs only the d.idle fork has

@@ -2185,6 +2185,9 @@ int main(int argc, char** argv) {
     bool opt_item_verbs = false;
     app.add_flag("--item-verbs", opt_item_verbs,
                  "Enable the item verbs (caps, item equip|unequip|move|identify|drop, gold deposit|withdraw) without the cheat verbs of --lab-verbs");
+    bool opt_read_combat = false;
+    app.add_flag("--read-combat", opt_read_combat,
+                 "Enable the combat READ verbs (debug minions, skillstate, combatlog) and the combat journal behind the last (reads only, never a write); --lab-verbs implies it");
     bool opt_vault_verbs = false;
     app.add_flag("--vault-verbs", opt_vault_verbs, "SPIKE: the vault verbs (ground full, item full, item create); off by default, not implied by --lab-verbs");
     app.add_flag("--lockstep", opt_lockstep, "Game time moves only by the devctl `step <n>` verb");
@@ -2265,6 +2268,8 @@ int main(int argc, char** argv) {
     if (opt_ladder_runewords) d2d::log::info("ladder runewords: on (d.idle mode)");
     d2d::client::DebugVerbs::set_item_verbs(opt_item_verbs);
     d2d::client::DebugVerbs::set_vault_verbs(opt_vault_verbs);
+    d2d::client::DebugVerbs::set_read_combat(opt_read_combat);
+    d2d::game::CombatJournal::set_enabled(opt_read_combat || opt_lab_verbs);
     if (enable_crash_test && (!send_crash_reports || devctl_path.empty())) {
         d2d::log::error("--enable-crash-test requires --send-crash-reports and --devctl <path>");
         return 2;

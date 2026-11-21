@@ -933,6 +933,7 @@ auto Fight::burst(Missile& missile, std::uint32_t now_ms, int struck) -> void {
         const auto* skill = game_data->skills.get(missile.skill);
         if (!skill || missile.frame >= 0) return;
         missile.frame = int(now_ms / 40);
+        if (struck >= 0) journal.note(now_ms, CombatEvent::Kind::missile_hit, missile.friendly ? (missile.by_merc || missile.striker >= 0 ? missile.striker : missile.caster) : missile.owner, struck, missile.skill, missile.info ? missile.info->id : -1, missile.level, missile.friendly && !missile.by_merc);
         const auto& missile_info = *missile.info;
         const auto hit_sub = missile_info.hit_sub.empty() ? game_data->missiles.end() : game_data->missiles.find(missile_info.hit_sub);
         const bool sub = hit_sub != game_data->missiles.end();

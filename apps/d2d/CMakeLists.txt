@@ -297,6 +297,7 @@ target_sources(d2d PRIVATE
     devctl/debug_hero.cpp
     devctl/debug_lab.cpp
     devctl/debug_level.cpp
+    devctl/debug_combat.cpp
     devctl/debug_missiles.cpp
     devctl/debug_net.cpp
     devctl/debug_skills.cpp

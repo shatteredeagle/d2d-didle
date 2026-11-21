@@ -825,6 +825,7 @@ auto Fight::hurt_side(std::span<Foe> side, std::uint32_t now_ms) -> void {
         if ((foe.damage > 0 || fine > 0) && !dead()) {      // a dead player takes no more (no second death)
             auto& life = actor->character.stats.values[kLife];
             life -= (std::int64_t(foe.damage) << 8) + fine;
+            journal.note(now_ms, CombatEvent::Kind::hurt, foe.striker_id, actor->id, -1, foe.damage + int(fine >> 8), foe.hits);
             if (life < 0x100) life = 0;                     // under one whole point is dead (FUN_0057c6c0, 0057c865)
             if (life <= 0) { die(now_ms); died = true; }
         }
