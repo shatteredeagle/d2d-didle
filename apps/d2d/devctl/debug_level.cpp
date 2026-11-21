@@ -203,6 +203,39 @@ void DebugVerbs::add_level() {
                                kBoss[std::size_t(monster.boss)], monster.super, esc(std::string(monster.mode)), monster.hit_points, monster.alive() ? "true" : "false");
             first = false;
         }
+        // `objpresets`: every object-type preset unit of the level's DS1 rooms, from the level's build like `presets` above and
+        // not only the rooms already laid (a waypoint, a quest object, a chest of a room the player has not neared). Cells as
+        // `debug levelmap`; `class` the DS1 object id (objects.txt Id when <= 573; above that a random shrine / chest the
+        // room's seed picks), `name` objects.txt Name, `kind` as levelmap's, `room` the room index, `built` whether the room's
+        // object is made (then `npc` is its levelmap index, else -1). Read-only; the objects.txt row reads are const.
+        out += "],\"objpresets\":[";
+        first = true;
+        const auto builder = game_data.builder;
+        for (std::size_t i = 0; i < level.units.size(); ++i) {
+            const auto& unit = level.units[i];
+            if (unit.type != d2d::rules::unit_type::kObject) continue;
+            std::string name;
+            int operate = 0;
+            if (builder && unit.id > 0 && unit.id <= 0x23d)
+                if (const auto row = builder->obj_row.find(std::to_string(unit.id)); row != builder->obj_row.end()) {
+                    name = std::string(builder->objects.get(row->second, "Name"));
+                    operate = std::atoi(std::string(builder->objects.get(row->second, "OperateFn")).c_str());
+                }
+            namespace fn = d2d::rules::operate_fn;
+            const char* kind = operate == fn::kShrine ? "shrine" : operate == fn::kChest ? "chest" : operate == fn::kInifussTree ? "tree"
+                : operate == fn::kCairnStone ? "stone" : operate == fn::kGibbet ? "cage" : operate == fn::kWaypoint ? "waypoint"
+                : operate == fn::kSanctuaryPortal ? "portal" : operate == fn::kDoor ? "door" : "object";
+            const float cell_x = (float(unit.x) + 0.5f) / 5, cell_y = (float(unit.y) + 0.5f) / 5;
+            int built = -1;
+            for (std::size_t n = 0; n < level.npcs.size() && built < 0; ++n) {
+                const auto& npc = level.npcs[n];
+                if (npc.root == "objects" && npc.object_id == unit.id && std::abs(npc.x - cell_x) < 1.f && std::abs(npc.y - cell_y) < 1.f) built = int(n);
+            }
+            const int room = i < level.unit_rooms.size() ? level.unit_rooms[i] : -1;
+            out += std::format("{}{{\"index\":{},\"class\":{},\"name\":\"{}\",\"kind\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"room\":{},\"built\":{},\"npc\":{}}}",
+                               first ? "" : ",", i, unit.id, esc(name), kind, cell_x, cell_y, room, built >= 0 ? "true" : "false", built);
+            first = false;
+        }
         return out + "]}\nok\n";
     });
     add("light", [this](const Args& args) -> Reply {   // the light grid round the player, a level (0..31) a subtile
