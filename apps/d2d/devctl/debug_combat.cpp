@@ -22,7 +22,7 @@ namespace d2d::client {
 
 namespace {
 
-std::string quoted(std::string_view text) {
+std::string json_string(std::string_view text) {
     std::string out = "\"";
     for (const char c : text) {
         if (c == '"' || c == '\\') out += '\\';
@@ -69,8 +69,8 @@ void DebugVerbs::add_combat() {
             const long ttl = pet.until == 0 ? -1 : std::max(0L, (long(pet.until) - long(world.now) + 39) / 40);
             if (!rows.empty()) rows += ",";
             rows += std::format("{{\"id\":{},\"name\":{},\"owner\":{},\"skill\":{},\"life\":{},\"maxlife\":{},\"x\":{:.2f},\"y\":{:.2f},\"mode\":{},\"here\":{},\"ttl\":{},\"visible\":true,\"hidden\":[\"ttl\"]}}",
-                                monster.id, quoted(monster.npc.name), hero.id, pet.skill, monster.hit_points, monster.stats.hit_points,
-                                monster.unit.x, monster.unit.y, quoted(monster.mode), pet.where == town.level ? "true" : "false", ttl);
+                                monster.id, json_string(monster.npc.name), hero.id, pet.skill, monster.hit_points, monster.stats.hit_points,
+                                monster.unit.x, monster.unit.y, json_string(monster.mode), pet.where == town.level ? "true" : "false", ttl);
         }
         return std::format("{{\"tick\":{},\"hero\":{},\"minions\":[{}]}}\nok\n", world.now / 40, hero.id, rows);
     });
@@ -110,7 +110,7 @@ void DebugVerbs::add_combat() {
             if (!rows.empty()) rows += ",";
             rows += std::format("{{\"id\":{},\"name\":{},\"base\":{},\"level\":{},\"mana\":{},\"cooldown\":{},\"usable\":{},\"left\":{},\"right\":{},\"charges\":{},\"status\":{},"
                                 "\"visible\":[\"id\",\"name\",\"base\",\"level\",\"mana\",\"cooldown\",\"usable\",\"left\",\"right\",\"charges\"],\"hidden\":[\"status\"]}}",
-                                id, quoted(row->name), base, level, mana, cooldown, status == 0 || status == 5 ? "true" : "false",
+                                id, json_string(row->name), base, level, mana, cooldown, status == 0 || status == 5 ? "true" : "false",
                                 int(header.left_skill) == id ? "true" : "false", int(header.right_skill) == id ? "true" : "false", held, status);
         }
         return std::format("{{\"tick\":{},\"class\":{},\"left\":{},\"right\":{},\"skills\":[{}]}}\nok\n", world.now / 40, int(cls), int(header.left_skill), int(header.right_skill), rows);
