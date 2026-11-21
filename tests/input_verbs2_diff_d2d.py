@@ -192,9 +192,16 @@ def click_buy(tab, col, row):
     def f(s, rep):
         rc = rects(s)
         tx, ty, tw, th = rc["store_tabs"][tab]
-        ptr(s, "click", tx + tw // 2, ty + th // 2)
+        for _ in range(4):        # the first click after a menu choice is eaten (V: dbg, 2 clicks needed): until the tab shows
+            if re.search(rf"store_tab={tab}\b", s.cmd("state")):
+                break
+            ptr(s, "click", tx + tw // 2, ty + th // 2)
         sx, sy = rc["store_stock"][0], rc["store_stock"][1]
-        ptr(s, "rclick", sx + col * 29 + 14, sy + row * 29 + 14)
+        gold0 = s.state().get("gold")
+        for _ in range(3):        # a purchase shows in the gold; click again only while nothing happened
+            ptr(s, "rclick", sx + col * 29 + 14, sy + row * 29 + 14)
+            if s.state().get("gold") != gold0:
+                break
     return f
 
 
@@ -202,7 +209,11 @@ def click_sell(item):
     def f(s, rep):
         rows = s.ids()
         grid = rects(s)["inv_grid"]
-        ptr(s, "click", grid[0] + rows[item][3] * 29 + 14, grid[1] + rows[item][4] * 29 + 14, "ctrl")
+        gold0 = s.state().get("gold")
+        for _ in range(3):
+            ptr(s, "click", grid[0] + rows[item][3] * 29 + 14, grid[1] + rows[item][4] * 29 + 14, "ctrl")
+            if s.state().get("gold") != gold0:
+                break
     return f
 
 
