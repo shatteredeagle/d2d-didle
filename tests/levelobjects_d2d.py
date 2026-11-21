@@ -62,6 +62,8 @@ try:
     for o in t:
         kinds[o["kind"]] = kinds.get(o["kind"], 0) + 1
     print("level 38 kinds:", kinds)
+    print("level 38 named objects:", sorted({(o["class"], o["name"]) for o in t if o["name"]}))
+    print("level 38 built objects (levelmap):", sorted({(o["class"], o["name"], o["kind"]) for o in js(s, "debug levelmap")["objects"]}))
     check(kinds.get("cage", 0) >= 1, "Tristram lists the cage preset")
     check(kinds.get("stone", 0) == 5, f"Tristram lists the five stones ({kinds.get('stone', 0)})")
 finally:
