@@ -363,6 +363,8 @@ try:
     step("pickup", "refusal: beyond the maximum", verb, ref, lambda s: s.cmd(f"pickup {gv[0]} 0.0001"), lambda s, rep: None, noop=True, expect="err far", nopos=True) if gv else None
     step("pickup", "an axe from the floor: verb vs click on the item", verb, ref, lambda s: s.cmd(f"pickup {gv[0]}"),
          lambda s, rep: (s.cmd(f"move {gr[1]} {gr[2]}"), time.sleep(0.6), s.cmd(f"click {gr[1]} {gr[2]}")), wait=5.0, expect="{", nopos=True)
+    for s in (verb, ref):      # a purse over the level's cap (clvl x 10000) takes no more gold: bring it under
+        s.cmd("debug stat 14 100")
     for s in (verb, ref):      # the pile lands at a fixed spot, not at the feet: stand 3 cells from it
         s.cmd("debug give gld"); time.sleep(0.6)
         piles = [l.split("\t") for l in s.cmd("ground").splitlines() if l.startswith("gld")]
