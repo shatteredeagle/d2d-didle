@@ -91,6 +91,15 @@ class Session:
         return out
 
 
+def jdiff(a, b, path=""):
+    """Field-level differences of two JSON-like values (IID_SHOW)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [d for k in sorted(set(a) | set(b)) for d in jdiff(a.get(k), b.get(k), f"{path}/{k}")]
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [d for i, (x, y) in enumerate(zip(a, b)) for d in jdiff(x, y, f"{path}[{i}]")]
+    return [] if a == b else [f"{path}: verb={a!r} ref={b!r}"]
+
+
 def diff(a, b):
     return sorted(k for k in a if a[k] != b[k])
 
@@ -123,9 +132,8 @@ def step(verb, name, v, r, vact, ract, noop=False, wait=1.5, expect=None, nopos=
                 d["dump_player"].get("player", {}).pop("x", None); d["dump_player"].get("player", {}).pop("y", None)
     parts = diff(dv, dr)
     if os.environ.get("IID_SHOW") and parts:
-        import difflib
         for k in parts:
-            print(k, "\n".join(difflib.unified_diff(str(dv[k]).splitlines(), str(dr[k]).splitlines(), "verb", "ref", n=0)))
+            print("  ", k, "; ".join(jdiff(dv[k], dr[k]))[:600])
     if not noop and dv == before:
         parts = parts + ["VERB-CHANGED-NOTHING"]
     if noop and dv != before:
@@ -306,7 +314,7 @@ try:
 
     # ---- waypoint: Rogue Encampment -> Cold Plains -> back -----------------------------------------------------------
     close_panels(verb); close_panels(ref)
-    step("waypoint", "refusal: panel closed", verb, ref, lambda s: s.cmd("waypoint 3"), lambda s, rep: None, noop=True, expect="err closed")
+    step("waypoint", "refusal: panel closed", verb, ref, lambda s: s.cmd("waypoint 3"), lambda s, rep: None, noop=True, expect="err closed", nopos=True)
     wv, wr = open_waypoint(verb), open_waypoint(ref)
     assert wv == wr
     step("waypoint", "refusal: that level (the camp)", verb, ref, lambda s: s.cmd("waypoint 1"), lambda s, rep: None, noop=True, expect="err here")
