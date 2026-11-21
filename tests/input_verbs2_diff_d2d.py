@@ -182,13 +182,19 @@ def rects(s):
     return json.loads(s.cmd("dump ui").rsplit("ok\n", 1)[0])["ui"]["rects"]
 
 
+def ptr(s, verb, x, y, mods=""):
+    """A pointer action as a player makes it: the pointer arrives first (d2d ignores a click without a hover), then the click."""
+    s.cmd(f"move {x} {y}"); time.sleep(0.4)
+    s.cmd(f"{verb} {x} {y} {mods}".rstrip()); time.sleep(0.6)
+
+
 def click_buy(tab, col, row):
     def f(s, rep):
         rc = rects(s)
         tx, ty, tw, th = rc["store_tabs"][tab]
-        s.cmd("click %d %d" % (tx + tw // 2, ty + th // 2)); time.sleep(0.6)
+        ptr(s, "click", tx + tw // 2, ty + th // 2)
         sx, sy = rc["store_stock"][0], rc["store_stock"][1]
-        s.cmd("rclick %d %d" % (sx + col * 29 + 14, sy + row * 29 + 14)); time.sleep(0.6)
+        ptr(s, "rclick", sx + col * 29 + 14, sy + row * 29 + 14)
     return f
 
 
@@ -196,7 +202,7 @@ def click_sell(item):
     def f(s, rep):
         rows = s.ids()
         grid = rects(s)["inv_grid"]
-        s.cmd("click %d %d ctrl" % (grid[0] + rows[item][3] * 29 + 14, grid[1] + rows[item][4] * 29 + 14)); time.sleep(0.6)
+        ptr(s, "click", grid[0] + rows[item][3] * 29 + 14, grid[1] + rows[item][4] * 29 + 14, "ctrl")
     return f
 
 
