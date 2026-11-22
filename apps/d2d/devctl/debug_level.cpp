@@ -15,6 +15,7 @@
 #include <outdoor_data.hpp>
 
 #include <algorithm>
+#include <climits>
 #include <array>
 #include <cstddef>
 #include <cstdlib>
@@ -394,6 +395,46 @@ void DebugVerbs::add_level() {
                                warp.unit_x, warp.unit_y, click_x, click_y);
         }
         return out + "ok\n";
+    });
+    // `debug warptriggers`: the TRIGGER AREAS of the level's warps, read-only (K1, ADR 0022 of the bot repo; nothing is touched).
+    // A warp is taken by a CLICK inside its tile unit's LvlWarp Select box (World::warp_clicked), then the walk ends within
+    // World::warp_close of the unit; stepping over the tile alone takes nothing. So a warp's trigger is two sets of subtile
+    // cells, both asked of the engine's own predicates (no copy of the rule here): `click` the cells whose click takes the
+    // warp, `reach` the cells from which a click on it is taken at once. A subtile (x, y) is tested at its centre
+    // ((x + 0.5) / 5 cells), the point a client clicks. Sets are runs `[y, x0, x1]` (x0..x1 inclusive); the scan covers
+    // the unit's subtile +-`scan`, `truncated` is true when a run touches the scan edge. `select` is LvlWarp's box,
+    // `unit` the tile unit's subtile; `to` the destination level. One JSON line, then `ok`.
+    add("warptriggers", [this](const Args& /*args*/) -> Reply {
+        if (!town.level) return std::nullopt;
+        constexpr int kScan = 40;
+        std::string out = std::format("{{\"level\":{},\"unit\":\"subtile\",\"scan\":{},\"reach_rule\":{},\"warps\":[", town.level->id, kScan, d2d::rules::kWarpReach);
+        for (std::size_t i = 0; i < town.level->warps.size(); ++i) {
+            const auto& warp = town.level->warps[i];
+            const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
+            const auto [select_x, select_y, select_dx, select_dy] = warp.select;
+            bool truncated = false;
+            const auto runs = [&](auto&& test) {
+                std::string text;
+                for (int y = unit_y - kScan; y <= unit_y + kScan; ++y) {
+                    int start = INT_MIN;
+                    for (int x = unit_x - kScan; x <= unit_x + kScan + 1; ++x) {
+                        const bool inside = x <= unit_x + kScan && x >= 0 && y >= 0 && test((float(x) + 0.5f) / 5, (float(y) + 0.5f) / 5);
+                        if (inside && start == INT_MIN) start = x;
+                        if (!inside && start != INT_MIN) {
+                            text += std::format("{}[{},{},{}]", text.empty() ? "" : ",", y, start, x - 1);
+                            if (start == unit_x - kScan || x - 1 == unit_x + kScan || y == unit_y - kScan || y == unit_y + kScan) truncated = true;
+                            start = INT_MIN;
+                        }
+                    }
+                }
+                return text;
+            };
+            const std::string click = runs([&](float x, float y) { return d2d::game::World::warp_clicked(warp, x, y); });
+            const std::string reach = runs([&](float x, float y) { return d2d::game::World::warp_close(warp, x, y); });
+            out += std::format("{}{{\"index\":{},\"to\":{},\"unit\":[{},{}],\"select\":[{},{},{},{}],\"click\":[{}],\"reach\":[{}],\"truncated\":{}}}",
+                               i ? "," : "", i, warp.destination, unit_x, unit_y, select_x, select_y, select_dx, select_dy, click, reach, truncated ? "true" : "false");
+        }
+        return out + "]}\nok\n";
     });
     add("wp", [this](const Args& args) -> Reply {   // activate waypoint index n, `all`, or `level <id>` (the waypoint of that Levels.txt id)
         if (args.size() < 3) return std::nullopt;

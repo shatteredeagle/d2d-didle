@@ -58,7 +58,7 @@ bool DebugVerbs::read_combat() { return g_read_combat || g_lab_verbs; }
 bool DebugVerbs::read_only(const Args& args) {
     if (args.size() < 2) return true;   // bare `debug`: the usage line
     static constexpr std::string_view kRead[] = {
-        "players", "level", "warps", "portals", "presets", "objects", "levelmap", "levelmonsters", "corpses", "layout", "nearby", "grid", "blocked",
+        "players", "level", "warps", "warptriggers", "portals", "presets", "objects", "levelmap", "levelmonsters", "corpses", "layout", "nearby", "grid", "blocked",
         "attack", "passives", "itemat", "missiles", "help", "tomb", "unbuilt", "pets", "critters", "net", "roster",
         "laid", "light", "walls", "tiles",
     };
