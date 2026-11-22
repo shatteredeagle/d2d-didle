@@ -23,7 +23,7 @@ int main() try {
     game_data.mercs[1];
     game_data.monsters.types.resize(1);   // a monster's look names its MonStats row
     View sent;
-    sent.level = &game_data.session;
+    sent.level = &game_data.town;
     using d2d::rules::OneShots;
     sent.one_shots = { { 29, 2872 }, { 0x2e, 2800 } };   // Fire Bolt's fire_cast_1 on the player, beside a Cry Help flash
     sent.merc = View::Merc{ {}, &game_data.mercs[1].npc, "SC", 0, { { 30, 3000 } } };

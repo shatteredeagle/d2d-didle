@@ -17,7 +17,7 @@ int main() try {
     GameData game_data;
     game_data.mercs[1];
     View sent;
-    sent.level = &game_data.session;
+    sent.level = &game_data.town;
     sent.merc = View::Merc{ {}, &game_data.mercs[1].npc, "GH", 37 };
     ViewEncoder encoder;
     View received;

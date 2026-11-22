@@ -109,7 +109,7 @@ auto ClientSession::critter_tick(std::uint32_t frame_ms) -> void {
             std::optional<std::vector<d2d::drlg::Outdoor::RoomSeed>> camp;
             for (std::size_t index = 0; index < rooms_up.size(); ++index) {
                 if (!rooms_up[index] || critter_rooms[index]) continue;
-                if (level != &game_data.session) {
+                if (level != &game_data.town) {
                     critter_rooms[index] = true;
                     if (index < level->rooms.size()) room_up(level->rooms[index]);
                     continue;

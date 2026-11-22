@@ -194,7 +194,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         const auto& anim = scene.composite(cls, kModeDT, corpse.gfx);
         out.push_back({ corpse.x, corpse.y, &anim, corpse.dir, corpse_name, now_ms - (anim.length_ms() - 1), -3000 - corpse.which });
     }
-    // ClientSession portals: opening (OP, FrameCnt1 15 at FrameDelta 200/256 a tick:
+    // Town portals: opening (OP, FrameCnt1 15 at FrameDelta 200/256 a tick:
     // 768 ms), then ON; named by where they lead (-2000 - which). Tristram
     // Cain's (which kGamePortals, object 189: its token tP is TP's files, MPQ names
     // being case-blind) has no name: Selectable0..2 all 0.

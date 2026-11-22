@@ -209,7 +209,7 @@ struct ClientSession {
     const Scene* scene = nullptr;
     CharCreateUI& character;                      // the in-game character (save, items, stats)
     World world;                           // the game server's side (in-process: single player)
-    const Level* level = nullptr;          // where the character is (the View's): the session, the Blood Moor, the Den of Evil
+    const Level* level = nullptr;          // where the character is (the View's): the town, the Blood Moor, the Den of Evil
     d2d::rules::Rng rng{ 0x7f4a7c15u };    // the client's own rolls (which gossip, sound variations)
     Cues cues{ scene };                    // the world's sounds the View brought, due to play
     // The World's state by name, for the devctl verbs (admin and tests, on

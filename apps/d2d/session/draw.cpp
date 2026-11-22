@@ -296,7 +296,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             }
         for (const auto& sound : state_clock.sounds) cues.cue(sound.sound, frame_ms, sound.x, sound.y);
         state_clock.sounds.clear();
-        const bool session = d2d::rules::level_ids::is_town(level->id);                       // TN/TW in session, NU/WL outside
+        const bool town = d2d::rules::level_ids::is_town(level->id);                       // TN/TW in town, NU/WL outside
         // A dead player has no DD composite: DT held on its last frame.
         const auto cls = std::max(character.character_class, 0);
         if (pmode == kModeDD && !view.ghost) unit.mode_ms = frame_ms - (scene->composite(cls, kModeDT, view.gfx).length_ms() - 1);

@@ -612,7 +612,7 @@ void finish_scene(Scene& scene, const fs::path& save_dir, std::uint32_t map_seed
         load_ui_sprites(scene, mpqs);
         load_monster_sprites(scene, mpqs);
         load_act_palettes(scene, mpqs, 0);
-        want_nearby(scene, scene.session);         // the town's neighbours build while the menus run (deviations.md improvement 8)
+        want_nearby(scene, scene.town);         // the town's neighbours build while the menus run (deviations.md improvement 8)
         d2d::log::info("Scene loaded in {} ms.", d2d::log::ms() - start_ms);
     } catch (const std::exception& error) {
         d2d::log::error("finish_scene: {}", error.what());

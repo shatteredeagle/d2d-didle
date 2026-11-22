@@ -18,7 +18,7 @@ using namespace d2d::game;
 int main() try {
     GameData game_data;
     View sent;
-    sent.level = &game_data.session;
+    sent.level = &game_data.town;
     sent.pmode = kModeGH;
     sent.pmode_until = 4520; sent.knocked = true; sent.fhr = 48;
     ViewEncoder encoder;
