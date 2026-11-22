@@ -82,12 +82,18 @@ try:
                     s.cmd("debug warp " + cell(*stand))
                     time.sleep(0.4)
                     s.cmd("cmd move " + cell(*c))
-                    time.sleep(1.2)
-                    fired = level(s) == w["to"]
+                    fired = False
+                    for _ in range(12):   # a far cell: the hero walks to the tile unit first, then takes the warp
+                        time.sleep(0.5)
+                        fired = level(s) == w["to"]
+                        if fired:
+                            break
                     if tag == "in" and not fired:
                         bad_in += 1
+                        print("  not taken: click cell", c, "from", stand, "unit", w["unit"], "players:", s.cmd("debug players").split("\n")[0][:80])
                     if tag == "out" and fired:
                         bad_out += 1
+                        print("  taken: click cell", c, "from", stand)
             check(bad_in == 0 and bad_out == 0, f"level {lvl} warp {w['index']}: {len(pick_in)} listed cells take the warp, {len(pick_out)} cells beside the set do not ({bad_in} + {bad_out} differences)")
         s.cmd(f"debug goto {lvl}")
         time.sleep(1.0)
