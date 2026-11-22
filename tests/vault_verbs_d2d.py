@@ -157,22 +157,6 @@ check(nid3 is not None, "the vaulted record creates again")
 st = s.cmd("vault stats")
 check("creates=" in st and "takes=1" in st and "vaults=2" in st, f"ledger counts: {st.strip()}")
 
-# a pick-up after a create must not reuse the created item's unit id: World::item_ids numbers new items from its own counter, which
-# an item made by the verb did not advance (a worn cap and the next picked potion both carried 4 and the cap went to the cursor)
-cid2, _ = create(s, rec, "inv", key="kids")
-gid = give(s, "rin", 4)
-if cid2 is not None and gid is not None:
-    before = len(re.findall(r"^#(-?\d+) ", s.cmd("item full"), re.M))
-    s.cmd(f"pickup {gid}")
-    ids = []
-    for _ in range(100):
-        ids = [int(x) for x in re.findall(r"^#(-?\d+) ", s.cmd("item full"), re.M)]
-        if len(ids) > before and -1 not in ids:
-            break
-        time.sleep(0.2)
-    check(len(ids) > before, "the picked ring is carried")
-    check(len(ids) == len(set(ids)), f"carried unit ids stay unique after a create and a pick-up: {sorted(ids)}")
-
 # worn item: refuses
 check(s.cmd("debug equip cap 1").startswith("ok"), "equip a cap")
 # `debug equip` pushes the item without an id; the game loop numbers it on its next tick. Under load the listing could
@@ -249,6 +233,30 @@ for r in keep.values():
     check(r["norm"] in norms, "a kept record survives save, quit and reload")
 s.close()
 shutil.rmtree(home, ignore_errors=True)
+
+# 2b. a pick-up after a create must not reuse the created item's unit id. World::item_ids numbers new items from its own
+# counter, which an item made by the verb did not advance: a worn cap and the next picked potion both carried 4 and the
+# cap went to the cursor (card recallsorc). A fresh hero, so the counter still stands right after the starting items.
+s = Session(["--lab-verbs", "--vault-verbs"], name="Vi", cls=0)
+gid = give(s, "lsd", 6)
+rec = capture(s, gid)
+s.cmd(f"ground take {gid}")
+cid, reply = create(s, rec, "inv")
+check(cid is not None, f"create into the pack: {reply}")
+gid = give(s, "rin", 4)
+check(gid is not None, "a ring on the floor")
+if cid is not None and gid is not None:
+    before = len(re.findall(r"^#(-?\d+) ", s.cmd("item full"), re.M))
+    s.cmd(f"pickup {gid}")
+    ids = []
+    for _ in range(100):
+        ids = [int(x) for x in re.findall(r"^#(-?\d+) ", s.cmd("item full"), re.M)]
+        if len(ids) > before and -1 not in ids:
+            break
+        time.sleep(0.2)
+    check(len(ids) > before, "the picked ring is carried")
+    check(len(ids) == len(set(ids)), f"carried unit ids stay unique after a create and a pick-up: {sorted(ids)}")
+s.close()
 
 # 3. a dead hero: every state-changing verb refuses
 s = Session(["--lab-verbs", "--vault-verbs"], name="Vd", cls=0)
