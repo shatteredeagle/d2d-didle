@@ -97,19 +97,23 @@ check("item.decode" not in s.cmd("caps"), "caps without the flag lists no decode
 check(s.cmd("item decode 00000000").startswith("err vault verbs off"), "decode refuses without --vault-verbs")
 s.close()
 
-s = Session(["--lab-verbs", "--vault-verbs", "--item-verbs"])
+FLAGS = ["--lab-verbs", "--vault-verbs", "--item-verbs"]
+s = Session(FLAGS)
 check("item.decode" in s.cmd("caps"), "caps lists item.decode")
 check(s.cmd("item decode").startswith("err item decode"), "no hex refuses")
 check(s.cmd("item decode zzzzzzzzzz").startswith("err parse"), "non-hex refuses")
 check(s.cmd("item decode abc").startswith("err parse"), "short hex refuses")
+s.close()
 
 # 2. the differential, 4 items: magic, rare, unique, set
 cases = [("rin", 4, "magic ring"), ("lsd", 6, "rare long sword"), ("lsd", 7, "unique"), ("cap", 5, "set cap")]
 compared = 0
 for code, q, label in cases:
+    s = Session(FLAGS)   # one session per case: a stack of scrolls from an earlier case must not decide the identify
     gid = give(s, code, q, "unid")
     if gid is None:
         print(f"note: {label}: the lab cannot drop it ({code} q{q}), skipped")
+        s.close()
         continue
     rec = full(s.cmd(f"ground full {gid}"))[gid]
     before = digest(s)
@@ -125,10 +129,11 @@ for code, q, label in cases:
     m = re.match(r"create id=(\d+)", r)
     check(bool(m), f"{label}: create {r.strip()}")
     if not m:
+        s.close()
         continue
     nid = int(m.group(1))
     idr = s.cmd(f"item identify {nid}")
-    check(idr.startswith("ok"), f"{label}: identify accepted: {idr.strip()}")
+    check("identify id=" in idr, f"{label}: identify accepted: {idr.strip()}")
     view = ""
     for _ in range(40):
         time.sleep(0.25)
@@ -140,9 +145,9 @@ for code, q, label in cases:
     compared += 1
     # decoding the identified bytes again changes nothing
     again = s.cmd(f"item decode {full(s.cmd(f'item full {nid}'))[nid]['norm']}")
+    s.close()
     check(again.startswith("decode was=1 ") and strip_id(again.split(" ", 2)[2].split("\n")[0]) == strip_id(dview), f"{label}: decode of the identified bytes is the same")
 check(compared >= 3, f"at least 3 items compared (got {compared})")
-s.close()
 
 print("itemdecode_d2d:", "FAIL" if failures else f"ok ({compared} items, 0 differences)")
 sys.exit(1 if failures else 0)
