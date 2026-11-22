@@ -160,6 +160,33 @@ void DebugVerbs::add_hero() {
         d2d::log::info("vault pay: order {} paid {} from the stash ({} -> {})", order, amount, before, before - amount);
         return std::format("{{\"ok\":true,\"paid\":{},\"stash_before\":{},\"stash_after\":{},\"order\":\"{}\"}}\nok\n", amount, before, before - amount, order);
     });
+    // `creditgold <amount> <orderid>` (--vault-pay only, ADR 0029 and its sale amendment in the bot repo): ADD <amount> to the STASH gold (never the
+    // purse), once per order id: the vault Sell pays the items' vendor value at once. Atomic: it refuses (changes nothing) when the stash would pass
+    // its 2,500,000 (FUN_00623460), so the caller splits the sale by the `room` it reads. A repeated id answers credited:0 already:true.
+    add("creditgold", [this](const Args& args) -> Reply {
+        if (args.size() < 4) return std::string("err debug creditgold <amount> <orderid>\n");
+        if (measured_run()) return std::string("err measured run: creditgold is refused\n");
+        constexpr std::int64_t kStashGoldMax = 2500000;
+        const std::string& order = args[3];
+        const bool id_ok = !order.empty() && order.size() <= 64 && std::ranges::all_of(order, [](const char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == ':'; });
+        if (!id_ok) return std::string("err order id: 1..64 of [A-Za-z0-9._:-]\n");
+        char* end = nullptr;
+        const long long amount = std::strtoll(args[2].c_str(), &end, 10);
+        auto& stats = session.hero.character.stats;
+        const std::int64_t before = stats.get(d2d::d2s::kGoldBank);
+        const std::int64_t room = std::max<std::int64_t>(kStashGoldMax - before, 0);
+        static std::deque<std::string> credited_orders;   // the last 256 credited order ids of this process
+        if (std::ranges::find(credited_orders, order) != credited_orders.end())
+            return std::format("{{\"ok\":true,\"credited\":0,\"already\":true,\"stash_before\":{},\"stash_after\":{},\"room\":{},\"order\":\"{}\"}}\nok\n", before, before, room, order);
+        if (end == args[2].c_str() || *end != 0 || amount <= 0) return std::string("err amount: a positive whole number\n");
+        if (amount > kStashGoldMax) return std::format("err room: {} asked, the stash holds at most {}\n", amount, kStashGoldMax);
+        if (amount > room) return std::format("err room: {} asked, the stash has room for {} ({} of {})\n", amount, room, before, kStashGoldMax);
+        stats.values[std::size_t(d2d::d2s::kGoldBank)] = before + amount;
+        credited_orders.push_back(order);
+        if (credited_orders.size() > 256) credited_orders.pop_front();
+        d2d::log::info("vault sale: order {} credited {} to the stash ({} -> {})", order, amount, before, before + amount);
+        return std::format("{{\"ok\":true,\"credited\":{},\"stash_before\":{},\"stash_after\":{},\"room\":{},\"order\":\"{}\"}}\nok\n", amount, before, before + amount, room - amount, order);
+    });
     add("statpts", grant_points);
     add("unbuilt", [this](const Args& /*args*/) -> Reply {   // class skills no path in Fight takes
         if (!scene) return std::nullopt;

@@ -338,8 +338,8 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         if (DebugVerbs::item_verbs()) list += ",ui.labels";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::read_combat()) list += ",read.minions,read.skillstate,read.combat-events";
-        if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,item.decode,vault.stats";
-        if (DebugVerbs::vault_pay()) list += ",vault.paygold";
+        if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,item.decode,item.price,vault.stats";
+        if (DebugVerbs::vault_pay()) list += ",vault.paygold,vault.creditgold";
         return "caps=" + list + "\nok\n";
     });
     // item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool-id] | drop <id>
@@ -348,10 +348,11 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // moves nothing and answers `err <code> <why>`; the commands are applied at the next tick, so read `items`.
     // Stash and stash gold only at the chest: the same 2 cell test the stash panel opens with.
     auto item_verb = [&](const std::vector<std::string>& verb_args) {
-        if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "full" || verb_args[1] == "create" || verb_args[1] == "purge" || verb_args[1] == "vault" || verb_args[1] == "decode")) {
+        if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "full" || verb_args[1] == "create" || verb_args[1] == "purge" || verb_args[1] == "vault" || verb_args[1] == "decode" || verb_args[1] == "price")) {
             if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: item ") + verb_args[1] + " needs d2d --vault-verbs\n";
             if (!scene || !session.world.actor || !session.world.game_data || !session.world.game_data->item_tables) return std::string("err not in a game\n");
             auto& carried = session.world.actor->character;
+            if (verb_args[1] == "price") return vault::item_price(scene->rules, *session.world.game_data->item_tables, vault::file_version(carried.header), carried.header, verb_args);
             if (verb_args[1] == "decode") return vault::item_decode(*session.world.game_data->item_tables, vault::file_version(carried.header), verb_args);
             if (verb_args[1] == "full") return vault::item_full(carried.items, *session.world.game_data->item_tables, verb_args.size() >= 3 ? std::atoi(verb_args[2].c_str()) : -1,
                                                                 [&](const d2d::d2s::Item& item) { return scene->inv_tint_colour(item); });

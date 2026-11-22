@@ -73,8 +73,8 @@ bool DebugVerbs::read_only(const Args& args) {
 std::string DebugVerbs::run(const Args& args) const {
     if (args.size() >= 2 && (args[1] == "minions" || args[1] == "skillstate" || args[1] == "combatlog") && !read_combat())
         return "err read combat off: debug " + args[1] + " needs d2d --read-combat\n";
-    if (args.size() >= 2 && args[1] == "paygold") {   // its own flag: --lab-verbs alone never pays
-        if (!vault_pay()) return "err vault pay off: debug paygold needs d2d --vault-pay\n";
+    if (args.size() >= 2 && (args[1] == "paygold" || args[1] == "creditgold")) {   // its own flag: --lab-verbs alone never pays or credits
+        if (!vault_pay()) return "err vault pay off: debug " + args[1] + " needs d2d --vault-pay\n";
     } else if (!lab_verbs() && !read_only(args)) return "err lab verbs off: debug " + args[1] + " needs d2d --lab-verbs\n";
     if (args.size() >= 2) {
         if (const auto verb = verbs_.find(args[1]); verb != verbs_.end()) {
