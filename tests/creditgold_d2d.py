@@ -75,6 +75,17 @@ def digest(s):
     return s.cmd("dump player stats items").split("\n")
 
 
+def settled(s, stash):
+    """The dump reads the world's copy of the stats, which follows the session's at a tick: wait until it shows the stash gold."""
+    for _ in range(50):
+        d = digest(s)
+        if f'"stash_gold":{stash}' in "\n".join(d):
+            time.sleep(0.3)
+            return digest(s)
+        time.sleep(0.1)
+    return digest(s)
+
+
 def gold_state(s):
     return re.search(r" gold=(\d+)", s.cmd("state")).group(1)
 
@@ -94,11 +105,11 @@ s = Session(["--vault-pay", "--lab-verbs"])
 try:
     check("vault.creditgold" in s.cmd("caps"), "caps lists vault.creditgold with the flag")
     s.cmd("debug stat 14 777"); s.cmd("debug stat 15 7200")
-    before = digest(s)
+    before = settled(s, 7200)
     check(gold_state(s) == "777", "purse is 777 before")
     r = s.pay(5800, "sale-1")
     check(isinstance(r, dict) and r["ok"] and r["credited"] == 5800 and r["stash_before"] == 7200 and r["stash_after"] == 13000 and r["room"] == 2500000 - 13000 and r["order"] == "sale-1", f"credits 5800 to 7200: {r}")
-    after = digest(s)
+    after = settled(s, 13000)
     diff = [(a, b) for a, b in zip(before, after) if a != b]
     check(len(before) == len(after) and 1 <= len(diff) <= 2, f"digest differs in {len(diff)} line(s) only: {diff[:2]}")
     check(all("7200" in a and "13000" in b for a, b in diff), "the differing line carries only the stash gold 7200 -> 13000")
@@ -135,6 +146,8 @@ for extra, env in ((["--vault-pay", "--lockstep"], {}), (["--vault-pay"], {"D2BO
     s = Session(extra + ["--lab-verbs"], env)
     try:
         s.cmd("debug stat 15 500")
+        if "--lockstep" not in extra:
+            settled(s, 500)
         r = s.cmd("debug creditgold 100 m1")
         check(r.startswith("err measured run"), f"measured run {extra[1:] or env} refuses: {r.strip()[:50]}")
         if "--lockstep" not in extra:   # lockstep applies a stat write only at the next step

@@ -15,8 +15,8 @@
 //   item price <hex> [npc]      READ-ONLY: what a vendor PAYS for the recorded item bytes by the engine's own price function
 //                               (d2d::rules::item_price, sell side, FUN_0062efb0: base, armor defence, quality extras, stat costs,
 //                               sockets, ethereal and class quarters, the NPC's buy mult and max buy for the hero's difficulty). Answers
-//                               `price npc=<id> sell=<as recorded> sell_id=<as if identified> was=<0|1>`; npc defaults to Akara
-//                               (an NPC id of npc.txt; unknown: err npc). Creates nothing, touches no unit, hero or RNG state.
+//                               `price npc=<id> sell=<as recorded> sell_id=<as if identified> was=<0|1>`; npc defaults to akara
+//                               (a MonStats id of npc.txt, lower case; unknown: err npc). Creates nothing, touches no unit, hero or RNG state.
 //   (V1) `item create` also takes `key=<token>`: a second create with the same token in this process answers `err dup`
 //   (an item loaded from a save has uid 0 or its fingerprint, one made in play has the unit seed since upstream 0052ce7ff; a keyless
 //   create of a record whose uid and code are already carried is refused `err dup same seed`, a keyed one is the caller's own identity).
@@ -182,11 +182,11 @@ template <class RulesT, class HeaderT>
 inline std::string item_price(const RulesT& rules, const d2d::d2s::ItemTables& tables, std::uint32_t version, const HeaderT& header, const std::vector<std::string>& args) {
     if (args.size() < 3 || args.size() > 4) return "err item price <hex> [npc]\n";
     const std::string& hex = args[2];
-    const std::string npc = args.size() == 4 ? args[3] : "Akara";
+    const std::string npc = args.size() == 4 ? args[3] : "akara";
     if (hex.size() < 8 || hex.size() % 2) return "err parse odd or short hex\n";
-    if (!rules.npc_prices.contains(npc)) return "err npc " + npc + " is not in npc.txt\n";
     std::vector<std::byte> bytes;
     if (!parse_hex(hex, bytes)) return "err parse not hex\n";
+    if (!rules.npc_prices.contains(npc)) return "err npc " + npc + " is not in npc.txt (lower case ids: akara, gheed, ...)\n";
     d2d::d2s::Item item;
     try {
         d2d::d2s::detail::Bits bits{ bytes, 0, version };

@@ -126,16 +126,16 @@ for code, q, label in [("rin", 4, "magic ring"), ("lsd", 6, "rare long sword"), 
     check(a is not None, f"{label}: answers a price")
     if a:
         check(a == b, f"{label}: the same bytes answer the same twice")
-        check(a[0] == "Akara" and a[3] == 0, f"{label}: default npc Akara, unidentified record")
+        check(a[0] == "akara" and a[3] == 0, f"{label}: default npc akara, unidentified record")
         check(a[1] >= 1 and a[2] >= a[1], f"{label}: identified price {a[2]} is not below the unidentified {a[1]}")
         if q == 2:
             check(a[1] == a[2], f"{label}: a normal item prices the same identified or not")
         else:
             seen[label] = a
-        other = price(s.cmd(f"item price {rec['norm']} Gheed"))
-        check(other is not None and other[0] == "Gheed", f"{label}: an npc can be named")
+        other = price(s.cmd(f"item price {rec['norm']} gheed"))
+        check(other is not None and other[0] == "gheed", f"{label}: an npc can be named")
         check(a[2] <= 5000 or q != 7, f"{label}: the Act 1 max buy caps a Normal-difficulty sale")
-    check(s.cmd(f"item price {rec['norm']} Nobody").startswith("err npc"), f"{label}: unknown npc refused")
+    check(s.cmd(f"item price {rec['norm']} nobody").startswith("err npc"), f"{label}: unknown npc refused")
     check(digest(s) == before, f"{label}: the state digest is unchanged by price")
     s.close()
 check(any(v[2] > v[1] for v in seen.values()), f"some quality item is worth more identified: {seen}")
