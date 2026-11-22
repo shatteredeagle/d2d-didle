@@ -57,7 +57,7 @@ inline std::string inv_colour_json(const Scene& scene, const d2d::d2s::Item& ite
 
 }  // namespace dump_detail
 
-inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& character, Town& town, std::optional<Scene>& scene, Screen& screen) {
+inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& character, ClientSession& session, std::optional<Scene>& scene, Screen& screen) {
     channel.on("dump", [&](const std::vector<std::string>& args) -> std::string {
         using namespace dump_detail;
         if (!scene) return "err no scene\n";
@@ -76,17 +76,17 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
             out += std::format(",\"time\":{{\"frame\":{},\"game_ms\":{},\"tick\":{},\"lockstep\":{},\"scale\":{}}}", c.frames, c.virt_ms, c.virt_ms / 40, c.lockstep, c.scale);
         }
         if (want.contains("player")) {
-            const auto* level = town.level;
+            const auto* level = session.level;
             out += std::format(",\"player\":{{\"name\":{},\"class\":{},\"level\":{},\"exp\":{},\"gold\":{},\"stash_gold\":{},\"difficulty\":{},\"hardcore\":{},\"expansion\":{},"
                                "\"area\":{},\"area_name\":{},\"x\":{:.2f},\"y\":{:.2f},\"walking\":{},\"mode\":{},\"life\":[{},{}],\"mana\":[{},{}],\"stamina\":[{},{}],"
                                "\"stat_pts\":{},\"skill_pts\":{},\"lskill\":{},\"rskill\":{},\"screen\":{}}}",
                                jstr(character.name), jstr(class_name(character.character_class)), stats.get(d2d::d2s::kLevel), stats.get(d2d::d2s::kExp),
                                stats.get(d2d::d2s::kGold), stats.get(d2d::d2s::kGoldBank), header.active_difficulty(), character.hardcore, character.expansion,
-                               level ? level->id : 0, jstr(level ? level->name : ""), town.player.x, town.player.y, town.player.walking,
-                               jstr(town.hero.pmode >= 0 ? kModeCode[town.hero.pmode] : "-"),
+                               level ? level->id : 0, jstr(level ? level->name : ""), session.player.x, session.player.y, session.player.walking,
+                               jstr(session.hero.pmode >= 0 ? kModeCode[session.hero.pmode] : "-"),
                                stats.fixed(d2d::d2s::kLife), stats.fixed(d2d::d2s::kMaxLife), stats.fixed(d2d::d2s::kMana), stats.fixed(d2d::d2s::kMaxMana),
                                stats.fixed(d2d::d2s::kStamina), stats.fixed(d2d::d2s::kMaxStamina), stats.get(d2d::d2s::kStatPts), stats.get(d2d::d2s::kSkillPts),
-                               town.skillbar.left, town.skillbar.right, jstr(screen_name(screen)));
+                               session.skillbar.left, session.skillbar.right, jstr(screen_name(screen)));
         }
         if (want.contains("stats")) {
             const auto& panel = character.panel;
@@ -132,7 +132,7 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
             out += "]";
         }
         if (want.contains("vendor")) {
-            const auto& st = town.store;
+            const auto& st = session.store;
             const bool open = st.npc >= 0;
             out += std::format(",\"vendor\":{{\"open\":{},\"vendor\":{},\"npc\":{},\"tab\":{},\"gamble\":{},\"tabs\":[", open, st.vendor, st.npc, st.tab, st.gamble);
             for (int t = 0; t < 4; ++t) {
@@ -167,8 +167,8 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
         }
         if (want.contains("ui")) {
             out += std::format(",\"ui\":{{\"stash\":{},\"cube\":{},\"npc_menu\":{},\"vendor\":{},\"skill_tree\":{},\"waypoint\":{},\"game_menu\":{},\"mini_panel\":{},\"automap\":{},\"held\":{}",
-                               town.stash_open, town.cube_open, town.npc_menu.npc >= 0, town.store.npc >= 0, town.tree_open, town.waypoint.open,
-                               town.game_menu.open, town.mini.open, town.automap.open, jstr(town.held ? town.held->code : ""));
+                               session.stash_open, session.cube_open, session.npc_menu.npc >= 0, session.store.npc >= 0, session.tree_open, session.waypoint.open,
+                               session.game_menu.open, session.mini.open, session.automap.open, jstr(session.held ? session.held->code : ""));
             // Patch P4: screen rectangles [x, y, w, h] (game pixels, 800x600) of what is open, from the same numbers the hit tests use.
             // Panels: inv_grid, stash_grid, cube_grid; coins: inv_coin, stash_coin; store: store_tabs, store_stock, store_buy, store_sell,
             // store_repair (button 3), store_repair_all (button 4 at repair vendors, else store_close); belt (boxes, inclusive edges
@@ -180,18 +180,18 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                 auto grid = [&](const Scene::InvLayout& l) { return Rect{ l.grid_x, l.grid_y, l.cols * l.box_w, l.rows * l.box_h }; };
                 std::string rects;
                 const int cls = std::max(character.character_class, 0);
-                if (town.inv_open) {
+                if (session.inv_open) {
                     field(rects, "inv_grid", grid(scene->inv_layout[std::size_t(cls)]));
                     field(rects, "inv_coin", { 483, 471 - 17, 20, 18 });      // inventory_coin_at: x 483..502, y 454..471
                 }
-                if (town.cube_open) field(rects, "cube_grid", grid(scene->cube_layout));
-                else if (town.stash_open) {
+                if (session.cube_open) field(rects, "cube_grid", grid(scene->cube_layout));
+                else if (session.stash_open) {
                     field(rects, "stash_grid", grid(scene->stash_layout[character.expansion ? 1 : 0]));
                     field(rects, "stash_coin", { 153, 102 - 17, 20, 18 });    // stash_coin_at: x 153..172, y 85..102
                 }
-                if (town.store.npc >= 0) {
+                if (session.store.npc >= 0) {
                     static constexpr int kBtnX[4] = { 116, 169, 221, 273 };
-                    const bool repairer = store_button_frames(town.store)[2] == 6;
+                    const bool repairer = store_button_frames(session.store)[2] == 6;
                     const char* names[4] = { "store_buy", "store_sell", repairer ? "store_repair" : "store_spare", repairer ? "store_repair_all" : "store_close" };
                     for (int i = 0; i < 4; ++i) field(rects, names[i], { kCharPanelX - 1 + kBtnX[i], 476 - 32 + 1, 32, 32 });
                     field(rects, "store_stock", { 96, 123, 10 * 29, 10 * 29 });
@@ -209,19 +209,19 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                     }
                     rects += std::string(rects.empty() ? "" : ",") + "\"belt\":[" + boxes + "]";
                 }
-                if (town.waypoint.open) {
+                if (session.waypoint.open) {
                     const bool expansion = character.expansion;
                     std::string tabs, rows;
                     for (int tab = 0; tab < (expansion ? 5 : 4); ++tab)
                         if (waypoint_act_open(header, tab)) tabs += (tabs.empty() ? "" : ",") + rect_json({ kCharPanelX + tab * (expansion ? 64 : 80), 60, expansion ? 64 : 80, 31 });
-                    const auto& levels = scene->waypoint_levels[std::size_t(town.waypoint.tab)];
+                    const auto& levels = scene->waypoint_levels[std::size_t(session.waypoint.tab)];
                     for (std::size_t i = 0; i < levels.size() && i < 9; ++i)
                         if (header.waypoint(header.active_difficulty(), levels[i].waypoint))
                             rows += std::format("{}{{\"level\":{},\"rect\":{}}}", rows.empty() ? "" : ",", levels[i].level, rect_json({ kCharPanelX + 18, 60 + kWpHitTop[i] + 1, 279, 29 }));
-                    rects += std::string(rects.empty() ? "" : ",") + "\"wp_tabs\":[" + tabs + "],\"wp_rows\":[" + rows + "],\"wp_tab\":" + std::to_string(town.waypoint.tab);
+                    rects += std::string(rects.empty() ? "" : ",") + "\"wp_tabs\":[" + tabs + "],\"wp_rows\":[" + rows + "],\"wp_tab\":" + std::to_string(session.waypoint.tab);
                     field(rects, "wp_cancel", { 353, 447, 36, 34 });
                 }
-                if (town.gold_box) {
+                if (session.gold_box) {
                     field(rects, "gold_box_up", { 224, 219 - 11, 15, 12 });
                     field(rects, "gold_box_down", { 224, 232 - 11, 15, 12 });
                     field(rects, "gold_box_ok", { 250, 287 - 31, 32, 32 });
@@ -243,7 +243,7 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
                 bool first = true;
                 // The World's list is the live one (the 0x61 handler writes it; the town's copy is only the save's): read it when
                 // the game is local, so a merc-equip shows at once. A joined game keeps the town's copy.
-                const auto& live_worn = town.world.actor && !town.net_game && !town.lan_client ? town.world.actor->character.merc_items : character.merc_items;
+                const auto& live_worn = session.world.actor && !session.net_game && !session.lan_client ? session.world.actor->character.merc_items : character.merc_items;
                 for (const auto& item : live_worn) {
                     const auto size = d2d::rules::item_size(scene->rules, item.code);
                     const auto lines = item_lines(*scene, item, ms.level, &wearer);
@@ -257,9 +257,9 @@ inline void register_dump_verb(d2d::devctl::Channel& channel, CharCreateUI& char
             }
             const std::string extra = std::format("\"level\":{},\"str\":{},\"dex\":{},\"exp\":{},\"type\":{},\"name_id\":{},\"items\":[{}]",
                                                   ms.level, ms.str, ms.dex, header.merc_exp, header.merc_type, header.merc_name, worn);
-            if (town.merc && town.hero.merc_npc)
-                out += std::format(",\"merc\":{{\"present\":true,\"code\":{},\"x\":{:.2f},\"y\":{:.2f},\"life\":[{},{}],\"dead\":{},{}}}", jstr(town.hero.merc_npc->code),
-                                   town.merc->unit.x, town.merc->unit.y, town.merc->hit_points, town.merc->stats.hit_points, header.merc_dead, extra);
+            if (session.merc && session.hero.merc_npc)
+                out += std::format(",\"merc\":{{\"present\":true,\"code\":{},\"x\":{:.2f},\"y\":{:.2f},\"life\":[{},{}],\"dead\":{},{}}}", jstr(session.hero.merc_npc->code),
+                                   session.merc->unit.x, session.merc->unit.y, session.merc->hit_points, session.merc->stats.hit_points, header.merc_dead, extra);
             else out += std::format(",\"merc\":{{\"present\":false,\"dead\":{},{}}}", header.merc_dead, extra);
         }
         return out + "}\nok\n";

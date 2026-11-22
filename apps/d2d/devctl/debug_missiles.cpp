@@ -3,7 +3,7 @@
 #include "debug.hpp"
 
 #include "ai.hpp"
-#include "town.hpp"
+#include "session.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,10 +23,10 @@ void DebugVerbs::add_missiles() {
     // monsters, not the player) and the Missiles.txt name.
     add("missiles", [this](const Args& args) -> Reply {
         if (args.size() > 2) return std::string("err usage: debug missiles\n");
-        const auto now = town.world.now;
+        const auto now = session.world.now;
         std::string out;
-        for (std::size_t i = 0; i < town.fight.missiles.size(); ++i) {
-            const auto& missile = town.fight.missiles[i];
+        for (std::size_t i = 0; i < session.fight.missiles.size(); ++i) {
+            const auto& missile = session.fight.missiles[i];
             const int owner_type = missile.friendly && !missile.by_merc ? 0 : missile.owner >= 0 || missile.striker >= 0 || missile.friendly ? 1 : -1;
             const int owner_unit = missile.friendly ? (missile.by_merc ? missile.striker : missile.caster) : missile.owner;
             const long ttl = missile.dies >= 0x80000000u ? -1 : std::max(0L, (long(missile.dies) - long(now) + 39) / 40);

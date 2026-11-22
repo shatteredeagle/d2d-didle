@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Input verbs, second set (Q13, ADR 0021 of the bot repo): buy, sell, waypoint, portal, pickup. Each is the client's own
 // message (C->S 0x32 buy, 0x33 sell, 0x49 waypoint, 0x13 interact with a town portal, 0x16 pickup) sent through
-// Town::send exactly as the pointer handlers send it; the World's handlers do the work (World::deal, the cmd::Waypoint
+// ClientSession::send exactly as the pointer handlers send it; the World's handlers do the work (World::deal, the cmd::Waypoint
 // and cmd::Interact branches of commands.cpp, the pickup walk of tick.cpp). Nothing is written here: a refusal names its
 // cause BEFORE the message is sent (the handlers drop a bad request silently, a client UI never offers one), and the
 // check is the handler's own rule function run on a copy (rules::store_buy, rules::store_sell, rules::sellable,
@@ -10,7 +10,7 @@
 #pragma once
 
 #include "debug.hpp"
-#include "town.hpp"
+#include "session.hpp"
 
 #include <cmath>
 #include <format>
@@ -28,31 +28,31 @@ inline std::string json_text(const std::string& text) {
 }
 
 // The common preconditions: a single-player game with a live hero (a joined game's world is the host's).
-inline std::string precheck(Town& town, bool needs_scene, const std::optional<Scene>& scene) {
-    if ((needs_scene && !scene) || !town.world.actor || !town.world.level || !town.world.game_data) return refuse("game", "not in a game");
-    if (town.net_game) return refuse("joined", "a joined game: the host's world answers, use the pointer path");
-    if (town.world.fight.dead()) return refuse("dead", "the hero is dead");
+inline std::string precheck(ClientSession& session, bool needs_scene, const std::optional<Scene>& scene) {
+    if ((needs_scene && !scene) || !session.world.actor || !session.world.level || !session.world.game_data) return refuse("game", "not in a game");
+    if (session.net_game) return refuse("joined", "a joined game: the host's world answers, use the pointer path");
+    if (session.world.fight.dead()) return refuse("dead", "the hero is dead");
     return {};
 }
 
 // buy <stock> [tab] [fill]: stock item `stock` of the open window's tab (default: the window's own tab); fill is a shift-click
 // on a multibuy item. Refusals: closed (no vendor window), stock (no such index), gold (not enough), space (no room), refused.
-inline std::string buy(Town& town, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
-    if (const auto bad = precheck(town, true, scene); !bad.empty()) return bad;
+inline std::string buy(ClientSession& session, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
+    if (const auto bad = precheck(session, true, scene); !bad.empty()) return bad;
     if (args.size() < 2) return refuse("usage", "buy <stock> [tab] [fill]");
-    auto& actor = *town.world.actor;
+    auto& actor = *session.world.actor;
     if (actor.store.npc < 0) return refuse("closed", "no vendor window is open (choose Trade in the NPC menu first)");
     const int stock = std::atoi(args[1].c_str());
-    int tab = args.size() > 2 && args[2] != "fill" ? std::atoi(args[2].c_str()) : town.store.tab;
+    int tab = args.size() > 2 && args[2] != "fill" ? std::atoi(args[2].c_str()) : session.store.tab;
     const bool fill = args.back() == "fill";
-    if (tab < 0 || tab > 3) tab = town.store.tab;
+    if (tab < 0 || tab > 3) tab = session.store.tab;
     auto store = actor.store;                         // the handler's own sequence, on copies
-    store.reduced = town.world.reduced_prices();
+    store.reduced = session.world.reduced_prices();
     store.tab = tab;
     if (stock < 0 || std::size_t(stock) >= store.tabs[std::size_t(tab)].size()) return refuse("stock", "no such stock index on that tab");
     auto items = actor.character.items;
     auto stats = actor.character.stats;
-    const auto& game_data = *town.world.game_data;
+    const auto& game_data = *session.world.game_data;
     const auto& belt = game_data.belts[std::size_t(d2d::game::belt_index(game_data, items))];
     const auto worn_by = d2d::game::wearer(game_data, actor.character.header.cls, items, stats);
     const auto stocked = store.tabs[std::size_t(tab)][std::size_t(stock)];
@@ -65,17 +65,17 @@ inline std::string buy(Town& town, const std::optional<Scene>& scene, const std:
     if (result == Trade::no_gold) return refuse("gold", "not enough gold for " + stocked.code);
     if (result == Trade::no_room) return refuse("space", "no room in the backpack for " + stocked.code);
     if (result != Trade::done) return refuse("refused", "the vendor refused the sale");
-    town.send(cmd::Buy{ stock, tab, fill });
+    session.send(cmd::Buy{ stock, tab, fill });
     return reply(std::format("{{\"verb\":\"buy\",\"code\":{},\"stock\":{},\"tab\":{},\"price\":{},\"gold_after\":{}}}",
                              json_text(stocked.code), stock, tab, before - purse(stats), stats.get(d2d::d2s::kGold)));
 }
 
 // sell <item id>: a stored, worn (not with the hand full) or held item to the open window. Refusals: closed, item, cursor (a
 // worn item with something in the hand), belt (a belt item), refused (the vendor does not buy it: flag 0x1000, quest item).
-inline std::string sell(Town& town, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
-    if (const auto bad = precheck(town, true, scene); !bad.empty()) return bad;
+inline std::string sell(ClientSession& session, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
+    if (const auto bad = precheck(session, true, scene); !bad.empty()) return bad;
     if (args.size() < 2) return refuse("usage", "sell <item id>");
-    auto& actor = *town.world.actor;
+    auto& actor = *session.world.actor;
     if (actor.store.npc < 0) return refuse("closed", "no vendor window is open (choose Trade in the NPC menu first)");
     const int id = std::atoi(args[1].c_str());
     const d2d::d2s::Item* found = actor.held && actor.held->id == id ? &*actor.held : nullptr;
@@ -84,26 +84,26 @@ inline std::string sell(Town& town, const std::optional<Scene>& scene, const std
         if (at != actor.character.items.end()) found = &*at;
     }
     if (!found) return refuse("item", "no such item");
-    const auto& tables = town.world.game_data->rules;
+    const auto& tables = session.world.game_data->rules;
     if (!d2d::rules::sellable(tables, *found)) return refuse("refused", "the vendor does not buy " + found->code);
     if (found->location == d2d::d2s::item_location::kBelt) return refuse("belt", "a belt item cannot be sold from the belt");
     if (found->location == d2d::d2s::item_location::kEquipped && actor.held) return refuse("cursor", "the hand is not empty: put it down first");
     const auto price = d2d::rules::item_price(tables, *found, actor.store.npc_id, true, actor.store.header);
     const std::string code = found->code;
-    town.send(cmd::Sell{ id });
+    session.send(cmd::Sell{ id });
     return reply(std::format("{{\"verb\":\"sell\",\"id\":{},\"code\":{},\"price\":{}}}", id, json_text(code), price));
 }
 
 // waypoint <level> [object]: from the OPEN waypoint panel to the waypoint of `level` (the panel closes, as a row click does).
 // Refusals: closed (the panel is not open: walk to the waypoint first, `cmd interact <object>`), level (no waypoint there),
 // here (that level), inactive (not yet touched on this difficulty).
-inline std::string waypoint(Town& town, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
-    if (const auto bad = precheck(town, true, scene); !bad.empty()) return bad;
+inline std::string waypoint(ClientSession& session, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
+    if (const auto bad = precheck(session, true, scene); !bad.empty()) return bad;
     if (args.size() < 2) return refuse("usage", "waypoint <level> [object]");
-    if (!town.waypoint.open) return refuse("closed", "the waypoint panel is not open (interact with the waypoint first)");
+    if (!session.waypoint.open) return refuse("closed", "the waypoint panel is not open (interact with the waypoint first)");
     const int level = std::atoi(args[1].c_str());
-    const int object = args.size() > 2 ? std::atoi(args[2].c_str()) : town.waypoint.npc;
-    const auto& world = town.world;
+    const int object = args.size() > 2 ? std::atoi(args[2].c_str()) : session.waypoint.npc;
+    const auto& world = session.world;
     if (std::size_t(object) >= world.level->npcs.size() || world.level->npcs[std::size_t(object)].operate_fn != d2d::rules::operate_fn::kWaypoint)
         return refuse("object", "that object is not a waypoint");
     const int index = d2d::game::waypoint_index(*world.game_data, level);
@@ -111,16 +111,16 @@ inline std::string waypoint(Town& town, const std::optional<Scene>& scene, const
     if (level == world.level->id) return refuse("here", "already at that waypoint");
     const auto& header = world.actor->character.header;
     if (!header.waypoint(header.active_difficulty(), index)) return refuse("inactive", "that waypoint is not active yet");
-    town.send(cmd::Waypoint{ object, level });
-    town.waypoint = {};
+    session.send(cmd::Waypoint{ object, level });
+    session.waypoint = {};
     return reply(std::format("{{\"verb\":\"waypoint\",\"object\":{},\"level\":{},\"from\":{}}}", object, level, world.level->id));
 }
 
 // portal [which]: no argument lists the town portals here; `portal <which>` walks to portal `which` and takes it (the message
 // a click on it sends: interact -2000 - which). Refusals: none (no such portal), elsewhere (it stands in another level).
-inline std::string portal(Town& town, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
-    if (const auto bad = precheck(town, true, scene); !bad.empty()) return bad;
-    const auto& world = town.world;
+inline std::string portal(ClientSession& session, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
+    if (const auto bad = precheck(session, true, scene); !bad.empty()) return bad;
+    const auto& world = session.world;
     const auto& actor = *world.actor;
     if (args.size() < 2) {
         std::string list;
@@ -136,24 +136,24 @@ inline std::string portal(Town& town, const std::optional<Scene>& scene, const s
     if (which < 0 || std::size_t(which) >= world.portal.size() || !world.portal[std::size_t(which)].level) return refuse("none", "no such town portal");
     const auto& entry = world.portal[std::size_t(which)];
     if (entry.level != world.level) return refuse("elsewhere", "that portal stands in another level");
-    town.send(cmd::Interact{ -2000 - which });
+    session.send(cmd::Interact{ -2000 - which });
     return reply(std::format("{{\"verb\":\"portal\",\"which\":{},\"x\":{:.1f},\"y\":{:.1f},\"dist\":{:.1f}}}", which, entry.x, entry.y,
                              std::hypot(entry.x - actor.player.x, entry.y - actor.player.y)));
 }
 
 // pickup <ground id> [max cells]: walk to the item and take it (the engine's own walk; the hero need not be near). With a
 // maximum, refuse `far` beyond it. Refusals: item (not on the floor), far. The reply carries the distance walked from.
-inline std::string pickup(Town& town, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
-    if (const auto bad = precheck(town, true, scene); !bad.empty()) return bad;
+inline std::string pickup(ClientSession& session, const std::optional<Scene>& scene, const std::vector<std::string>& args) {
+    if (const auto bad = precheck(session, true, scene); !bad.empty()) return bad;
     if (args.size() < 2) return refuse("usage", "pickup <ground id> [max cells]");
-    const auto& actor = *town.world.actor;
+    const auto& actor = *session.world.actor;
     const int id = std::atoi(args[1].c_str());
-    const int at = town.world.loot.index_of(id);
+    const int at = session.world.loot.index_of(id);
     if (at < 0) return refuse("item", "no such item on the floor");
-    const auto& ground = town.world.loot.ground[std::size_t(at)];
+    const auto& ground = session.world.loot.ground[std::size_t(at)];
     const float dist = std::hypot(ground.x - actor.player.x, ground.y - actor.player.y);
     if (args.size() > 2 && dist > std::stof(args[2])) return refuse("far", std::format("{:.1f} cells away, beyond {}", dist, args[2]));
-    town.send(cmd::Pickup{ id });
+    session.send(cmd::Pickup{ id });
     return reply(std::format("{{\"verb\":\"pickup\",\"id\":{},\"code\":{},\"dist\":{:.1f}}}", id, json_text(ground.item.code), dist));
 }
 

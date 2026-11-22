@@ -814,8 +814,8 @@ void automap_town(Automap& automap, const GameData& game_data, int layer) {
         // FUN_00668100: the level's middle, x + w / 2, y + h / 2; its preset's file (Lut Gholein's by the Rocky Waste).
         const int preset_file = town_id == d2d::rules::level_ids::kLutGholein ? d2d::drlg::lut_gholein_file(game_data.act2_layout) : 0;
         automap.cel_file = d2d::rules::miniature_cel_file(town_id);
-        const auto& town = *built->second;                       // where d2d draws it: its act tiles
-        for (const auto& cell : d2d::rules::automap_miniature(town_id, preset_file, town.world_x + placed->width / 2, town.world_y + placed->height / 2))
+        const auto& session = *built->second;                       // where d2d draws it: its act tiles
+        for (const auto& cell : d2d::rules::automap_miniature(town_id, preset_file, session.world_x + placed->width / 2, session.world_y + placed->height / 2))
             automap.add({ cell.cel, cell.x, cell.y, 3 });
     }
 }
@@ -956,7 +956,7 @@ void draw_automap(std::vector<std::uint8_t>& framebuffer, const Scene& scene, co
     // The marks (FUN_0045a860 -> FUN_0045a7f0): the 13-point shape at
     // 0x6d6638 doubled, at (unit px / div - scroll + 8, py / div - scroll
     // - 8), in the palette colour nearest FUN_004fb180(r, g, b) of each
-    // mark's (Town::automap_frame picks them as FUN_00459bc0 does). Names
+    // mark's (ClientSession::automap_frame picks them as FUN_00459bc0 does). Names
     // in font6, centred, 10 above the mark (FUN_0045a760).
     const auto nearest = [&](int want_r, int want_g, int want_b) {
         const auto colour = pal[pal.nearest(want_r, want_g, want_b)];

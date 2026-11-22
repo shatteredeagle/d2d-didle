@@ -5,7 +5,7 @@
 
 #include "automap_reveal.hpp"
 #include "panels.hpp"
-#include "town.hpp"
+#include "session.hpp"
 
 #include <d2s_items.hpp>
 #include <drlg.hpp>
@@ -31,14 +31,14 @@ namespace d2d::client {
 
 void DebugVerbs::add_level() {
     add("automap", [this](const Args& /*args*/) -> Reply {   // reveal the whole level
-        if (!scene || !town.level || !town.world.game_data) return std::nullopt;
-        if (!automap_all(*scene, *town.world.game_data, *town.level, town.automap, town.automap_reveal))
+        if (!scene || !session.level || !session.world.game_data) return std::nullopt;
+        if (!automap_all(*scene, *session.world.game_data, *session.level, session.automap, session.automap_reveal))
             return std::string("err rooms not ready\n");
-        return "ok " + std::to_string(town.automap.cells.size()) + "\n";
+        return "ok " + std::to_string(session.automap.cells.size()) + "\n";
     });
     add("blocked", [this](const Args& args) -> Reply {   // can a unit stand at (x, y)?
-        if (args.size() < 4 || !town.level) return std::nullopt;
-        return std::format("ok {}\n", int(town.level->unit_blocked(std::strtof(args[2].c_str(), nullptr),
+        if (args.size() < 4 || !session.level) return std::nullopt;
+        return std::format("ok {}\n", int(session.level->unit_blocked(std::strtof(args[2].c_str(), nullptr),
                                                                std::strtof(args[3].c_str(), nullptr))));
     });
     add("collision", [](const Args& /*args*/) -> Reply {   // draw the collision grid over the level, or stop
@@ -47,11 +47,11 @@ void DebugVerbs::add_level() {
     });
     add("critters", [this](const Args& /*args*/) -> Reply {   // the client's critters: MonStats row, cell, walking, marked
         std::string out;
-        for (const auto& critter : town.critters) out += std::format("{}\t{:.2f}\t{:.2f}\t{}\t{}\n", critter.row, critter.x, critter.y, critter.walking ? 1 : 0, critter.marked ? 1 : 0);
+        for (const auto& critter : session.critters) out += std::format("{}\t{:.2f}\t{:.2f}\t{}\t{}\n", critter.row, critter.x, critter.y, critter.walking ? 1 : 0, critter.marked ? 1 : 0);
         return out + "ok\n";
     });
     add("day", [this](const Args& args) -> Reply {   // the time of day: `debug day [degrees]`
-        auto& day = town.world.day;
+        auto& day = session.world.day;
         if (args.size() >= 3) {
             const int deg = ((std::atoi(args[2].c_str()) % 360) + 360) % 360;
             day.time = deg * d2d::rules::kDayScale;
@@ -64,21 +64,21 @@ void DebugVerbs::add_level() {
         return "ok phase=" + std::to_string(day.phase) + " time=" + std::to_string(day.time) + " intensity=" + std::to_string(day.intensity()) + "\n";
     });
     add("enter", [this](const Args& args) -> Reply {   // stand by warp i as if clicked: the next frame takes it
-        if (args.size() < 3 || !town.level) return std::nullopt;
+        if (args.size() < 3 || !session.level) return std::nullopt;
         const auto npc_index = std::size_t(std::atoi(args[2].c_str()));
-        if (npc_index >= town.level->warps.size()) return std::string("err no such warp\n");
-        std::tie(town.player.x, town.player.y) = town.level->nearest_free(town.level->warps[npc_index].x + 0.5f, town.level->warps[npc_index].y + 1.5f);
-        town.target_x = town.player.x; town.target_y = town.player.y;
-        town.player.walking = false;
-        town.hero.take_warp = int(npc_index);
+        if (npc_index >= session.level->warps.size()) return std::string("err no such warp\n");
+        std::tie(session.player.x, session.player.y) = session.level->nearest_free(session.level->warps[npc_index].x + 0.5f, session.level->warps[npc_index].y + 1.5f);
+        session.target_x = session.player.x; session.target_y = session.player.y;
+        session.player.walking = false;
+        session.hero.take_warp = int(npc_index);
         return std::string("ok\n");
     });
     add("goto", [this](const Args& args) -> Reply {   // arrive on level id, at a free spot by its middle (quest tests); [player]: that one (a host's joiner)
-        if (args.size() < 3 || !town.world.game_data) return std::nullopt;
-        const auto* destination = town.world.game_data->level(std::atoi(args[2].c_str()));
+        if (args.size() < 3 || !session.world.game_data) return std::nullopt;
+        const auto* destination = session.world.game_data->level(std::atoi(args[2].c_str()));
         if (!destination || destination->ds1.width() == 0) return std::string("err no such level\n");
         const auto [spot_x, spot_y] = destination->nearest_free(float(destination->ds1.width()) / 2, float(destination->ds1.height()) / 2);
-        auto& world = town.world;
+        auto& world = session.world;
         const auto who = args.size() >= 4 ? std::ranges::find_if(world.players, [&](const auto& player) { return player->character.name == args[3]; }) : world.players.begin();
         if (who == world.players.end()) return std::string("err no such player\n");
         world.act_as(**who);
@@ -87,20 +87,20 @@ void DebugVerbs::add_level() {
         return std::format("ok {:.1f} {:.1f}\n", spot_x, spot_y);
     });
     add("grid", [this](const Args& args) -> Reply {   // the level, n spots a cell (subtiles: 5): '#' where a unit can't stand, a row a line
-        if (!town.level) return std::nullopt;
+        if (!session.level) return std::nullopt;
         const int per_cell = args.size() >= 3 ? std::clamp(std::atoi(args[2].c_str()), 1, 5) : 1;
         const float step = 1.f / float(per_cell);
         std::string out;
-        for (int y = 0; y < town.level->ds1.height() * per_cell; ++y) {
-            for (int x = 0; x < town.level->ds1.width() * per_cell; ++x)
-                out += town.level->unit_blocked((float(x) + 0.5f) * step, (float(y) + 0.5f) * step) ? '#' : '.';
+        for (int y = 0; y < session.level->ds1.height() * per_cell; ++y) {
+            for (int x = 0; x < session.level->ds1.width() * per_cell; ++x)
+                out += session.level->unit_blocked((float(x) + 0.5f) * step, (float(y) + 0.5f) * step) ? '#' : '.';
             out += '\n';
         }
         return out + "ok\n";
     });
     add("laid", [this](const Args& /*args*/) -> Reply {   // the order relevel laid the level's rooms in: `<list index> <x> <y>` per room, the first `up` were up
-        if (!town.level) return std::nullopt;
-        const auto& level = *town.level;
+        if (!session.level) return std::nullopt;
+        const auto& level = *session.level;
         const std::size_t count = level.rooms.size();
         std::string out = std::format("up {}\n", level.laid_up);
         for (std::size_t step = 0; step < count; ++step) {
@@ -111,16 +111,16 @@ void DebugVerbs::add_level() {
         return out + "ok\n";
     });
     add("level", [this](const Args& /*args*/) -> Reply {   // where the player is
-        if (!town.level) return std::nullopt;
-        return std::format("ok {} {:.2f} {:.2f} {} {} {} {}\n", town.level->id, town.player.x, town.player.y,
-                           town.level->ds1.width(), town.level->ds1.height(), town.level->world_x, town.level->world_y);
+        if (!session.level) return std::nullopt;
+        return std::format("ok {} {:.2f} {:.2f} {} {} {} {}\n", session.level->id, session.player.x, session.player.y,
+                           session.level->ds1.width(), session.level->ds1.height(), session.level->world_x, session.level->world_y);
     });
     // `debug levelmap`: the current level's rooms and objects as one JSON line (K1, read-only, no state is touched).
     // Units: level cells (a cell is 5 subtiles, the unit `debug level` and `debug presets` use). Only what the engine
     // already generated for the current level. `objects` is every objects-root unit `debug presets` lists (same walk).
     add("levelmap", [this](const Args& /*args*/) -> Reply {
-        if (!town.level) return std::nullopt;
-        const auto& level = *town.level;
+        if (!session.level) return std::nullopt;
+        const auto& level = *session.level;
         const auto esc = [](const std::string& text) {
             std::string out;
             for (const char c : text) { if (c == '"' || c == '\\') out += '\\'; if (static_cast<unsigned char>(c) >= 0x20) out += c; }
@@ -140,8 +140,8 @@ void DebugVerbs::add_level() {
             const char* kind = npc.operate_fn == fn::kShrine ? "shrine" : npc.operate_fn == fn::kChest ? "chest" : npc.operate_fn == fn::kInifussTree ? "tree"
                 : npc.operate_fn == fn::kCairnStone ? "stone" : npc.operate_fn == fn::kGibbet ? "cage" : npc.operate_fn == fn::kWaypoint ? "waypoint"
                 : npc.operate_fn == fn::kSanctuaryPortal ? "portal" : npc.operate_fn == fn::kDoor ? "door" : "object";
-            const bool hidden = i < town.npc_states.size() && town.npc_states[i].hidden;
-            const std::string_view mode = i < town.npc_states.size() && !town.npc_states[i].mode.empty() ? std::string_view(town.npc_states[i].mode) : std::string_view(npc.mode);
+            const bool hidden = i < session.npc_states.size() && session.npc_states[i].hidden;
+            const std::string_view mode = i < session.npc_states.size() && !session.npc_states[i].mode.empty() ? std::string_view(session.npc_states[i].mode) : std::string_view(npc.mode);
             out += std::format("{}{{\"index\":{},\"class\":{},\"name\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"kind\":\"{}\",\"state\":\"{}\",\"hidden\":{}}}",
                                first ? "" : ",", i, npc.object_id, esc(npc.name), npc.x, npc.y, kind, esc(std::string(mode)), hidden ? "true" : "false");
             first = false;
@@ -151,8 +151,8 @@ void DebugVerbs::add_level() {
             out += std::format("{}{{\"index\":{},\"x\":{:.1f},\"y\":{:.1f},\"to\":{}}}", i ? "," : "", i, level.warps[i].x, level.warps[i].y, level.warps[i].destination);
         out += "],\"portals\":[";
         first = true;
-        for (std::size_t i = 0; i < town.world.portal.size(); ++i)
-            if (const auto& open = town.world.portal[i]; open.level) { out += std::format("{}{{\"which\":{},\"level\":{},\"x\":{:.1f},\"y\":{:.1f}}}", first ? "" : ",", i, open.level->id, open.x, open.y); first = false; }
+        for (std::size_t i = 0; i < session.world.portal.size(); ++i)
+            if (const auto& open = session.world.portal[i]; open.level) { out += std::format("{}{{\"which\":{},\"level\":{},\"x\":{:.1f},\"y\":{:.1f}}}", first ? "" : ",", i, open.level->id, open.x, open.y); first = false; }
         return out + "]}\nok\n";
     });
     // `debug levelmonsters`: the monsters of the current level, one JSON line (K1, read-only, no state is touched).
@@ -162,15 +162,15 @@ void DebugVerbs::add_level() {
     // `monsters` is what is made so far: the rooms populate as the player nears them (Fight::rooms_up), so a monster
     // of a room not up is NOT there yet; its preset above is the read. `rooms_up` lists the room indices in play.
     add("levelmonsters", [this](const Args& /*args*/) -> Reply {
-        if (!town.level || !town.world.game_data || !scene) return std::nullopt;
-        const auto& level = *town.level;
-        const auto& game_data = *town.world.game_data;
+        if (!session.level || !session.world.game_data || !scene) return std::nullopt;
+        const auto& level = *session.level;
+        const auto& game_data = *session.world.game_data;
         const auto esc = [](const std::string& text) {
             std::string out;
             for (const char c : text) { if (c == '"' || c == '\\') out += '\\'; if (static_cast<unsigned char>(c) >= 0x20) out += c; }
             return out;
         };
-        const auto& spawning = town.world.fight.spawning;
+        const auto& spawning = session.world.fight.spawning;
         const auto state = spawning.levels.find(&level);
         std::vector<bool> up(level.rooms.size(), false);
         std::string rooms_up;
@@ -197,7 +197,7 @@ void DebugVerbs::add_level() {
         out += "],\"monsters\":[";
         first = true;
         static constexpr std::array<const char*, 5> kBoss = { "none", "champion", "unique", "superunique", "minion" };
-        for (const auto& monster : town.world.fight.monsters) {
+        for (const auto& monster : session.world.fight.monsters) {
             if (monster.gone || std::size_t(monster.type) >= scene->monsters.types.size()) continue;
             out += std::format("{}{{\"id\":{},\"type\":{},\"name\":\"{}\",\"display\":\"{}\",\"x\":{:.1f},\"y\":{:.1f},\"boss\":\"{}\",\"super\":{},\"mode\":\"{}\",\"life\":{},\"alive\":{}}}",
                                first ? "" : ",", monster.id, monster.type, esc(scene->monsters.types[std::size_t(monster.type)].id), esc(monster.npc.name), monster.unit.x, monster.unit.y,
@@ -242,8 +242,8 @@ void DebugVerbs::add_level() {
         return out + "]}\nok\n";
     });
     add("light", [this](const Args& args) -> Reply {   // the light grid round the player, a level (0..31) a subtile
-        const std::pair<float, float> hero_at{ town.player.x, town.player.y };   // the player's light where they stand, as the frame's
-        const auto light = frame_light(*town.scene, town.view, town.cam_x, town.cam_y, {}, -1, {}, nullptr, town.now_ms, &hero_at);   // the frame's clock: frame_light's eases keep it
+        const std::pair<float, float> hero_at{ session.player.x, session.player.y };   // the player's light where they stand, as the frame's
+        const auto light = frame_light(*session.scene, session.view, session.cam_x, session.cam_y, {}, -1, {}, nullptr, session.now_ms, &hero_at);   // the frame's clock: frame_light's eases keep it
         std::string out;
         for (int y = 0; y < light.grid.grid_size; ++y) {
             for (int x = 0; x < light.grid.grid_size; ++x) out += "0123456789abcdefghijklmnopqrstuv"[light.grid.values[std::size_t(y * light.grid.grid_size + x)] >> 3];
@@ -256,45 +256,45 @@ void DebugVerbs::add_level() {
                 out += '\n';
             }
         }
-        return out + "ok " + std::to_string(light.grid.origin_x) + " " + std::to_string(light.grid.origin_y) + " bonus=" + std::to_string(town.view.light_bonus) + "\n";
+        return out + "ok " + std::to_string(light.grid.origin_x) + " " + std::to_string(light.grid.origin_y) + " bonus=" + std::to_string(session.view.light_bonus) + "\n";
     });
     add("objects", [this](const Args& /*args*/) -> Reply {   // operable objects: index, cell, kind (shrine, chest, opN), shrine row / trap, mode
-        if (!town.level) return std::nullopt;
+        if (!session.level) return std::nullopt;
         std::string out;
-        for (std::size_t i = 0; i < town.level->npcs.size(); ++i)
-            if (const auto& npc = town.level->npcs[i]; npc.operate_fn > 0 && npc.root == "objects")
+        for (std::size_t i = 0; i < session.level->npcs.size(); ++i)
+            if (const auto& npc = session.level->npcs[i]; npc.operate_fn > 0 && npc.root == "objects")
                 out += std::format("{}\t{:.1f}\t{:.1f}\t{}\t{}\t{}\t{}\n", i, npc.x, npc.y, npc.operate_fn == d2d::rules::operate_fn::kShrine ? "shrine" : npc.operate_fn == d2d::rules::operate_fn::kChest ? "chest" : std::format("op{}", npc.operate_fn),
                                    npc.operate_fn == d2d::rules::operate_fn::kShrine ? npc.shrine : npc.operate_fn == d2d::rules::operate_fn::kChest ? npc.trap : npc.object_id, npc.locked ? "locked" : "-",
-                                   i < town.npc_states.size() && !town.npc_states[i].mode.empty() ? town.npc_states[i].mode : std::string_view(npc.mode));
+                                   i < session.npc_states.size() && !session.npc_states[i].mode.empty() ? session.npc_states[i].mode : std::string_view(npc.mode));
         return out + "ok\n";
     });
     add("operate", [this](const Args& args) -> Reply {   // operate shrine / chest i where it stands
-        if (args.size() < 3 || !town.level) return std::nullopt;
+        if (args.size() < 3 || !session.level) return std::nullopt;
         const int npc_index = std::atoi(args[2].c_str());
-        if (npc_index < 0 || std::size_t(npc_index) >= town.level->npcs.size()) return std::string("err no such object\n");
-        town.operate(npc_index, town.now_ms, args.size() >= 4 ? std::atoi(args[3].c_str()) : -1);
-        return std::format("ok life={} mana={} boost={}\n", town.hero.character.stats.fixed(d2d::d2s::kLife), town.hero.character.stats.fixed(d2d::d2s::kMana), town.hero.boost.shrine);
+        if (npc_index < 0 || std::size_t(npc_index) >= session.level->npcs.size()) return std::string("err no such object\n");
+        session.operate(npc_index, session.now_ms, args.size() >= 4 ? std::atoi(args[3].c_str()) : -1);
+        return std::format("ok life={} mana={} boost={}\n", session.hero.character.stats.fixed(d2d::d2s::kLife), session.hero.character.stats.fixed(d2d::d2s::kMana), session.hero.boost.shrine);
     });
     add("portals", [this](const Args& /*args*/) -> Reply {   // the player's portals: which, level id, cell (none: not open)
         std::string out;
-        for (std::size_t i = 0; i < town.world.portal.size(); ++i)
-            if (const auto& open = town.world.portal[i]; open.level) out += std::format("{}\t{}\t{:.1f}\t{:.1f}\n", i, open.level->id, open.x, open.y);
+        for (std::size_t i = 0; i < session.world.portal.size(); ++i)
+            if (const auto& open = session.world.portal[i]; open.level) out += std::format("{}\t{}\t{:.1f}\t{:.1f}\n", i, open.level->id, open.x, open.y);
         return out + "ok\n";
     });
     add("presets", [this](const Args& /*args*/) -> Reply {   // every object / NPC the level placed: index, objects.txt id, cell, hidden, name
-        if (!town.level) return std::nullopt;
+        if (!session.level) return std::nullopt;
         std::string out;
-        for (std::size_t i = 0; i < town.level->npcs.size(); ++i) {
-            const auto& npc = town.level->npcs[i];
+        for (std::size_t i = 0; i < session.level->npcs.size(); ++i) {
+            const auto& npc = session.level->npcs[i];
             if (npc.object_id == 0 && npc.name.empty()) continue;
-            out += std::format("{}\t{}\t{:.1f}\t{:.1f}\t{}\t{}\n", i, npc.object_id, npc.x, npc.y, i < town.npc_states.size() && town.npc_states[i].hidden ? 1 : 0, npc.name);
+            out += std::format("{}\t{}\t{:.1f}\t{:.1f}\t{}\t{}\n", i, npc.object_id, npc.x, npc.y, i < session.npc_states.size() && session.npc_states[i].hidden ? 1 : 0, npc.name);
         }
-        for (const auto& room : town.level->rooms)                // preset rooms (not laid yet too): LvlPrest def, its middle
+        for (const auto& room : session.level->rooms)                // preset rooms (not laid yet too): LvlPrest def, its middle
             if (room.kind == 2) out += std::format("room\t{}\t{}\t{}\n", room.def, room.x + room.width / 2, room.y + room.height / 2);
         return out + "ok\n";
     });
     add("rain", [this](const Args& args) -> Reply {   // the weather: `debug rain [state]` (0 clear .. 3 falling) starts that state next tick
-        auto& rain = town.rain;
+        auto& rain = session.rain;
         if (args.size() >= 3) { rain.state = (std::atoi(args[2].c_str()) + 3) % 4; rain.left = 0; }
         std::string out = "ok state=" + std::to_string(rain.state) + " density=" + std::to_string(rain.density) + " drops=" + std::to_string(rain.drops.size())
                         + " splashes=" + std::to_string(rain.splashes.size()) + " bubbles=" + std::to_string(rain.bubbles.size()) + " wind=" + std::to_string(rain.wind)
@@ -307,8 +307,8 @@ void DebugVerbs::add_level() {
         return out + "\n";
     });
     add("relevel", [this](const Args& args) -> Reply {   // lay the level's tiles again, rooms up in this order: `debug relevel <x>,<y> ...` (room cells)
-        if (args.size() < 3 || !town.level) return std::nullopt;
-        auto& level = const_cast<d2d::game::Level&>(*town.level);
+        if (args.size() < 3 || !session.level) return std::nullopt;
+        auto& level = const_cast<d2d::game::Level&>(*session.level);
         std::vector<std::size_t> came_up;
         for (std::size_t arg = 2; arg < args.size(); ++arg) {
             const auto comma = args[arg].find(',');
@@ -317,12 +317,12 @@ void DebugVerbs::add_level() {
                 if (level.rooms[index].x == x && level.rooms[index].y == y) came_up.push_back(index);
         }
         level.laid.clear();
-        d2d::game::relevel(level, came_up, town.world.game_data, &town.world.fight.spawning);   // the camp's rooms next door kept; `debug tiles server` shows it
+        d2d::game::relevel(level, came_up, session.world.game_data, &session.world.fight.spawning);   // the camp's rooms next door kept; `debug tiles server` shows it
         return std::format("ok {}\n", came_up.size());
     });
     add("tiles", [this](const Args& args) -> Reply {   // every picked tile: `x y wall|floor|shadow o<orientation> <dt1>:<index>` (whisper town's form, level cells)
-        if (!town.level) return std::nullopt;
-        const auto& level = *town.level;
+        if (!session.level) return std::nullopt;
+        const auto& level = *session.level;
         std::string out = std::format("level {}\n", level.id);
         auto name_of = [&](const d2d::dt1::Tile* tile) {
             for (const auto& [file, archive] : level.tile_dt1s.archive) {
@@ -340,14 +340,14 @@ void DebugVerbs::add_level() {
         return out + "ok\n";
     });
     add("tomb", [this](const Args& /*args*/) -> Reply {   // the true Tal Rasha's Tomb (the act seed's roll, FUN_0061aeb0)
-        if (!town.world.game_data) return std::string("err no game data\n");
-        auto act = d2d::drlg::act_seed(town.world.game_data->map_seed);
+        if (!session.world.game_data) return std::string("err no game data\n");
+        auto act = d2d::drlg::act_seed(session.world.game_data->map_seed);
         return std::format("ok {}\n", d2d::drlg::roll_act2_tombs(act).boss);
     });
     add("walls", [this](const Args& args) -> Reply {   // a cell's wall tiles: `debug walls <x> <y>` -> layer:orientation ...
         if (args.size() < 4) return std::nullopt;
         const int x = std::atoi(args[2].c_str()), y = std::atoi(args[3].c_str());
-        const auto& level = *town.level;
+        const auto& level = *session.level;
         std::string out = "ok";
         if (x >= 0 && y >= 0 && x < int(level.ds1.width()) && y < int(level.ds1.height())) {
             const auto off = std::size_t(y) * std::size_t(level.ds1.width()) + std::size_t(x);
@@ -358,22 +358,22 @@ void DebugVerbs::add_level() {
     });
     add("warp", [this](const Args& args) -> Reply {   // put the player at cell (x, y), or the nearest free spot
         if (args.size() < 4) return std::nullopt;
-        town.player.x = town.target_x = std::strtof(args[2].c_str(), nullptr);
-        town.player.y = town.target_y = std::strtof(args[3].c_str(), nullptr);
-        const bool inside = town.level && town.player.x >= 0 && town.player.y >= 0 && town.player.x < float(town.level->ds1.width()) && town.player.y < float(town.level->ds1.height());
-        if (inside) { std::tie(town.player.x, town.player.y) = town.level->nearest_free(town.player.x, town.player.y); town.target_x = town.player.x; town.target_y = town.player.y; }
-        town.player.walking = false;
-        town.hero.interact_npc = -1;
+        session.player.x = session.target_x = std::strtof(args[2].c_str(), nullptr);
+        session.player.y = session.target_y = std::strtof(args[3].c_str(), nullptr);
+        const bool inside = session.level && session.player.x >= 0 && session.player.y >= 0 && session.player.x < float(session.level->ds1.width()) && session.player.y < float(session.level->ds1.height());
+        if (inside) { std::tie(session.player.x, session.player.y) = session.level->nearest_free(session.player.x, session.player.y); session.target_x = session.player.x; session.target_y = session.player.y; }
+        session.player.walking = false;
+        session.hero.interact_npc = -1;
         return std::string("ok\n");
     });
     // The level's warps: index, cell, where to; then (d.idle fork) the tile unit's cell and a cell whose click lands
     // in the middle of LvlWarp's Select box, the rule World::warp_clicked takes a warp by (upstream 66aece1a). A
     // client that clicks a warp needs that point: the tile's own cell is outside the box for cave mouths.
     add("warps", [this](const Args& /*args*/) -> Reply {
-        if (!town.level) return std::nullopt;
+        if (!session.level) return std::nullopt;
         std::string out;
-        for (std::size_t i = 0; i < town.level->warps.size(); ++i) {
-            const auto& warp = town.level->warps[i];
+        for (std::size_t i = 0; i < session.level->warps.size(); ++i) {
+            const auto& warp = session.level->warps[i];
             // warp_clicked's pixel transform inverted at the box centre: x - y = (px + (ux - uy) * 16) / 80,
             // x + y = (py + (ux + uy) * 8) / 40, with ux, uy the unit's subtile.
             const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
@@ -405,11 +405,11 @@ void DebugVerbs::add_level() {
     // the unit's subtile +-`scan`, `truncated` is true when a run touches the scan edge. `select` is LvlWarp's box,
     // `unit` the tile unit's subtile; `to` the destination level. One JSON line, then `ok`.
     add("warptriggers", [this](const Args& /*args*/) -> Reply {
-        if (!town.level) return std::nullopt;
+        if (!session.level) return std::nullopt;
         constexpr int kScan = 40;
-        std::string out = std::format("{{\"level\":{},\"unit\":\"subtile\",\"scan\":{},\"reach_rule\":{},\"warps\":[", town.level->id, kScan, d2d::rules::kWarpReach);
-        for (std::size_t i = 0; i < town.level->warps.size(); ++i) {
-            const auto& warp = town.level->warps[i];
+        std::string out = std::format("{{\"level\":{},\"unit\":\"subtile\",\"scan\":{},\"reach_rule\":{},\"warps\":[", session.level->id, kScan, d2d::rules::kWarpReach);
+        for (std::size_t i = 0; i < session.level->warps.size(); ++i) {
+            const auto& warp = session.level->warps[i];
             const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
             const auto [select_x, select_y, select_dx, select_dy] = warp.select;
             bool truncated = false;
@@ -439,7 +439,7 @@ void DebugVerbs::add_level() {
     add("wp", [this](const Args& args) -> Reply {   // activate waypoint index n, `all`, or `level <id>` (the waypoint of that Levels.txt id)
         if (args.size() < 3) return std::nullopt;
         if (args[2] == "all") {
-            for (int index = 0; index < 39; ++index) town.world.set_waypoint(index);
+            for (int index = 0; index < 39; ++index) session.world.set_waypoint(index);
             return std::string("ok 39\n");
         }
         if (args[2] == "level") {
@@ -447,10 +447,10 @@ void DebugVerbs::add_level() {
             const int wanted = args.size() >= 4 ? std::atoi(args[3].c_str()) : -1;
             for (const auto& act : scene->waypoint_levels)
                 for (const auto& row : act)
-                    if (row.level == wanted) { town.world.set_waypoint(row.waypoint); return std::format("ok {}\n", row.waypoint); }
+                    if (row.level == wanted) { session.world.set_waypoint(row.waypoint); return std::format("ok {}\n", row.waypoint); }
             return std::string("err no waypoint on that level\n");
         }
-        town.world.set_waypoint(std::atoi(args[2].c_str()));
+        session.world.set_waypoint(std::atoi(args[2].c_str()));
         return std::string("ok\n");
     });
 }

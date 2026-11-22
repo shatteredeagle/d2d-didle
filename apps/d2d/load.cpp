@@ -159,10 +159,10 @@ void load_ui_sprites(Scene& scene, const d2d::mpq::Stack& mpqs) {
     if (auto bytes = mpqs.try_read(R"(data\global\ui\CURSOR\focus16.dc6)")) scene.focus16 = d2d::dc6::Sprite(*bytes);
     {
         static constexpr std::string_view kLevelTypeName[] = {
-            "None", "1 Town", "1 Wilderness", "1 Cave", "1 Crypt", "1 Monestary", "1 Courtyard", "1 Barracks",
-            "1 Jail", "1 Cathedral", "1 Catacombs", "1 Tristram", "2 Town", "2 Sewer", "2 Harem", "2 Basement",
-            "2 Desert", "2 Tomb", "2 Lair", "2 Arcane", "3 Town", "3 Jungle", "3 Kurast", "3 Spider", "3 Dungeon",
-            "3 Sewer", "4 Town", "4 Mesa", "4 Lava", "5 Town", "5 Siege", "5 Barricade", "5 Temple", "5 Ice",
+            "None", "1 ClientSession", "1 Wilderness", "1 Cave", "1 Crypt", "1 Monestary", "1 Courtyard", "1 Barracks",
+            "1 Jail", "1 Cathedral", "1 Catacombs", "1 Tristram", "2 ClientSession", "2 Sewer", "2 Harem", "2 Basement",
+            "2 Desert", "2 Tomb", "2 Lair", "2 Arcane", "3 ClientSession", "3 Jungle", "3 Kurast", "3 Spider", "3 Dungeon",
+            "3 Sewer", "4 ClientSession", "4 Mesa", "4 Lava", "5 ClientSession", "5 Siege", "5 Barricade", "5 Temple", "5 Ice",
             "5 Baal", "5 Lava" };
         static constexpr std::string_view kOrientName[] = {
             "fl", "wl", "wr", "wtlr", "wtll", "wtr", "wbl", "wbr", "wld", "wrd", "wle", "wre", "co", "sh", "tr",
@@ -607,7 +607,7 @@ void finish_scene(Scene& scene, const fs::path& save_dir, std::uint32_t map_seed
         load_ui_sprites(scene, mpqs);
         load_monster_sprites(scene, mpqs);
         load_act_palettes(scene, mpqs, 0);
-        want_nearby(scene, scene.town);         // the town's neighbours build while the menus run (deviations.md improvement 8)
+        want_nearby(scene, scene.session);         // the town's neighbours build while the menus run (deviations.md improvement 8)
         d2d::log::info("Scene loaded in {} ms.", d2d::log::ms() - start_ms);
     } catch (const std::exception& error) {
         d2d::log::error("finish_scene: {}", error.what());

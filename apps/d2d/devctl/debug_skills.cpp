@@ -7,7 +7,7 @@
 
 #include "ai.hpp"
 #include "protocol.hpp"
-#include "town.hpp"
+#include "session.hpp"
 
 #include <d2s_items.hpp>
 #include <skills.hpp>
@@ -43,8 +43,8 @@ void DebugVerbs::add_skills() {
     // makes them. Queued; the World applies it at its next tick. The skill needs a level (`debug points`).
     add("cast", [this](const Args& args) -> Reply {
         if (args.size() < 4) return std::nullopt;
-        if (town.world.characters || town.net_game) return std::string(kRefused);
-        auto& world = town.world;
+        if (session.world.characters || session.net_game) return std::string(kRefused);
+        auto& world = session.world;
         world.act_as(world.lead());
         long id = 0;
         if (!whole(args[2], id, 0, 1000)) return std::string("err skill id 0..1000\n");
@@ -61,7 +61,7 @@ void DebugVerbs::add_skills() {
             for (const auto& monster : world.fight.monsters) {
                 if (!monster.targetable()) continue;
                 if (args[3] == "unit" ? monster.id == want
-                                      : !target || std::hypot(monster.unit.x - town.player.x, monster.unit.y - town.player.y) < std::hypot(target->unit.x - town.player.x, target->unit.y - town.player.y))
+                                      : !target || std::hypot(monster.unit.x - session.player.x, monster.unit.y - session.player.y) < std::hypot(target->unit.x - session.player.x, target->unit.y - session.player.y))
                     target = &monster;
                 if (args[3] == "unit" && target) break;
             }
@@ -75,15 +75,15 @@ void DebugVerbs::add_skills() {
             if (*end_x != '\0' || *end_y != '\0' || !std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 4096 || std::abs(y) > 4096) return std::string("err x y: cells, |v| <= 4096\n");
         }
         const long mana = world.fight.actor->character.stats.values[d2d::d2s::kMana] >> 8;
-        town.send(cmd::UseSkill{ int(id), x, y, unit, false, -1 });
+        session.send(cmd::UseSkill{ int(id), x, y, unit, false, -1 });
         return std::format("ok queued skill={} {} lvl={} at={:.2f},{:.2f} unit={} mana={}\n", id, skill->name, level, x, y, unit, mana);
     });
 
     // `mana full`: mana := max mana (the lead player's stat 8 from stat 9).
     add("mana", [this](const Args& args) -> Reply {
         if (args.size() != 3 || args[2] != "full") return std::nullopt;
-        if (town.world.characters || town.net_game) return std::string(kRefused);
-        auto& stats = town.hero.character.stats;
+        if (session.world.characters || session.net_game) return std::string(kRefused);
+        auto& stats = session.hero.character.stats;
         const auto before = stats.values[d2d::d2s::kMana];
         stats.values[d2d::d2s::kMana] = stats.values[d2d::d2s::kMaxMana];
         return std::format("ok mana {} -> {} (max {})\n", before >> 8, stats.values[d2d::d2s::kMana] >> 8, stats.values[d2d::d2s::kMaxMana] >> 8);
@@ -94,10 +94,10 @@ void DebugVerbs::add_skills() {
     // life; dmg is its A1, A2 and S1 range; res is the absolute resistance (the mod bonus is set to make it).
     add("mon", [this](const Args& args) -> Reply {
         if (args.size() < 5 || args[2] != "set") return std::nullopt;
-        if (town.world.characters || town.net_game) return std::string(kRefused);
+        if (session.world.characters || session.net_game) return std::string(kRefused);
         long id = 0;
         if (!whole(args[3], id, 0, 1 << 30)) return std::string("err monster id\n");
-        auto& monsters = town.world.fight.monsters;
+        auto& monsters = session.world.fight.monsters;
         const auto found = std::ranges::find_if(monsters, [&](const Monster& monster) { return monster.id == id && monster.alive(); });
         if (found == monsters.end()) return std::string("err no live monster with that id\n");
         Monster& monster = *found;
@@ -135,7 +135,7 @@ void DebugVerbs::add_skills() {
             monster.stats.a1_max = monster.stats.a2_max = monster.stats.s1_max = int(hi);
             out += std::format(" dmg {}-{}", lo, hi);
         }
-        const auto& base = town.world.game_data->monsters.types[std::size_t(monster.type)].diff[std::size_t(std::clamp(monster.difficulty, 0, 2))].res;
+        const auto& base = session.world.game_data->monsters.types[std::size_t(monster.type)].diff[std::size_t(std::clamp(monster.difficulty, 0, 2))].res;
         for (std::size_t kind = 0; kind < 6; ++kind) {
             if (!res[kind]) continue;
             monster.boss_res[kind] = int(*res[kind]) - base[kind];
@@ -148,9 +148,9 @@ void DebugVerbs::add_skills() {
     // `states` lists): the skill's state as a cast starts it (duration from its auralen; Bone Armor's absorb pool),
     // or removed. Frozen Armor is skill 40 (States.txt row 10). `states` alone still only lists.
     add("states", [this](const Args& args) -> Reply {
-        auto& world = town.world;
+        auto& world = session.world;
         if (args.size() >= 3 && (args[2] == "set" || args[2] == "clear")) {
-            if (world.characters || town.net_game) return std::string(kRefused);
+            if (world.characters || session.net_game) return std::string(kRefused);
             world.act_as(world.lead());
             auto& fight = world.fight;
             if (args[2] == "clear" && args.size() == 4 && args[3] == "all") {
@@ -174,11 +174,11 @@ void DebugVerbs::add_skills() {
             return std::format("ok state {} of skill {} {} lvl={}\n", skill->aurastate, id, skill->name, level);
         }
         if (args.size() > 2) return std::nullopt;
-        std::string out = std::format("absorb={} maxlife={} maxmana={} def={} buffs=", town.hero.absorb_pool,
-                                      character.stats.fixed(d2d::d2s::kMaxLife), character.stats.fixed(d2d::d2s::kMaxMana), town.hero.player_combat.defense);
-        for (const auto& state : town.hero.self_states) out += std::format("{}:{},", state.skill, state.level);
+        std::string out = std::format("absorb={} maxlife={} maxmana={} def={} buffs=", session.hero.absorb_pool,
+                                      character.stats.fixed(d2d::d2s::kMaxLife), character.stats.fixed(d2d::d2s::kMaxMana), session.hero.player_combat.defense);
+        for (const auto& state : session.hero.self_states) out += std::format("{}:{},", state.skill, state.level);
         out += "\n";
-        for (const auto& monster : town.fight.monsters)
+        for (const auto& monster : session.fight.monsters)
             if (monster.curse.skill >= 0 || !monster.states.empty() || monster.stun_until > 0)
                 out += std::format("{} hp={} curse={} cry={} dmg%={} speed%={} reflect%={} align={} stun={} ai={}{} afraid={}\n", monster.npc.name, monster.hit_points,
                                    monster.curse.skill, monster.states.empty() ? -1 : monster.states.front().skill, monster.dmg_pct, monster.speed_pct, monster.reflect_pct, monster.align,

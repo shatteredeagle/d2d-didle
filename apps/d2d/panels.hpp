@@ -289,7 +289,7 @@ struct Automap {
     int mini = 0, fade = 0;
     bool center = true, party = true, names = true, left = false;
     // Set each frame by the game: the side a panel is open on (0x7a5210:
-    // 1 right, 2 left, 0 none or both), in town, portraits shown, the
+    // 1 right, 2 left, 0 none or both), in session, portraits shown, the
     // units' marks (FUN_00459bc0's colour as (R, G, B), a name over it in
     // name_rgb) and the top right's lines (FUN_0045ad60). `covered`: both
     // sides or a store / stash / cube (0x7a5210 3), when it isn't drawn.

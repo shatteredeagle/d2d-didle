@@ -2,7 +2,7 @@
 // test-links: game
 // A unit's one-shot overlay (a skill start's castoverlay, FUN_004c6140; a
 // monster think's, FUN_00621e40) crosses the view codec. Every View goes
-// through it, a local game's too (Town::publish), so without it no flash
+// through it, a local game's too (ClientSession::publish), so without it no flash
 // ever reached the draw.
 
 #include <ai.hpp>
@@ -22,7 +22,7 @@ int main() try {
     game_data.mercs[1];
     game_data.monsters.types.resize(1);   // a monster's look names its MonStats row
     View sent;
-    sent.level = &game_data.town;
+    sent.level = &game_data.session;
     using d2d::rules::OneShots;
     sent.one_shots = { { 29, 2872 }, { 0x2e, 2800 } };   // Fire Bolt's fire_cast_1 on the player, beside a Cry Help flash
     sent.merc = View::Merc{ {}, &game_data.mercs[1].npc, "SC", 0, { { 30, 3000 } } };

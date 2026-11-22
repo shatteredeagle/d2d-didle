@@ -8,7 +8,7 @@
 #include "ai.hpp"
 #include "inventory.hpp"
 #include "panels.hpp"
-#include "town.hpp"
+#include "session.hpp"
 
 #include <d2s_items.hpp>
 #include <rules.hpp>
@@ -46,7 +46,7 @@ void DebugVerbs::add_lab() {
         const int acts = std::atoi(args[2].c_str());
         if (acts < 1 || acts > 5) return std::string("err act 1..5\n");
         static constexpr int kQuest[5] = { -1, 7, 15, 23, 26 };   // as waypoint_act_open's
-        auto& header = town.hero.character.header;
+        auto& header = session.hero.character.header;
         auto& quest_bits = header.quests[std::size_t(header.active_difficulty())];
         for (int act = 1; act < 5; ++act) {
             const int bit = kQuest[act] * 16;
@@ -60,7 +60,7 @@ void DebugVerbs::add_lab() {
     });
     add("belt", [this](const Args& args) -> Reply {   // `belt clear`: empty the belt boxes (the belt itself stays worn)
         if (args.size() < 3 || args[2] != "clear") return std::nullopt;
-        auto& items = town.hero.character.items;
+        auto& items = session.hero.character.items;
         const auto removed = std::erase_if(items, [](const auto& item) { return item.location == d2d::d2s::item_location::kBelt; });
         return std::format("ok removed={}\n", removed);
     });
@@ -70,7 +70,7 @@ void DebugVerbs::add_lab() {
         const int slot = every ? -1 : std::atoi(args[2].c_str()), value = std::atoi(args[3].c_str());
         if (value < 0) return std::string("err value >= 0\n");
         int changed = 0;
-        for (auto& item : town.hero.character.items) {
+        for (auto& item : session.hero.character.items) {
             if (item.location != d2d::d2s::item_location::kEquipped || (!every && item.slot != slot)) continue;
             const int top = d2d::rules::max_durability(item);
             if (top <= 0) continue;   // none wears (an indestructible or a durability-less item)
@@ -117,22 +117,22 @@ void DebugVerbs::add_lab() {
         if (args.size() < 3) return std::nullopt;
         const int damage = std::atoi(args[2].c_str());
         if (damage <= 0) return std::string("err damage > 0\n");
-        auto& world = town.world;
+        auto& world = session.world;
         world.act_as(world.lead());
         world.fight.debug_blow(damage, false, world.now);
-        return std::format("ok life={} mode={}\n", town.hero.character.stats.get(d2d::d2s::kLife) >> 8, world.fight.actor->pmode);
+        return std::format("ok life={} mode={}\n", session.hero.character.stats.get(d2d::d2s::kLife) >> 8, world.fight.actor->pmode);
     });
     add("layout", [this](const Args& /*args*/) -> Reply {   // where the act's levels sit (act tiles): level, x, y, width, height
-        if (!town.world.game_data || !town.level) return std::nullopt;
+        if (!session.world.game_data || !session.level) return std::nullopt;
         std::string out;
-        for (const auto& placed : town.world.game_data->layout_of(town.level->id))
+        for (const auto& placed : session.world.game_data->layout_of(session.level->id))
             out += std::format("{}\t{}\t{}\t{}\t{}\n", placed.level, placed.x, placed.y, placed.width, placed.height);
         return out + "ok\n";
     });
     add("merc", [this](const Args& args) -> Reply {   // `merc hire <type>` (a hireling.txt Id; no gold), `merc kill` (a blow that kills it, its death plays), `merc revive` (no gold)
         if (args.size() < 3) return std::nullopt;
-        auto& world = town.world;
-        auto& header = town.hero.character.header;
+        auto& world = session.world;
+        auto& header = session.hero.character.header;
         if (args[2] == "hire") {
             if (args.size() < 4) return std::nullopt;
             const int type = std::atoi(args[3].c_str());
@@ -177,14 +177,14 @@ void DebugVerbs::add_lab() {
         return std::nullopt;
     });
     add("nearby", [this](const Args& /*args*/) -> Reply {   // the levels linked past this one's edge so far: level, dx, dy (their origin minus ours, cells)
-        if (!town.level) return std::nullopt;
+        if (!session.level) return std::nullopt;
         std::string out;
-        for (const auto& neighbour : town.level->nearby)
+        for (const auto& neighbour : session.level->nearby)
             out += std::format("{}\t{}\t{}\n", neighbour.level->id, neighbour.dx, neighbour.dy);
         return out + "ok\n";
     });
     add("pin", [this, pinned = std::make_shared<Pin>()](const Args& args) -> Reply {   // `pin on [radius]|off|status`: a ring of blocked collision subtiles round the player (a pocket no walk leaves), then the ring taken down
-        if (args.size() < 3 || !town.level) return std::nullopt;
+        if (args.size() < 3 || !session.level) return std::nullopt;
         if (args[2] == "status") return std::format("ok pinned={} cells={}\n", pinned->level ? 1 : 0, pinned->cells.size());
         if (args[2] == "off") {
             if (!pinned->level) return std::string("err not pinned\n");
@@ -197,9 +197,9 @@ void DebugVerbs::add_lab() {
         if (pinned->level) return std::string("err already pinned (pin off first)\n");
         const int radius = args.size() >= 4 ? std::atoi(args[3].c_str()) : 4;
         if (radius < 3 || radius > 8) return std::string("err radius 3..8 subtiles\n");
-        const auto& level = *town.level;
+        const auto& level = *session.level;
         const int width = level.ds1.width() * 5, height = level.ds1.height() * 5;
-        const int centre_x = int(std::floor(town.hero.player.x * 5)), centre_y = int(std::floor(town.hero.player.y * 5));
+        const int centre_x = int(std::floor(session.hero.player.x * 5)), centre_y = int(std::floor(session.hero.player.y * 5));
         if (level.walk.empty() || centre_x - radius < 0 || centre_y - radius < 0 || centre_x + radius >= width || centre_y + radius >= height) return std::string("err too near the level edge\n");
         for (int y = centre_y - radius; y <= centre_y + radius; ++y)
             for (int x = centre_x - radius; x <= centre_x + radius; ++x) {
@@ -213,7 +213,7 @@ void DebugVerbs::add_lab() {
     });
     add("spawn", [this](const Args& args) -> Reply {   // `spawn <MonStats id|row> [n] [near] [champion|unique [mod ids]]`: monsters made as the level's population makes them, round the player
         if (args.size() < 3 || !scene) return std::nullopt;
-        auto& world = town.world;
+        auto& world = session.world;
         const auto& monster_types = scene->monsters.types;
         int row = -1;
         const bool numeric = !args[2].empty() && std::ranges::all_of(args[2], [](unsigned char c) { return std::isdigit(c); });
@@ -239,13 +239,13 @@ void DebugVerbs::add_lab() {
             else return std::string("err unknown token ") + args[next] + "\n";
         }
         auto& fight = world.fight;
-        if (!town.level || fight.mon_level != town.level) return std::string("err no monster level here (the field only, not town)\n");
+        if (!session.level || fight.mon_level != session.level) return std::string("err no monster level here (the field only, not session)\n");
         if (kind == d2d::rules::Boss::champion && mods.empty()) mods = { d2d::rules::umod::champion };
-        const int difficulty = town.hero.character.header.active_difficulty();
+        const int difficulty = session.hero.character.header.active_difficulty();
         std::string ids;
         for (int made = 0; made < count; ++made) {
             const double angle = 2.0 * std::numbers::pi * double(made) / double(count);
-            const auto [spot_x, spot_y] = town.level->nearest_free(town.hero.player.x + 3.f * float(std::cos(angle)), town.hero.player.y + 3.f * float(std::sin(angle)));
+            const auto [spot_x, spot_y] = session.level->nearest_free(session.hero.player.x + 3.f * float(std::cos(angle)), session.hero.player.y + 3.f * float(std::sin(angle)));
             auto monster = make_monster(*scene, row, spot_x, spot_y, fight.rng, difficulty, true, int(world.players.size()));
             if (kind != d2d::rules::Boss::none) make_boss(*scene, monster, kind, mods, -1, int(fight.rng.next() & 0xffff), difficulty, fight.rng, int(world.players.size()));
             fight.add_monster(std::move(monster));
@@ -257,7 +257,7 @@ void DebugVerbs::add_lab() {
     add("unequip", [this](const Args& args) -> Reply {   // `unequip <body slot|belt>`: take what is worn there off the character (it is gone; belt boxes stay: `belt clear`)
         if (args.size() < 3) return std::nullopt;
         const int slot = args[2] == "belt" ? d2d::d2s::body_location::kBelt : std::atoi(args[2].c_str());
-        const auto removed = std::erase_if(town.hero.character.items, [&](const auto& item) { return item.location == d2d::d2s::item_location::kEquipped && item.slot == slot; });
+        const auto removed = std::erase_if(session.hero.character.items, [&](const auto& item) { return item.location == d2d::d2s::item_location::kEquipped && item.slot == slot; });
         return removed ? std::string("ok\n") : std::string("err nothing worn there\n");
     });
 }
@@ -267,7 +267,7 @@ void DebugVerbs::add_lab() {
 // act's join runs again (World::actN_join, what a new game does with the flags), so the quest machines
 // (Den, Blood Raven, Andariel, ...) take the new state; the quest NPCs' hidden flags are refreshed.
 DebugVerbs::Reply DebugVerbs::quest_record(const Args& args) {
-    auto& world = town.world;
+    auto& world = session.world;
     auto& bits = world.quests();
     const auto act_of = [](int quest) { return quest < 7 ? 1 : quest < 15 ? 2 : quest < 23 ? 3 : quest < 26 ? 4 : 5; };   // the record words: act 1 0..6, act 2 7..14, act 3 15..22, act 4 23..25, act 5 26..
     const auto rejoin = [&](int act) {
@@ -279,9 +279,9 @@ DebugVerbs::Reply DebugVerbs::quest_record(const Args& args) {
         case 4: world.act4_join(); break;
         default: world.act5_join(); break;
         }
-        const auto& header = town.hero.character.header;
-        for (std::size_t i = 0; i < town.level->npcs.size() && i < town.npc_states.size(); ++i)
-            if (const int gated_quest = town.level->npcs[i].quest) town.npc_states[i].hidden = !header.quest_flag(header.active_difficulty(), gated_quest, 0);
+        const auto& header = session.hero.character.header;
+        for (std::size_t i = 0; i < session.level->npcs.size() && i < session.npc_states.size(); ++i)
+            if (const int gated_quest = session.level->npcs[i].quest) session.npc_states[i].hidden = !header.quest_flag(header.active_difficulty(), gated_quest, 0);
     };
     const auto word = [&](int quest) { return unsigned(bits[std::size_t(quest) * 2]) | unsigned(bits[std::size_t(quest) * 2 + 1]) << 8; };
     const auto number = [](const std::string& text, long& value) { char* end = nullptr; value = std::strtol(text.c_str(), &end, 0); return !text.empty() && *end == 0; };
@@ -295,7 +295,7 @@ DebugVerbs::Reply DebugVerbs::quest_record(const Args& args) {
         }
         return out + "ok\n";
     }
-    if (!town.level) return std::nullopt;
+    if (!session.level) return std::nullopt;
     if (args[2] == "join") {
         if (args.size() < 4) return std::nullopt;
         long act = 0;
@@ -324,8 +324,8 @@ DebugVerbs::Reply DebugVerbs::quest_record(const Args& args) {
 // `give <code> pack|belt [box]`: a new normal item straight into the carried grid, as a pickup would place it
 // (the pack's first free spot by the player's search; the belt's rules::belt_box box, or the box asked for).
 DebugVerbs::Reply DebugVerbs::give_carried(const Args& args) {
-    if (!scene || !town.world.game_data) return std::nullopt;
-    auto& items = town.hero.character.items;
+    if (!scene || !session.world.game_data) return std::nullopt;
+    auto& items = session.hero.character.items;
     int quality = 2, ilvl = -1, box = -1;
     bool unid = false;
     for (std::size_t i = 4; i < args.size(); ++i) {   // after the place: unid, q<quality 1..8>, l<item level>, or the belt box
@@ -336,10 +336,10 @@ DebugVerbs::Reply DebugVerbs::give_carried(const Args& args) {
         else return std::string("err unknown token ") + args[i] + "\n";
     }
     if (quality < 1 || quality > 8) return std::string("err quality 1..8\n");
-    auto seed = town.world.rng;
-    auto item = d2d::rules::generate_item(scene->rules, args[2], ilvl > 0 ? ilvl : quality > 2 ? 30 : 1, quality, town.world.rng, &seed);
+    auto seed = session.world.rng;
+    auto item = d2d::rules::generate_item(scene->rules, args[2], ilvl > 0 ? ilvl : quality > 2 ? 30 : 1, quality, session.world.rng, &seed);
     item.identified = !unid;
-    const auto& game_data = *town.world.game_data;
+    const auto& game_data = *session.world.game_data;
     if (args[3] == "belt") {
         const int boxes = game_data.belts[std::size_t(d2d::game::belt_index(game_data, items))].boxes;
         const int slot = box >= 0 ? box : d2d::rules::belt_box(scene->rules, items, item, boxes);
@@ -349,7 +349,7 @@ DebugVerbs::Reply DebugVerbs::give_carried(const Args& args) {
         items.push_back(std::move(item));
         return std::format("ok belt box {} quality={} identified={}\n", slot, quality, item.identified ? 1 : 0);
     }
-    const auto& layout = game_data.inv_layout[std::size_t(std::max(town.hero.character.character_class, 0))];
+    const auto& layout = game_data.inv_layout[std::size_t(std::max(session.hero.character.character_class, 0))];
     const int cols = layout.cols ? layout.cols : 10, rows = layout.rows ? layout.rows : 4;
     std::vector<const d2d::d2s::Item*> pack;
     for (const auto& carried : items) if (carried.location == d2d::d2s::item_location::kStored && carried.panel == d2d::d2s::item_panel::kInventory) pack.push_back(&carried);

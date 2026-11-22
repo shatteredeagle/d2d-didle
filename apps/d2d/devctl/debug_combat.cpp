@@ -7,7 +7,7 @@
 #include "debug.hpp"
 
 #include "ai.hpp"
-#include "town.hpp"
+#include "session.hpp"
 
 #include <skills.hpp>
 
@@ -60,7 +60,7 @@ void DebugVerbs::add_combat() {
     // never; hidden: the screen shows no timer). Same list the engine walks for owner == hero (the engine's own `pets`).
     add("minions", [this](const Args& args) -> Reply {
         if (args.size() > 2) return std::string("err usage: debug minions\n");
-        auto& world = town.world;
+        auto& world = session.world;
         if (!world.game_data || world.fight.heroes.empty()) return std::string("err not in a game\n");
         const auto& hero = *world.fight.heroes.front();
         std::string rows;
@@ -70,7 +70,7 @@ void DebugVerbs::add_combat() {
             if (!rows.empty()) rows += ",";
             rows += std::format("{{\"id\":{},\"name\":{},\"owner\":{},\"skill\":{},\"life\":{},\"maxlife\":{},\"x\":{:.2f},\"y\":{:.2f},\"mode\":{},\"here\":{},\"ttl\":{},\"visible\":true,\"hidden\":[\"ttl\"]}}",
                                 monster.id, json_string(monster.npc.name), hero.id, pet.skill, monster.hit_points, monster.stats.hit_points,
-                                monster.unit.x, monster.unit.y, json_string(monster.mode), pet.where == town.level ? "true" : "false", ttl);
+                                monster.unit.x, monster.unit.y, json_string(monster.mode), pet.where == session.level ? "true" : "false", ttl);
         }
         return std::format("{{\"tick\":{},\"hero\":{},\"minions\":[{}]}}\nok\n", world.now / 40, hero.id, rows);
     });
@@ -84,7 +84,7 @@ void DebugVerbs::add_combat() {
     // status: the engine's refusal code (0 ok, 1 mana, 2 weapon, 3 no row, 4 form, 5 passive, 6 aura, 7 no level, 8 delay).
     add("skillstate", [this](const Args& args) -> Reply {
         if (args.size() > 2) return std::string("err usage: debug skillstate\n");
-        auto& world = town.world;
+        auto& world = session.world;
         if (!world.game_data || world.fight.heroes.empty()) return std::string("err not in a game\n");
         world.act_as(world.lead());   // the fight's own per-tick switch; a no-op with one hero
         auto& fight = world.fight;
@@ -130,7 +130,7 @@ void DebugVerbs::add_combat() {
             count = std::strtol(args[2].c_str(), &end, 10);
             if (args[2].empty() || *end != '\0' || count < 1 || count > long(d2d::game::CombatJournal::kCapacity)) return std::string("err combatlog n 1..1024\n");
         }
-        auto& world = town.world;
+        auto& world = session.world;
         std::string rows;
         for (const auto& event : world.fight.journal.last(std::size_t(count))) {
             if (!rows.empty()) rows += ",";
