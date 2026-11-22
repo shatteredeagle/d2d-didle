@@ -192,6 +192,10 @@ auto World::quests() -> d2d::rules::QuestBits& { return actor->character.header.
 auto World::congrats() -> std::uint64_t& { return actor->character.header.congrats[std::size_t(std::clamp(actor->character.header.active_difficulty(), 0, 2))]; }
 
 auto World::item_ids() -> void {
+        // An item made by a lab or vault verb (item create) is numbered from the carried ids; the next pick-up must not take the
+        // same number (a duplicate id moved the worn cap onto the cursor: card recallsorc).
+        for (const auto& item : actor->character.items) if (item.id >= next_item_id) next_item_id = item.id + 1;
+        if (actor->held && actor->held->id >= next_item_id) next_item_id = actor->held->id + 1;
         for (auto& item : actor->character.items) if (item.id < 0) item.id = next_item_id++;
         if (actor->held && actor->held->id < 0) actor->held->id = next_item_id++;
     }
