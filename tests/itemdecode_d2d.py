@@ -87,8 +87,8 @@ def digest(s):
     return [s.cmd(c) for c in ("dump player,items", "ground", "items", "vault stats")]
 
 
-def strip_id(view):
-    return re.sub(r"id'd=\d", "id'd=-", view)
+def strip_id(view):   # the identified flag, and the inventory colours only `item full` adds (a picture, not item data)
+    return re.sub(r" inv_tint=-?\d+ inv_colour=-?\d+ inv_pic=-?\d+", "", re.sub(r"id'd=\d", "id'd=-", view)).strip()
 
 
 # 1. the flag
@@ -127,7 +127,8 @@ for code, q, label in cases:
     if not m:
         continue
     nid = int(m.group(1))
-    check(s.cmd(f"item identify {nid}").startswith("ok"), f"{label}: identify accepted")
+    idr = s.cmd(f"item identify {nid}")
+    check(idr.startswith("ok"), f"{label}: identify accepted: {idr.strip()}")
     view = ""
     for _ in range(40):
         time.sleep(0.25)
