@@ -62,7 +62,13 @@ try:
             click, reach = expand(w["click"]), expand(w["reach"])
             if not reach:
                 continue
-            stand = sorted(reach, key=lambda c: (abs(c[0] - w["unit"][0]) + abs(c[1] - w["unit"][1]), c))[0]
+            # the hero stands on a free reach cell (`debug warp` moves it to the nearest free spot, which may be out of reach)
+            free = [c for c in sorted(reach, key=lambda c: (abs(c[0] - w["unit"][0]) + abs(c[1] - w["unit"][1]), c))
+                    if s.cmd("debug blocked " + cell(*c)).split()[1] == "0"]
+            check(len(free) > 0, f"level {lvl} warp {w['index']}: a free cell within reach")
+            if not free:
+                continue
+            stand = free[0]
             inside = sorted(click)
             pick_in = [inside[i * (len(inside) - 1) // 5] for i in range(6)] if len(inside) > 5 else inside
             edge = sorted({(x1 + 1, y) for y, x0, x1 in w["click"]} | {(x0 - 1, y) for y, x0, x1 in w["click"]})
