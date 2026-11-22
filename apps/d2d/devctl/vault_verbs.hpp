@@ -13,7 +13,8 @@
 //                               affix ids and the property list `stat:param:value;...` the bytes carry. Creates nothing, touches no
 //                               unit, no hero state, no RNG (lab verb: d2d --vault-verbs; the bot fills the vault's held affixes with it).
 //   (V1) `item create` also takes `key=<token>`: a second create with the same token in this process answers `err dup`
-//   (the item `uid` is 0 on every d2d item, so the seed cannot identify a record; the caller's key can).
+//   (an item loaded from a save has uid 0 or its fingerprint, one made in play has the unit seed since upstream 0052ce7ff; a keyless
+//   create of a record whose uid and code are already carried is refused `err dup same seed`, a keyed one is the caller's own identity).
 // `raw` is the item as the save writer (d2s_write.hpp) writes it, as it lies; `norm` is the same item with its
 // place cleared (stored, stash, 0,0), so two copies of one item compare byte for byte whatever the cell. V1: dead hero refuses
 // (`err state`); no chest-proximity rule (U, lab verb: the bot walks first); every create, take and vault logs a
@@ -205,7 +206,10 @@ std::string item_create(const SceneT& scene, const GameDataT& game_data, Charact
     }
     if (item.version != 101) return std::format("err version {}\n", item.version);
     if (identified >= 0) item.identified = identified != 0;
-    if (std::ranges::any_of(hero.items, [&](const auto& have) { return have.uid == item.uid && have.code == item.code && item.uid != 0; })) return "err dup same seed and code already carried\n";
+    // An item made in play carries a unit seed (its uid, upstream 0052ce7ff), which a real unit never shares: a keyless create of a record
+    // whose seed and code are already carried would double that item. A create with a key=<token> names its own identity (a new token is a
+    // deliberate new item, the same token twice is refused above), so the seed guard is for the keyless call only.
+    if (key.empty() && std::ranges::any_of(hero.items, [&](const auto& have) { return have.uid == item.uid && have.code == item.code && item.uid != 0; })) return "err dup same seed and code already carried\n";
     const bool inv = args.size() >= 4 && args[3] == "inv";
     const int panel = inv ? d2d::d2s::item_panel::kInventory : d2d::d2s::item_panel::kStash;
     const auto& layout = inv ? game_data.inv_layout[std::size_t(std::max(hero.character_class, 0))] : game_data.stash_layout[hero.expansion ? 1 : 0];
