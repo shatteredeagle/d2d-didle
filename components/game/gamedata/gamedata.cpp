@@ -43,6 +43,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -274,7 +275,13 @@ void sort_near(std::vector<NearRoom>& list) {
 // warp to another level that level's room with the warp back
 // (FUN_0066be10), each appended and the list sorted again (FUN_0066bda0).
 // ponytail: game.exe links only rooms flagged (+0x28 bits 0x10..0x800) for
-// the level next door; closeness stands in for the flag.
+// the level next door; closeness stands in for the flag. The flags are the
+// room's DS1 vis tiles: FUN_00667970 sets bit n + 4 for a wall tile of type
+// 10 or 11 whose sub-index (word bits 20..25) n is under 8 (orientation 0 or
+// 4, or bit 31). FUN_0066c370 walks the room's set bits: vis n's level, and
+// in it (FUN_0066c220) the index of this level in that level's own Vis list,
+// whose bit FUN_0066be80 tests on each of its rooms. d2d's built rooms keep
+// no such bits.
 std::vector<NearRoom> near_list(const GameData& game_data, const Level& level, int room) {
     const auto rects = room_rects(level);
     const auto& self = rects[std::size_t(room)];
@@ -351,6 +358,7 @@ void populate(const GameData& game_data, Spawning& spawning, const Level& level,
     // objgroups.cpp's port, game.exe's to the subtile on every difficulty.
     room_objects(game_data, spawning, level, made_index);
     stamp_made();
+    seed_client_units(level_rw);                                // the new ones, as they're made
     if (spawns.size() > first)
         d2d::log::info("  room ({}, {}) of {} {}: {} monsters", made.x, made.y, level.name, kSfx[difficulty], spawns.size() - first);
 }
@@ -471,10 +479,15 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
     std::vector<const Level*> moved;
     std::vector<std::pair<const Level*, std::size_t>> batch_from;   // where this move's batch starts in client_order
     auto bring_up = [&](const Level* which, std::size_t index) {
-        auto& order = spawning.levels[which].order;
+        auto& state = spawning.levels[which];
+        if (state.live.size() != room_count(*which)) state.live.resize(room_count(*which));
+        if (state.idle_sweeps.size() != room_count(*which)) state.idle_sweeps.resize(room_count(*which));
+        if (index < state.live.size() && state.live[index]) return;
+        if (index < state.live.size()) { state.live[index] = true; state.idle_sweeps[index] = 0; }
+        auto& order = state.order;
         if (std::ranges::contains(order, index)) return;
         order.push_back(index);
-        auto& client = spawning.levels[which].client_order;
+        auto& client = state.client_order;
         auto from = std::ranges::find(batch_from, which, &std::pair<const Level*, std::size_t>::first);
         if (from == batch_from.end()) from = batch_from.insert(batch_from.end(), { which, client.size() });
         client.push_back(index);
@@ -496,14 +509,12 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
     // play gets its room1 (FUN_0061b2d0), made at the head of the act's
     // room list; the next tick populates the list's new rooms from the
     // head (FUN_0052d160), newest first.
-    // ponytail: a room stays up for good. game.exe frees one ~5 s after no
-    // player holds it within depth 1 (FUN_0052d240) and remakes it on return:
-    // new room1 seed, edge tiles re-laid, units from storage (drlg.md "A
-    // room's life on the server").
+    // FUN_0052d240 may have released a populated room1. Its population bit
+    // stays set, so bring_up re-lays the room without rolling presets again.
     std::vector<NearRoom> fresh;
     for (const auto& near_room : near_list(game_data, level, room)) {
         auto& state = spawning.levels[near_room.level];
-        if (state.up.size() == room_count(*near_room.level) && state.up[std::size_t(near_room.room)]) continue;
+        if (state.live.size() == room_count(*near_room.level) && state.live[std::size_t(near_room.room)]) continue;
         if (std::ranges::any_of(fresh, [&](const NearRoom& other) { return other.level == near_room.level && other.room == near_room.room; })) continue;
         fresh.push_back(near_room);
     }
@@ -533,6 +544,45 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
         note(it->level, from);
     }
     return grown;
+}
+
+std::vector<std::pair<const Level*, std::size_t>> sweep_idle_rooms(const GameData& game_data, Spawning& spawning,
+                                                                    std::span<const RoomPosition> players) {
+    std::vector<std::pair<const Level*, std::size_t>> released;
+    if (++spawning.room_sweep_frame < 12) return released;
+    spawning.room_sweep_frame = 0;
+    std::vector<std::pair<const Level*, std::size_t>> held;
+    for (const auto& player : players) {
+        if (!player.level) continue;
+        const int room = room_holding(room_rects(*player.level), *player.level, player.cell_x, player.cell_y);
+        if (room < 0) continue;
+        for (const auto& near_room : near_list(game_data, *player.level, room)) {
+            const std::pair key{ near_room.level, std::size_t(near_room.room) };
+            if (!std::ranges::contains(held, key)) held.push_back(key);
+        }
+    }
+    std::vector<const Level*> changed_levels;
+    for (auto& [level, state] : spawning.levels) {
+        if (!level || state.live.empty()) continue;
+        bool changed = false;
+        for (std::size_t room = 0; room < state.live.size(); ++room) {
+            if (age_live_room(state, room, std::ranges::contains(held, std::pair{ level, room }))) {
+                released.push_back({ level, room });
+                changed = true;
+            }
+        }
+        if (changed) changed_levels.push_back(level);
+    }
+    // Lay each changed level once, after every retirement: a level's shared
+    // edge comes from its neighbours' current lay orders (camp_rooms), so it
+    // is laid again too when one of its nearby levels changed.
+    for (auto& [level, state] : spawning.levels) {
+        if (!level || state.live.empty()) continue;
+        const bool stale = std::ranges::contains(changed_levels, level) ||
+                           std::ranges::any_of(level->nearby, [&](const Level::Near& near_level) { return std::ranges::contains(changed_levels, near_level.level); });
+        if (stale) relevel(const_cast<Level&>(*level), state.order, &game_data, &spawning);
+    }
+    return released;
 }
 
 
@@ -1023,6 +1073,7 @@ void relevel(Level& level, const std::vector<std::size_t>& came_up, const GameDa
     }
     level.drawn_laid = std::move(client);
     level.laid = std::move(order);
+    ++level.lays;
     level.laid_up = up_count;
     stamp_footprints(level);
     d2d::log::info("  {}: rooms laid again ({} ms)", level.name, d2d::log::ms() - start_ms);
@@ -1376,6 +1427,39 @@ std::vector<int> walk_links(const GameData& game_data, int id) {
     return out;
 }
 
+// The client builds its rooms with the same DRLG code as the server, so each client room seed
+// starts at that room's room1 seed (taken so, not compared on a client). The unit order is the
+// level's object order, not the client's packet order.
+d2d::rules::Rng client_unit_seed(const Level& level, int room) {
+    if (room < 0 || std::size_t(room) >= level.rooms.size()) return d2d::rules::Rng{ 1 };
+    const auto start_of = [&](std::size_t index) { return index < level.room1_seeds.size() ? level.room1_seeds[index] : level.rooms[index].seed; };
+    if (level.client_rooms.size() != level.rooms.size()) {
+        level.client_rooms.clear();
+        level.client_room_starts.clear();
+        for (std::size_t index = 0; index < level.rooms.size(); ++index) {
+            level.client_rooms.emplace_back(start_of(index));
+            level.client_room_starts.push_back(start_of(index));
+        }
+    }
+    const auto index = std::size_t(room);
+    if (level.client_room_starts[index] != start_of(index)) {   // relevel laid it anew: a new room1, a new stream
+        level.client_rooms[index] = d2d::rules::Rng{ start_of(index) };
+        level.client_room_starts[index] = start_of(index);
+    }
+    return d2d::rules::Rng{ level.client_rooms[index].next() };
+}
+
+void seed_client_units(Level& level) {
+    // A camp keeps no room list (its rooms are the DS1's, no room1 seed d2d knows): its objects keep
+    // their spot as the seed (object_frame_delta), not one {1, 666} for all.
+    if (level.rooms.empty()) return;
+    for (auto& npc : level.npcs) {
+        if (npc.root != "objects" || npc.client_seeded) continue;
+        npc.client_seed = client_unit_seed(level, npc.room >= 0 ? npc.room : room_of(level, npc.x, npc.y));
+        npc.client_seeded = true;
+    }
+}
+
 // A finished build into GameData::levels (nullptr: tried, not built); an act
 // level is linked with the act levels already there, both ways, and with the
 // levels it walks into.
@@ -1392,6 +1476,7 @@ void install_level(const GameData& game_data, int id, std::unique_ptr<Level> lev
             other_level->nearby.push_back({ level.get(), level->world_x - other_level->world_x, level->world_y - other_level->world_y });
         }
     }
+    if (level) seed_client_units(*level);
     game_data.levels[id] = std::move(level);
 }
 

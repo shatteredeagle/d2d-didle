@@ -223,6 +223,7 @@ struct NetGame {
     // (act subtiles): ClientSession's net step dips the ambient (rules::state_cloak_dip).
     struct CloakCast { int skill = -1, level = 0; float x = 0, y = 0; };
     std::vector<CloakCast> cloak_casts;
+    std::vector<int> unique_events;            // 0x89 events the client runs itself (3: the staff's light show), for the ClientSession to take
     std::vector<int> quest_news;               // quests (words) whose log state the host sent (0x5d, no flags): the Quest Log button
     // The quest log as the host has it: each quest's log state by its word
     // (0x52 whole, 0x5d one), the game's quest words (0x29), the Den's
@@ -240,6 +241,7 @@ struct NetGame {
     std::optional<Sky> sky;
     bool cube_opened = false;                  // the host opened our Cube (0x77 0x15), for the client to take                    // the act's day the host set (0x53: the Tainted Sun's dark), for the client to take     // NPCs the host balloons for us (0x8a: the "!"), for the client to take
     int use_item_reply = -1;                   // S->C 0x58's kind for our item panel (FUN_004c0550), for the client to take; -1 none
+    std::uint32_t object_panel = 0;            // S->C 0x58 UI 0: the object the host opened its item panel for (the orifice), 0 none
 
 private:
     bool socket_gone = false;

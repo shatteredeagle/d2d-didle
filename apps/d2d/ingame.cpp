@@ -15,6 +15,7 @@
 #include "watchdog.hpp"
 #include "world_view.hpp"
 
+#include <blend.hpp>
 #include <d2s_items.hpp>
 #include <font.hpp>
 #include <palette.hpp>
@@ -134,7 +135,8 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                    bool show_items,               // Alt held: every ground item's name
                    const Hud& hud,
                    std::vector<std::uint8_t>* wide, std::pair<float, float> player_offset, bool player_spirit,
-                   std::span<const d2d::rules::OverlayClock> alert_clocks) {
+                   std::span<const d2d::rules::OverlayClock> alert_clocks,
+                   std::span<const ObjectFlash> object_flashes) {
     // Widescreen: the world (and its labels) draw on `wide`; its centre
     // 800x600 is then copied into `framebuffer`, where the HUD and panels draw
     // as at 800x600. Mouse x is relative to that centre, so the world's is
@@ -205,6 +207,9 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
             units.back().hold = holds(npc, state);
             frames_of(npc, state, units.back());
             units.back().name_offset = npc.name_offset;
+            for (const auto& object_flash : object_flashes)   // played once from its start (FUN_00470390 kind 2)
+                if (object_flash.npc == int(i) && object_flash.row >= 0 && std::size_t(object_flash.row) < scene.overlay_rows.size() && scene.overlay_rows[std::size_t(object_flash.row)])
+                    units.back().overs.push_back({ scene.overlay_rows[std::size_t(object_flash.row)], object_flash.start, true });
         }
         // The neighbour levels' objects and NPCs (torches by the camp's
         // gate, Flavie, patrolling rogues), where they are now: D2 draws the
@@ -302,8 +307,10 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
             for (int y = std::max(rect[1], 0); y < std::min(rect[3], int(kScreenHeight)); ++y)
                 for (int x = std::max(rect[0], 0); x < std::min(rect[2], world_w); ++x) {
                     auto* pixel = &world[(std::size_t(y) * std::size_t(world_w) + std::size_t(x)) * 4];
-                    for (std::size_t channel = 0; channel < 3; ++channel)
-                        pixel[channel] = mode == 5 ? rgb[channel] : mode == 1 ? std::uint8_t((pixel[channel] + rgb[channel]) / 2) : std::uint8_t(pixel[channel] / 4);
+                    const d2d::palette::Rgba under{ pixel[0], pixel[1], pixel[2], 0xFF }, over{ rgb[0], rgb[1], rgb[2], 0xFF };
+                    const auto mixed = mode == 5 ? over : mode == 1 ? d2d::palette::blend(d2d::palette::Blend::kAlpha50, under, over)
+                                                                    : d2d::palette::blend(d2d::palette::Blend::kAlpha75, under, { 0, 0, 0, 0xFF });
+                    pixel[0] = mixed.r; pixel[1] = mixed.g; pixel[2] = mixed.b;
                 }
         };
         // Alt ("Show Items", UI\showitems.cpp FUN_004c0810): the drawn

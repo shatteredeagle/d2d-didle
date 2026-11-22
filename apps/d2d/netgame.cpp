@@ -463,7 +463,7 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
         if (size >= 13 && read_u16(packet, 1) == 4) {
             std::array<int, 5> order{};
             for (std::size_t stone = 0; stone < order.size(); ++stone) order[stone] = read_u16(packet, 3 + 2 * stone);
-            stone_order = order;
+            stone_order = std::move(order);
         }
         break;
     case 0x89:   // quest flag: 12 starts diablo appears (FUN_0046b650 table 0x7129d8); 1 the Cairn Stones' dip
@@ -471,6 +471,7 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
         if (size >= 2 && packet[1] == 12) { quest_quakes.push_back(d2d::rules::QuestQuake::diablo); diablo_red = true; }
         if (size >= 2 && packet[1] == 13) diablo_red = false;
         if (size >= 2 && packet[1] == 1) cairn_opened = true;
+        if (size >= 2 && packet[1] == 3) unique_events.push_back(3);   // the staff in the orifice (0x46b100)
         break;
     case 0x5d: {   // quest log news: +1 quest record, +2 flags (2: a sound), +3 log state, +4 s16 (quests.md)
         // No flags: the record's log state (its row is its word) and the Quest
@@ -632,8 +633,9 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
             send({ d2d::net::d2gs::c2s::party(packet[5] == 0 ? 6 : 8, read_u32(packet, 1)) });
         }
         break;
-    case 0x58:   // the item panel (0x45e490 -> FUN_004c0550): +1 u32 unit, +5 kind (1 shut, 4 wait over, 6 done, 7 refused)
-        if (size >= 6 && packet[5] != 0) use_item_reply = packet[5];
+    case 0x58:   // the item panel (0x45e490 -> FUN_004c0550): +1 u32 unit, +5 kind (0 an object's opens, 1 shut, 4 wait over, 6 done, 7 refused)
+        if (size >= 6 && packet[5] == 0) object_panel = read_u32(packet, 1);
+        else if (size >= 6) use_item_reply = packet[5];
         break;
     case 0x77:   // trade button action (FUN_004b8cf0): +1 what
         if (size < 2) break;

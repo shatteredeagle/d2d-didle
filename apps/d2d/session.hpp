@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The town: the in-game character's world state (position, walking,
-// panels, NPC menus, store, merc, ...) and one frame of play — input,
-// movement, NPCs, then the render.
+// The client's end of a game, in town or out (multiplayer.md's GameSession / PlayerSession
+// are the server's): the in-game character's state (position, walking, panels, NPC menus,
+// store, merc, ...) and one frame of play — input, movement, NPCs, then the render.
 #pragma once
 
 #include "audio.hpp"
@@ -26,7 +26,9 @@
 #include "skillbar.hpp"
 #include "skillpad.hpp"
 #include "store.hpp"
+#include "teleport_aim.hpp"
 #include "tile_blit.hpp"
+#include "touch_gestures.hpp"
 #include "touch_input.hpp"
 #include "ui.hpp"
 #include "unit_slide.hpp"
@@ -34,6 +36,7 @@
 #include "world_view.hpp"
 
 #include <ambient_dip.hpp>
+#include <client_sparks.hpp>
 #include <d2s_items.hpp>
 #include <lan.hpp>
 #include <light.hpp>
@@ -63,10 +66,9 @@
 
 namespace d2d::client {
 
-// The hovered monster's name on its life bar, top centre: a dark red bar
-// as wide as the name plus a margin, filled by its share of life left.
-// ponytail: D2's own bar (game.exe draws it with the MonsterIndicators
-// font and per-type colours) isn't traced; this is its look by eye.
+// The hovered monster's name on its life bar, top centre (FUN_00503000's
+// hover box: the name + 8 wide, its life share dark red, the rest dimmed).
+// ponytail: where game.exe puts it on screen isn't traced.
 void draw_monster_bar(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const Monster& monster);
 
 // The client's drawing of what the World told it (View): the ground
@@ -231,6 +233,7 @@ struct ClientSession {
     int net_warp_sent = -1;                                  // the warp whose 0x13 went to the host
     int net_pick = -1;                                       // the host item being walked to, to pick up
     std::uint32_t net_cursor = 0;                            // the host's id for the item in our hand
+    std::uint32_t net_object_panel = 0;                      // the host's unit for our open object item panel (S->C 0x58 UI 0)
     bool net_items_checked = false;                          // the once-a-game item match logged
     std::size_t net_store_shown = 0;                         // the host stock count the store last showed
     std::uint32_t net_waypoint_object = 0, net_waypoint_ms = 0;   // a waypoint we operated: its id, when
@@ -310,9 +313,10 @@ struct ClientSession {
     // toggle says; `attack` / `attack_down` / `alt` are its buttons, which
     // hit what is in reach. The first player's is set each frame by main,
     // the other co-op players' by coop_pad.
-    struct PadMove { float x = 0, y = 0; bool active = false, attack = false, attack_down = false, alt = false; bool aim = false; float aim_x = 0, aim_y = 0; };
+    struct PadMove { float x = 0, y = 0; bool active = false, attack = false, attack_down = false, alt = false; bool aim = false; float aim_x = 0, aim_y = 0, aim_magnitude = 0; };
     struct PadPlayer {
         PadMove move;
+        TeleportAim teleport;
         bool walking = false;                     // last frame's stick walk, to send a fresh walk once
         float face_x = 0.707f, face_y = 0.707f;   // the facing the pad last pointed (world, south at first)
         int target = -1;                          // the monster the held button stays on
@@ -535,6 +539,9 @@ struct ClientSession {
     [[nodiscard]] bool touch_compact_field() const;
     void drive_touch_hold(float seconds);
     touch::Input touch_input;
+    touch::SkillHold touch_skill_hold;
+    TeleportAim touch_teleport;
+    bool touch_stop_chase = false;
     PadPlayer touch_player;
     std::map<std::string, skillpad::Sheet> touch_sheets;
     std::array<touch::Target, 4> touch_previews{};
@@ -581,13 +588,19 @@ struct ClientSession {
     [[nodiscard]] int touch_bound_skill(int slot) const;
     [[nodiscard]] int touch_store_panel_x() const;
     bool touch_event(std::int64_t finger, touch::Phase phase, float x, float y);
-    /** Facing plus resolve_skill: swipe-aim when directional or when pad_pick has no monster. */
+    /** Refresh the latched skill preview from drag direction and its current target. */
     void touch_refresh_skill_aim();
+    void touch_begin_skill_hold(std::int64_t finger);
+    [[nodiscard]] bool touch_stationary(int skill) const;
+    void drive_touch_skill_hold();
+    void touch_cancel_skill_chase();
+    void touch_stop_skill_chase(bool keep_walk);
+    void draw_combat_previews(std::vector<std::uint8_t>& framebuffer);
     void drive_touch();
     void draw_touch(std::vector<std::uint8_t>& framebuffer);
     void load_touch_sheet(const std::string& name);
     void save_touch_sheet(const std::string& name) const;
-    [[nodiscard]] touch::Target resolve_skill(PadPlayer& player_pad, int skill, float dx = 0, float dy = 0, bool manual = false, const UnitState* owner = nullptr, std::string_view owner_name = {}) const;
+    [[nodiscard]] touch::Target resolve_skill(PadPlayer& player_pad, int skill, float dx = 0, float dy = 0, bool manual = false, const UnitState* owner = nullptr, std::string_view owner_name = {}, int sticky = -1) const;
     void cast_resolved(PadPlayer& player_pad, const touch::Target& target);
     pad::Actions skill_actions;
     std::map<std::string, skillpad::Sheet> skill_sheets;
@@ -624,6 +637,7 @@ struct ClientSession {
     int identify_with = -1;               // a right-clicked Scroll / Tome of Identify's id: the next click picks the item
     use_item::Panel use_item;            // UI 0xe: Charsi's Imbue, Larzuk's sockets, Anya's personalize (use_item.hpp)
     void open_use_item(int npc);
+    void open_object_item(int object);    // S->C 0x58 kind 0: an object's panel (the orifice)
     void close_use_item();
     void drive_use_item(Mouse& mouse, std::vector<SDL_Keycode>& keys, Audio& audio);
     void use_item_reply(int kind, Audio* audio = nullptr);   // `audio`: kind 5's sound
@@ -760,6 +774,7 @@ struct ClientSession {
     void toggle_inventory();               // I, C, T and the mini-panel (FUN_00455f20 via FUN_00453910)
     void toggle_character();
     void toggle_skill_tree();
+    void toggle_party();                   // P and the wide mini-panel's button 3 (UI 0x16): a left-hand panel
     [[nodiscard]] QuestLogButton quest_log_button_now() const;
 
     // The client's side of a click: what it asks the server for
@@ -775,6 +790,24 @@ struct ClientSession {
 
     // What the World told the client.
     void handle(const Event& event, Audio& audio, std::uint32_t frame_ms);
+    // S->C 0x89 {event} (the quest event table 0x7129d8): 3 starts the staff's light show.
+    void unique_event(int event, std::uint32_t frame_ms);
+    // The light show's client missiles (FUN_004cd540): moving `step_x`, `step_y`
+    // cells a frame for `life` frames; `rises` 1 the staff, 2 a lightning
+    // bolt (rules::staff_show heights).
+    struct ShowShot { View::Shot shot; float step_x = 0, step_y = 0; int life = 0, age = 0, rises = 0; };
+    struct StaffShow {
+        bool playing = false;
+        const Level* level = nullptr;
+        int orifice = -1;                // its Level::npcs index
+        float x = 0, y = 0;              // the orifice's spot, cells
+        std::uint32_t born = 0;
+        int frames = 0;                  // client frames since 0x89 {3}
+        d2d::rules::Rng seed;            // the staff's (unit +0x20): the dust's spread
+        std::vector<ShowShot> shots;
+    };
+    StaffShow staff_show;                // 0x46b100: the orifice it plays at, from when
+    void staff_show_tick(std::uint32_t frame_ms);   // a client frame of it (FUN_004d6820 on the staff)
     int menu_after_speech = -1;                    // the NPC whose menu opens once its quest speech ends
     bool questdone_sound = false;                  // the quest log's done animation began (draw → update)
     bool quest_log_was_open = false;               // UI 0xf last frame: shutting it marks the animations seen (FUN_004a28d0)
@@ -809,6 +842,9 @@ struct ClientSession {
     d2d::rules::AmbientDip dip;
     void dip_tick();
     void den_tick(std::uint32_t frame_ms);
+    // The lightning's trails (client do 8, d2d::game::SparkTrail): drawn and
+    // lit with the client's other missiles, never told to the host.
+    d2d::game::SparkTrail spark_trail;
     // The client's critters (docs/research/re/critters.md): the level's
     // Levels.txt cmon / cpct / camt, made per room on its seed as the room
     // comes up (FUN_0046c460 / FUN_0046c1a0), thinking a client frame at a

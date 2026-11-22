@@ -132,12 +132,15 @@ Languages 6..9 move records 0 and 6 up a pixel once (0x72d844 / 0x72d88c).
   y+4 of +3. One value (FUN_004e9940): `%d` at +5, font16, font8 from
   1000. Two (FUN_004e9870, dual wield): font6 at y-6 / y+2 (y-7 for
   languages 6..9).
-  - 1 / 5 (0x4e9040): FUN_00622560 `(dex - 7) x 5 + 19 + ToHitFactor`,
-    x (1 + (119 + the skill's ToHit, FUN_006449f0) %), + 325 when the
-    skill's flag is set (colour 3).
-  - 2 (0x4e9510; Attack): the same plus the weapon mastery % (FUN_00645830,
-    stat 342) — FUN_004e8ec0; 0 for weapon type 0x26. Two weapons:
-    FUN_004e93a0, both hands.
+  - 5 (0x4e9040; the Assassin's kicks): FUN_00622560 `(dex - 7) x 5 + 19 +
+    ToHitFactor` with the wielded weapon's stats off (FUN_00627910 at
+    0x4e9091), x (1 + (119, read after they're back on, + the skill's ToHit,
+    FUN_006449f0) %), + 325 when the skill's flag is set (colour 3).
+  - 1 (0x4e9000; the bows, Bash, Jab, Whirlwind) and 2 (0x4e9510; Attack):
+    FUN_004e8ec0 on the wielded weapon, its stats on and the weapon mastery %
+    (FUN_00645830, stat 342) in; 0 for weapon type 0x26. 2 with two weapons:
+    FUN_004e93a0, each hand with its own item (and mastery).
+  `tools/emu/panel_damage.py` runs all five.
   - 3 (0x4e9590, FUN_004e9160) throws, 4 (0x4e95c0) the other hand.
   - Colour 3 / 1 when the states (FUN_0063a3c0 / FUN_0063a3e0, damage:
     FUN_0063a380 / FUN_0063a3a0) say so.
@@ -152,8 +155,8 @@ numbers on the server in `Fight::update_fighters` from the Fighter
 `draw_char_panel` draws them. The weapon damage takes damblue / damred
 (FUN_004e86f0, and again after the elements in FUN_004e89a0), the attack
 rating attblue / attred (FUN_004e9040 / FUN_004e8ec0); red wins.
-Not done: descdam 2..4, 6, 10..23, descatt 3 / 4, dual wield, stat 325, the usability gate, the K formats, barehanded strength,
-tooltips.
+Not done: descdam 14..16, 23 (the Druid's and Assassin's), stat 325, barehanded strength (FUN_004e86f0 adds it
+with no weapon), tooltips.
 
 ## Attack-rating getter and its helpers (FUN_004eda80, cited)
 
@@ -178,12 +181,12 @@ register arguments are partly dropped), so argument order is a reading.
   to the log at `DAT_006cc837`, and exits through `FUN_00681e09(-1)`. Otherwise
   it tail-calls `FUN_00643930` (the left skill, list +8; named in
   names.tsv:122). d2d reads the same, cited from the decompile, no oracle run (`components/game/world/commands.cpp:364`,
-  `components/rules/pets.hpp:289`); it has no fatal path (its callers check the
+  `components/rules/pets.cpp:33`); it has no fatal path (its callers check the
   player first, as far as read). The register that carries the argument is not in the decompile
   (a unit whose skill list `FUN_00643930` reads is likely; not seen).
 - **`FUN_006201d0` (right_skill, 56 bytes)**: the same shape as `FUN_00620190`
   with string 0x64a, tail-calling `FUN_00643960` (the right skill, list +0xc;
-  names.tsv:123). d2d reads the same, cited from the decompile, no oracle run (`components/rules/pets.hpp:289`); same note on
+  names.tsv:123). d2d reads the same, cited from the decompile, no oracle run (`components/rules/pets.cpp:33`); same note on
   the fatal path.
 - **`FUN_00644140` (skill_record, 10 bytes)**: a skill entry -> the dword at
   its +0, or 0 for a null entry. `tools/emu/cast_mana.py:86` hooks it as "the
@@ -199,7 +202,7 @@ register arguments are partly dropped), so argument order is a reading.
   (the item / stat bonuses) is added. Negative -> 0, then capped at
   `FUN_00611830(0)` (a level at or past it returns that value). d2d reads the same, cited from the decompile, no oracle run,
   with the use: `components/game/skill_text.hpp:467` (flag 1 vs 0 = item
-  levels), `components/rules/monsters.hpp:469`; the cap is not modelled in
+  levels), `components/rules/monsters.cpp:236`; the cap is not modelled in
   d2d's `skill_level` users (`grep -n FUN_006442a0 components/rules/monsters.hpp`),
   probably harmless (the cap's value was not read here).
 - **`FUN_0044dcc0` (is_expansion, 6 bytes)**: returns the dword `DAT_007a04f4`.
@@ -223,7 +226,7 @@ register arguments are partly dropped), so argument order is a reading.
   `FUN_004a7d00`, twice (`:181` / `:183` in the decompile), each result
   into `FUN_004a7340` (the chance-to-hit hover), then `FUN_004a7ae0`. d2d:
   not ported as a function; `rules::attack_line` computes the number only
-  for descatt 1, 2 and 5 (`components/rules/skills.hpp:707`); for descatt 3
+  for descatt 1, 2 and 5 (`components/rules/skills.cpp:281`); for descatt 3
   and 4, whose handlers are listed above, it leaves the rating 0. d2d draws no chance-to-hit hover (tooltips are
   listed as not done above). The 0x48 bound is
   loose (bugs.md 65). Which register holds which argument is read from d2d's
@@ -253,9 +256,9 @@ register arguments are partly dropped), so argument order is a reading.
   (0x72d7b0 - 0x72d768) / 4 = 18 of the descdam table at 0x72d768. Body: two
   arguments must be non-null and `FUN_004a89d0` must find a SkillDesc, then it
   forwards to `FUN_004ea010` (descdam 7, the weapon-damage handler), so
-  descdam 18 draws like 7 once its gate passes. Which skills use descdam 18
-  is a SkillDesc.txt question (not read here). d2d: not ported (listed under
-  "Not done: descdam 2..4, 6, 8..24" above). `0x72d7b0` is a data slot, not a
+  descdam 18 draws like 7 once its gate passes. Royal Strike is SkillDesc.txt's
+  only descdam 18 row. d2d: `rules::attack_line` takes 18 as 7
+  (`tools/emu/panel_damage.py` runs it). `0x72d7b0` is a data slot, not a
   function: nothing to trace there.
 
 ## Stat point buttons (FUN_004a7720 press, FUN_004a78c0 release)
@@ -462,7 +465,7 @@ drain / 100, at least 1; at 0 it returns 0 and `FUN_0057f090` walks
 d2d: `rules::stamina_drain` / `stamina_regen` (combat.hpp) from
 `World::stamina_frame`, each 40 ms frame; `draw_hud` (panels.cpp) with
 the poison frame, bars, run button and texts; the button's press /
-release in `Town::update`. The potion preview from `View::life_preview` /
+release in `ClientSession::update`. The potion preview from `View::life_preview` /
 `mana_preview` (`World::view`: what `rules::life_update_frame`, run
 each 40 ms frame by `World::life_update_frame`, last sent, plus the gear's
 regen);

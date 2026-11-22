@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the town/ files share: no part of the client's API.
+// What the session/ files share: no part of the client's API.
 #pragma once
 
 #include "session.hpp"

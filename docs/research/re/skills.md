@@ -286,6 +286,41 @@ lines (missile names aren't passed in). What it does:
   143, 38, 39). The table at 0x7325b0 is not the progressive table (likely
   aura / passive events).
 
+### Which hand a skill swings (FUN_00535bc0, traced 2026-11-21)
+`FUN_00535bc0(unit)` gives the weapon a skill's blow uses; the damage
+(`FUN_0057b420`, `FUN_0057b660`, `FUN_0057b7d0`), the to-hit
+(`FUN_0057d9b0`, `FUN_0057d3d0`), the ammo (`FUN_0056c3f0`, `FUN_0056c4e0`),
+Attack (`FUN_0056f070`), Double Throw (`FUN_005d88b0`) and Whirlwind's gap
+(`FUN_005d9320`) call it (game-calls.tsv). Its default is `FUN_0063c9b0`'s
+wielded item. Only a two-handed class (`FUN_006235a0`: a Barbarian, an
+Assassin, a Shadow) goes on, by the used skill's record byte `+0x168`, Skills.txt
+`weapsel` (every 1.14d row's matches, read from the loaded tables in `tools/emu`,
+`drlg.boot()`): Double Swing, Double Throw, Frenzy and the
+Assassin's claw skills Fists of Fire, Dragon Claw, Claws of Thunder,
+Blades of Ice 3; Whirlwind 2; Dragon Talon, Dragon Tail, Dragon Flight 4;
+every other row 0):
+- 0: the right-hand component's item (`d2d_inv_worn_by_component(inv, 5)`)
+  when it's a weapon (ItemTypes 0x2d), else the left hand's (6).
+- 1: the left hand's.
+- 2: the right hand's, unless the left holds a weapon and the skill
+  node's flags (`d2d_skill_get_flags`) have 0x2000: then the left's.
+- 3: by bit 8 of the unit's `+0x38` (with the sign fix-up of an `& 0x80000001`
+  test): clear, the right hand's; set, the left hand's. Frenzy's and Double
+  Swing's dos (`FUN_005d8e00`, `FUN_005d8470`) test the same bit to send the
+  set-bit blow at another target (`FUN_0056bd10`).
+- 4: no weapon (the kicks).
+The pick must be a usable weapon (0x2d, `FUN_0062a4e0`), else the default.
+`+0x38` is the sequence position (structs.tsv, units.md `FUN_00621260`), so 3
+alternates by row. The weapon's stats on the unit follow the hand:
+`FUN_00623c80` (called by the rate set-up `FUN_00623f50` as a mode starts, and by
+`FUN_0064b860`) turns the selected weapon's stat list on and the other's off
+(`FUN_00627910`, cited-core.md), and the blow's damage (`FUN_0057b420`) reads the
+unit's stats 21 / 22. d2d: `Fight::blow_fighter` takes the hand's fighter
+(`Hero::hand_combat`, each weapon alone) by `Skill::weapsel`, the left on
+Frenzy's and Double Swing's even events, where they also turn to another target
+(`test_two_hands_blow`). Not kept: weapsel 2's turn to the left on the node's
+flag 0x2000, set by what isn't traced.
+
 ### Kicks — Dragon Talon (srvstfunc 24 / srvdofunc 42)
 - Start (FUN_005d5970): in reach, the kick count = **calc1**
   (`lvl/6+1`); the first kick lands now, the rest on the following action
@@ -346,7 +381,7 @@ lines (missile names aren't passed in). What it does:
   moved to the new end (`FUN_00625310`: replaced, not kept at the longer),
   event 0xc is set for it (`FUN_005417d0`); with none, a list is made
   (`FUN_006251f0`, kind 2, owner the attacker), `FUN_0056e900` is its end
-  callback and state 0x15 goes on. d2d (`strike.cpp:511`): reads the same,
+  callback and state 0x15 goes on. d2d (`strike.cpp:537`): reads the same,
   cited from the decompile, no oracle run, on the
   special 90 %, the boss and Velocity tests, the 250 cap and the
   replacement. DISAGREES in the order: d2d tests boss / Velocity first and
@@ -707,7 +742,7 @@ stands: its start, srvstfunc 1 `FUN_0056ca40`, sets the animation's first
 frame, takes the state 0x26 branch (`FUN_005c8980`), checks a missile
 weapon's ammo (`FUN_0056c4e0`) and asks for no target; d2d
 `World::apply`'s `attack_spot`. A shift click first picks a monster beside
-the player (SearchEnemyXY, `FUN_00467660`; d2d `Town::shift_pick`). Not
+the player (SearchEnemyXY, `FUN_00467660`; d2d `ClientSession::shift_pick`). Not
 kept: another melee skill at a spot, and a joined game asks only the
 weapon (the host asks the rest).
 
@@ -782,7 +817,7 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
 - Joined game: the hand's select (C->S 0x3c) carries the entry's item as
   the host knows it, -1 for the character's own skill.
 - Local co-op: each player's hands and hotkeys keep their entries while
-  another player has the screen (`Town::hand_items`).
+  another player has the screen (`ClientSession::hand_items`).
 - Load: the save keeps skill ids only and a loaded game selects the
   character's own entry (SelectSkill(id, -1)), so a saved charged hand
   falls back.
@@ -1196,7 +1231,7 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
 - Record: +0xbc `summon` (MonStats row), +0xbe `pettype`, +0xc0 `petmax`
   (calc), +0xc4 sumskill1..5 with +0xd0 sumsk*calc, +0xe4 `sumumod`,
   +0xe6 `sumoverlay`. Do functions: 56 (FUN_005c5100, the golems), 57
-  (Iron Golem), 31 (FUN_005c4b00, Raise Skeleton / Skeletal Mage, from a
+  (Iron Golem, FUN_005c5250: below), 31 (FUN_005c4b00, Raise Skeleton / Skeletal Mage, from a
   corpse), 16 (FUN_005dc1e0, Valkyrie), 119 (FUN_005c7390, the Druid's
   wolves, bear, spirits), 114 (Raven), 15 (Decoy), 44 / 45 (the
   Assassin's traps), 49 (Shadow Warrior / Master).
@@ -1278,6 +1313,17 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   pets leaving the Blood Moor, Decoy, Shadow Warrior, the Druid's spirits
   and vines, Raven's hit count.
 
+- **Iron Golem** (start 20 and do 57 both run `FUN_005c32a0`): the unit
+  cast at (`FUN_00553540`) is an item (type 4) on the ground (mode 3) of a
+  metal base (`FUN_00629cc0`: Items bitfield1 & 2), identified (flag 0x10,
+  `FUN_006280a0`), its stats not linked to an owner (`FUN_00625820`), else
+  no start and no golem. `FUN_005c5250`: the golem (`FUN_0056d940`), the
+  item out of its room (`FUN_0061a270`), mode 4, then `FUN_005606b0`(the
+  golem, the item, forced, its type's body location) equips it, and only
+  then `FUN_005c50c0` puts the summon's stats on (`FUN_005c4470`, Summon
+  Resist after the item's absorbs). d2d: `Fight::golem_item_at` (the item
+  at the cast's subtile: the client sends the item's spot, not its id),
+  `Fight::summon`, `summon_one`.
 ### Traps (phase 5, part 4)
 - Do 45 (**FUN_005d6170** → **FUN_005d5e10**): the summon path —
   FUN_0056e620 (the pet slot), FUN_0056d940 at the target, FUN_005c49e0 /
@@ -1311,8 +1357,12 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   at the next (FUN_0056bd10) per call, calc2 as its damage % (0x5db6a0).
 - **Do 26** (FUN_005ca1b0, Chain Lightning): srvmissilea with calc1 hops
   (FUN_0064a710). Hit **12** (FUN_005aa730): with hops > 1, a new one from
-  the hit point at another unit within sHitPar1 (else aurarange) subtiles,
-  filter 0x88583, not the one just hit, a hop fewer.
+  the hit point at another unit within sHitPar1 (else aurarange, at least
+  1: 0x5aa7f0) subtiles, filter 0x88583, not the one just hit, a hop fewer.
+  The new one (FUN_0059fa30, flags 0x21) starts at the missile's x / y
+  (ESI, 0x5aa7a3) and is aimed at the picked unit's (EDI, 0x5aa855:
+  request +0x1c / +0x20). d2d: `Fight::skill_missile_hits` sets its
+  `Missile::to`; `tests/game/test_chain_lightning_hop.cpp`.
 - **Missile do 14** (FUN_005aef70, Grim Ward's grimwardsmall / medium /
   large): every Param1 frames (6; FUN_0064a3b0 the missile's age) it runs
   skill srvdofunc Param2 (30, the curse; FUN_0056d810 -> 0x7322b0) at the
@@ -1336,8 +1386,15 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   HitShift a frame, + Inferno x 3 %, FUN_0064b100).
 - **Do 24** (FUN_005c9ea0, Fire Wall): from the target point two
   srvmissilea makers out across the caster's line, srvmissileb on the
-  point. The maker (missile do **6**, FUN_005ae680) leaves SubMissile1
-  where it is each frame.
+  point (FUN_0059fa30 flags 0x21: maker 1 aims at the point plus
+  (-(caster y - point y), caster x - point x), maker 2 at the point minus
+  that, so the wall is square to the caster's line in subtiles). The
+  maker (missile do **6**, FUN_005ae680) leaves SubMissile1 at its own
+  subtile (FUN_0045adf0 / FUN_0045ae20) only on a frame its path entered
+  a new subtile: FUN_006505c0 reads path +0x34 & 8. Firestorm's (do
+  **23**, FUN_005af790) and Blaze's (FUN_005c9d90: under state 13 blaze,
+  the skill and level from the state's stats 0x15e / 0x15f, flags 0x21)
+  lay theirs on the same test, at the unit's subtile.
 - **Do 19** (FUN_005c8ca0, Inferno, Arctic Blast; st 11 FUN_005c8fa0
   checks the mana): a flame per call lasting calc1 frames (flags 0x8020).
 - Missile do **5** (FUN_005ae520: the flames of Fire Wall, Meteor, Blaze)
@@ -1395,15 +1452,43 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   byte +0xf (necromage1..4: poison, cold, fire, lightning).
 - Do 144 (**FUN_005ca910**, Hydra): three at the target, sumskills at
   level (HydraMissile, whose row 'hydra' carries the Hydra skill).
-- Do 58 (**FUN_005c56c0**, Revive): the corpse's monster rises with its
-  own stats (FUN_006538a0), brought down to the owner's level and life
-  when above it, then FUN_005c4470 (200 % life, Revive's speed and
+- The corpse tests (`tools/emu/corpse_tests.py`, `rules::raise_takes`,
+  `blast_takes`, `revive_takes`; d2d's `Fight::corpse_near` by the skill's
+  srvstfunc). Raise Skeleton / Skeletal Mage (st 15, LAB_005c3070) and
+  Corpse / Poison Explosion (st 17, LAB_005c31c0) refuse a corpse in a
+  town (FUN_0061ab00). Raise then needs FUN_00645510: a monster in mode
+  0xc, not hidden (FUN_0063a770), MonStats2 corpseSel (FUN_004638a0 bit 7)
+  and MonStats Velocity (+0x32) not 0; the explosions FUN_00645680, the
+  same without Velocity. Revive (st 21, LAB_005c3350 -> FUN_005c3300, no
+  town test): MonStats2 revive (bit 8), FUN_005541b0 (+0xc6 bit 0, or mode
+  0 / 0xc), FUN_00645510, then FUN_0056e2f0 -> FUN_005dd480 with 7: not an
+  imp (BaseId 0x1ec) in state 0x8f (attached), not in state 0x36
+  (uninterruptable), FUN_00623470 (MonStats2 mWL, not MonStats boss
+  +0xc & 0x40, switchai +0xe & 1), unit flag +0xc4 & 4 or FUN_005541b0,
+  monster data +0x16 & 0xa clear (a champion's 0xd: FUN_005a48c0 calls
+  FUN_005a0320, which sets 8 at 0x5a0375, then ORs 5 at 0x5a4905; a
+  unique's 9, FUN_005a4940), FUN_005b0da0 (1 for a 7).
+- Do 58 (**FUN_005c56c0**, Revive): the corpse's monster rises with a
+  life rolled at its own level (FUN_006538a0's range, its unit seed),
+  brought down with the level to the owner's when above it (MulDiv by
+  clvl / level, pet-ai.md), then FUN_005c4470 (200 % life, Revive's speed and
   damage %); the pet's time is calc2 frames. It is the corpse itself
   (FUN_00553540: the unit cast at) on its own MonStats think:
   FUN_005c55c0 sets its owner (FUN_0058f030) and its next think (event 2,
-  15 frames on) and swaps no AI (no FUN_005b0e00). d2d runs a stand-in
-  (`Fight::pets_turn`'s untraced branch): monster thinks don't take
-  monsters as targets yet.
+  15 frames on) and swaps no AI (no FUN_005b0e00); FUN_005dd330 points
+  its AI control's +0xc / +0x10 at the owner (0x5c561b) and FUN_005543b0
+  gives it alignment 2. So its driver's first step (FUN_005b0ff0,
+  `rules::leader_follow`) walks it back to a spot 0x13 about the owner
+  when over 0x14 off, and backs it off 0x13 when within 1. d2d runs that
+  step (`Fight::pets_turn`, `test_revive_follow`), then its own search
+  (alignment 2: FUN_005dd0b0 mode 5, `search_foe`), then a stand-in for
+  the think: its MonStats think isn't run for a pet yet. Being the same unit, it keeps every stat it was
+  made with (its level, damage, defence, to-hit, MonProp stats: an
+  expansion Nightmare or Hell corpse's are its area's level's) and its
+  unit seed, which the life roll steps. d2d: `Fight::summon_one` copies
+  the corpse's `stats`, `props` and `seed`. A MonStats Level of 0 stays 0
+  (`FUN_00573cb0` 0x573e18..0x573e70: MonLvl row 0, all 1s), in
+  `rules::monster_stats` too.
 - Do 15 (**FUN_005dc000**, Decoy): the owner's look (FUN_00621ce0), life =
   owner's max life x calc3 / 100 (FUN_00483360) before FUN_005c4470's calc1
   %; the owner's level (0x5dc144), then FUN_005c49e0's with the skill level
@@ -1518,8 +1603,13 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   (FUN_0056b7e0 from 0x005c98dd: the caster in EDX, x = y = 0) takes
   Skills.txt +0x50 (0x8783), so a monster behind a wall (0x200, mask 4)
   or in town isn't struck (`Fight::spot`, `filter_takes`). **55**
-  (FUN_005c4df0, Corpse Explosion): the corpse's max life (FUN_006538a0) x
-  calc1..calc2 %, half fire half physical, within aurarange / 2. **63**
+  (FUN_005c4df0, Corpse Explosion): the corpse's average life at its level
+  ((min + max) << 7 of FUN_006538a0's range) x calc1..calc2 %, each through
+  FUN_00483360 with the % as the value and the life as the times
+  (0x5c4f31, 0x5c4f57: over 0x10000 the life is cut to hundredths first),
+  rolled on the corpse's seed, cut above the caster's level; calc3 % of it
+  fire, the rest physical; the walk within (aurarange + 1) / 2, the
+  physical within aurarange / 2 (`tools/emu/corpse_explosion.py`). **63**
   (FUN_005c5e60, Poison Explosion): srvmissilea clouds on the corpse. **27**
   (FUN_005ca360, Teleport): to the point if it's open and not in town.
   It returns 0 on a refusal (no room, the level's Teleport 0, Teleport
@@ -1585,8 +1675,12 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   do 30's curses whose auratargetstate is 23 dimvision or 56 terror
   (FUN_005c3400); the other curses keep auralen.
 - Aura event functions (FUN_0056e740 -> table 0x7325b0 by auraeventfunc,
-  registered with FUN_005c0ad0; ECX the wearer, then the other unit, the
-  hit, skill, level):
+  registered with FUN_005c0ad0). The dispatcher FUN_005c0c30 (ECX game,
+  EDX event, stack unit / other / hit) calls each matching node's function
+  (+0x14) with ECX the game, EDX still the event id, and five stack
+  arguments: the unit that holds the list, the other unit, the hit record,
+  the node's +0xc and +0x10 (0x5c0c73..0x5c0c8e); each handler ends `ret
+  0x14`. For a skill, +0xc / +0x10 are the skill id and level:
   - **1** Chilling Armor (FUN_005cab40, hitbymissile): the missile's owner
     (FUN_00552fd0: unit +0x98 when +0xc8 bit 10), hostile (FUN_00554200),
     and the missile's row ReturnFire (flag bit 9, +5 & 2; checked against
@@ -1603,8 +1697,20 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   - **4** Iron Maiden (FUN_005c5f50) / **5** Life Tap (FUN_005c61e0): on
     the cursed unit, calc1 % of the damage back / as life to the attacker
     (Iron Maiden's calc2 / calc3 when the wearer is a player or hireling).
-    **Iron Maiden's function, read (FUN_005c5f50; cited, decompile and
-    disassembly, no oracle run).** This one is fastcall
+    **Life Tap's function (FUN_005c61e0; run, `tools/emu/life_tap.py`).**
+    FUN_0057c6c0 raises damagedinmelee / damagedbymissile on the struck
+    unit (0x57c7e8..0x57c7f3, through the dispatcher FUN_005c0c30 over the
+    unit's +0x90 nodes) once FUN_0057c1e0 has filled the hit, before its
+    life goes down (by the total at +0x4c, 0x57c852). The striker, any
+    player or monster that isn't dying (0x5c620a, FUN_005541b0), heals
+    MulDiv(+8, calc1, 100) (FUN_00483360, 0x5c62d7), 256ths: +8 is the
+    physical after resistance (+0x4c = +8 and the element fields,
+    0x57c3a5..0x57c3c7), so fire, cold, lightning, poison and magic heal
+    nothing. Its life (stat 6) and max
+    (FUN_00625d10) above 0, the sum held between 1 and the max. d2d:
+    `rules::life_tap_life`, `Fight::land` (the player, the merc, a pet).
+    **Iron Maiden's function (FUN_005c5f50; run, `tools/emu/iron_maiden.py`
+    for steps 1, 3 and 4).** This one is fastcall
     with ECX the *game* (FUN_00552f60 takes it as its first argument at
     0x5c6016, and 0x5c60fb reads game +0x6d, the difficulty), not the
     wearer; `ret 0x14` takes five stack arguments: A (the cursed wearer,
@@ -1642,14 +1748,107 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
        returns what fitted) and the rest is reduced by it; A is healed
        the rest, the owner whatever A could not take; overlay 0x97 (151,
        FUN_00621e40) plays on A and on the owner. Returns 1 from step 4 on.
-    d2d: reads the same, cited from the decompile, no oracle run, on the
-    reflected share and the calc pick for a monster
-    wearer (`Monster::reflect_pct`, calc1 of "ironmaiden", states.cpp:364;
-    ai.cpp:3073 as thorns) and for a player wearer's picked row
-    (tick.cpp:550); the wearer rule is "hireling" (FUN_0063ee90 classes
-    0x10f, 0x152, 0x167, 0x230, 0x231), not "any pet": a skeleton or a
-    golem is a monster, so calc1. Not ported: the leech tail for class 0x122,
-    and the reflected hit sent as a hit record (its flags and hit class; resistances not traced).
+    d2d: `rules::iron_maiden_fine` (steps 1, 3, 4: the percent pick, the
+    record's +8, 0x4021 and the class); a monster wearer's melee hit
+    (ai.cpp, `Monster::reflect_pct` = calc1, states.cpp) sends it back on
+    the monster as its own hit, its physical resisted there (res[0],
+    `resisted_fine`), the get-hit as Thorns' 0x4021. The wearer rule is
+    "hireling" (FUN_0063ee90 classes 0x10f, 0x152, 0x167, 0x230, 0x231), not
+    "any pet": a skeleton or a golem is a monster, so calc1. +8 is what the
+    struck unit's own events (its absorbs: Bone Armor, Energy Shield) and its
+    reduction left: FUN_0057c6c0 runs FUN_0057c1e0 (they're in there, 0x57c2fc)
+    before the striker's domeleedamage. d2d: a player's blow carries `reflect`
+    and `Fight::hurt_side` sends it back after `Fight::absorb`
+    (`test_iron_maiden`); a merc or pet has no absorbs, so theirs goes as the
+    hit lands. Not ported: the leech tail for class 0x122.
+  - **Item stats** use the same table (ItemStatCost itemevent1..2 /
+    itemeventfunc1..2, row +0x48 / +0x4c and +0x4a / +0x4e; event ids in
+    Events.txt order, 5 domeleedamage, 6 domissiledamage, 9 kill). When such
+    a stat changes, FUN_0055b800 takes the hooks off for a new value of 0
+    (FUN_005c0b50(2, key)); else, unless FUN_005c0be0(2, key) finds them,
+    it calls FUN_0056e740 with node +0xc = key, +0x10 = 0, owner kind (+4)
+    2 and key (+8), where key is the stat << 16 | its layer (0x55b897,
+    0x55b8b9). Each item handler below reads its value with
+    FUN_00625500(unit, key >> 16, key) and gives 0 for a value under 1
+    unless noted. "Wearer" is the first stack argument, "other" the second.
+    None of them is ported in d2d (only the item text names these stats).
+  - **8** item_howl (stat 112, FUN_005bfa10, domeleedamage /
+    domissiledamage): other must be a monster (type 1) and not champion or
+    unique (FUN_005a0180 mask 0xc); a roll FUN_00472210 (ECX wearer +0x20,
+    the seed; EDX 0x80) under the value runs FUN_005ddd00 (ECX game, EDX
+    wearer; other, 0x82, 0x14, 0x14), the Howl / Terror run (bugs.md 41)
+    (0x5bfa38..0x5bfa88).
+  - **10** item_attackertakeslightdamage (stat 128, FUN_005bf720,
+    damagedinmelee) / **11** (FUN_005bf7d0; no 1.14d ItemStatCost or
+    Skills.txt row names 11, and the 11 calls to FUN_0056e740,
+    0x55b897..0x5d929b, pass a number read from memory, no constant): when
+    other's +0xc4 bit 2 (& 4) is set,
+    a zeroed 0x70-byte hit record with result flags (+4) |= 0x4021, the
+    value << 8 as lightning (+0x1c; 11: fire, +0x10) and hit class (+0x60)
+    0x4d (11: 0x2d) goes from the wearer to other: FUN_0057c6c0(game,
+    wearer, other, 1, record), then FUN_0057cee0(game, wearer, other,
+    record).
+  - **12** (FUN_005bf880; no row names it either): the same with the value
+    << 8 as cold (+0x24), cold length (+0x30) 25, or 25 + 10 x (wearer's
+    level - other's level, stat 12) when the wearer's is higher, hit class
+    0x3d (0x5bf8d1..0x5bf947).
+  - **13** item_damagetomana (stat 114, FUN_005bfbb0, damagedinmelee /
+    damagedbymissile): a player wearer and a hit whose +0x4c is above 0;
+    with mana (stat 8) under max (FUN_00625d60), mana becomes
+    min(max, max(0, mana + FUN_00483360(hit +0x4c, value, 100))) and overlay
+    0x98 (152, stealmana) plays on the wearer.
+  - **14** item_freeze (stat 134, FUN_005bfc60, domeleedamage /
+    domissiledamage): chance = 5 x (4 x max(0, value - 1) - other's level +
+    10 + wearer's level), with 6 off the wearer's level and the whole / 3
+    (signed) when EDX (the event) is 6; held to 0..100. One LCG step of the
+    wearer's seed (+0x20: lo x 0x6ac690c5 + hi) % 100 under the chance gives
+    a freeze length (+0x34) of 25 + 2 x (chance - roll), held to 25..250, in
+    a zeroed record that only FUN_0057c6c0(game, wearer, other, 1, record)
+    takes (no FUN_0057cee0) (0x5bfc9b..0x5bfd75).
+  - **17** item_manaafterkill (stat 138, FUN_005c0130, kill): a player
+    wearer and a victim; with mana under max, mana becomes min(max,
+    max(0, mana + value x 256)); overlay 0x98. Any non-zero value counts.
+  - **18** item_healafterdemonkill (stat 139, FUN_005c0260, kill): a
+    demon victim (FUN_0063e940); with life (stat 6) under max
+    (FUN_00625d10), life becomes min(max, max(0, life + value x 256));
+    overlay 0x97 (151, steallife). Any wearer type.
+  - **19** item_slow (stat 150, FUN_005c0310, domeleedamage /
+    domissiledamage): the value is held to 50 against a player, a champion
+    or unique (FUN_005a0180 mask 0xc), a MonStats boss (FUN_0063e9f0(0,
+    other)) or a hireling (FUN_0063ee90); to 75 against a superunique (mask
+    2); to 90 against other monsters; other types give 0. It puts state 24
+    (slowed) on other with FUN_0056e970 {wearer, other, skill 0, level 1,
+    length 750, stat 67 velocitypercent = -value}, then sets stats 68
+    (attackrate) and 69 (other_animrate) to -value on that state's list
+    (FUN_006270b0) and refreshes other's pace (FUN_00623f50)
+    (0x5c0347..0x5c044f). A superunique carries +0x16 & 8 too (FUN_005a09e0 0x5a0b61 ->
+    FUN_005a0320 0x5a0375, before flag 2 at 0x5a4a99), so the 75 is
+    only for the flag 2 alone. A Clay Golem carries it (aura event 27
+    below); gear's on a player isn't in d2d.
+  - **20** item_skillonattack / onkill / onhit (stats 195, 196, 198;
+    FUN_005c0470; domeleeattack, domissileattack, kill, domeleedamage,
+    domissiledamage): the skill is the layer >> [0x744304]+0xc6c, the level
+    the layer & [0x744304]+0xc70, the value the chance. With no hit record,
+    or one whose hit flags (+0) have 0x20, one LCG step of the wearer's seed
+    % 100 under the chance casts it, if the skill has a row
+    (FUN_0045c4b0). A row with flag bit 29 (+7 & 0x20, mask 0x6ce27c; its
+    column was not traced) is cast only with an other, by other on itself:
+    FUN_005fdca0 (ECX other, EDX skill; level, other, 0) at 0x5c0529..0x5c0536.
+    Any other row is cast by the wearer: on other (FUN_005fdca0 ..., 1), or
+    with no other at the wearer's own spot (FUN_005fdd60(wearer, skill,
+    level, x, y, 1); x / y FUN_00648a00 / FUN_00648a10 of +0x2c)
+    (0x5c04c8..0x5c0584).
+  - **21** item_skillongethit (stat 201, FUN_005c05a0, damagedinmelee /
+    damagedbymissile): the same skill, level and chance from the key; a hit
+    record whose result flags (+4) have 4, and FUN_0045c3e0(wearer seed,
+    100) under the chance; the wearer casts it on other, or at its own spot
+    with no other, the last argument 0 (0x5c05f5..0x5c065a).
+  - The cast helpers, FUN_005fdca0 (ECX caster, EDX skill; level, target,
+    flag) and FUN_005fdd60 (ECX caster, EDX skill; level, x, y, flag): 0 for
+    no caster (or no target), when FUN_00554010 fails, or for a caster in
+    state 0x36; FUN_005fda80 settles the target, then they hand the skill,
+    level, target and flag to FUN_005717c0 / FUN_00571840 (net-packets.md:
+    0x99 skill on a unit, 0x9a skill at x, y) and return 1.
   - **22** Bone Armor (FUN_005c6370, absorbdamage): its pool stat
     (record +0x54) takes the hit's physical (+8); at 0 the state goes.
   - **24** Energy Shield (FUN_005ca6c0): calc1 % of each damage type of
@@ -1671,6 +1870,43 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
     d2d: `rules::absorb_blows` on each part's raw field (`cyclone_take`,
     then `elemental_fine`); V: `tools/emu/cyclone_armor.py`, 3000 records
     in `tests/cyclone_armor_cases.inc` (`test_cyclone_armor`).
+  - **27** Clay Golem (skill 75, FUN_005c6760, damagedinmelee): item_slow
+    (stat 150) as the golem holds it at layer 0, not the node's key; held to
+    50 against a player or a champion / unique (FUN_005a0180 mask 0xc), to
+    90 against other monsters; other types give 0. Then 19's state 24 with
+    the same descriptor and stats 68 / 69 (0x5c6796..0x5c6819): on the
+    striker of a landed melee hit (FUN_0057c6c0 event 1, 0x57c7a5..0x57c7f3),
+    for 0x2ee frames. The put takes no MonStats npc and no MonStats2 row
+    without isAtt (flags bit 9; 0x56e9cc..0x56ea08); a re-hit only moves the
+    expiry and sets 68 / 69 anew (0x56ea87). The golem's own blows slow
+    too: FUN_005c4470 (0x5c4686..0x5c46f2) hooks item_slow's ItemStatCost
+    events (19, domeleedamage / domissiledamage) on it (`rules::item_slow`
+    in `Fight::pet_strike`; V: `tools/emu/item_slow.py`).
+    d2d: `rules::clay_slow`,
+    `Fight::clay_slows`, `put_slow`; V: `tools/emu/clay_slow.py`
+    (`test_clay_slow --clay-slow`).
+  - **28** item_healafterkill (stat 86, FUN_005c01d0, kill): 18 without
+    the demon test.
+  - **29** item_restinpeace (stat 108, FUN_005c0770, kill): state 172
+    (restinpeace) on the victim (FUN_00639db0(other, 0xac, 1)); it reads no
+    value.
+  - **30** item_skillondeath / onlevelup (stats 197, 199; FUN_005c0670;
+    killed, levelup): 20's skill, level and roll, the skill only bounded
+    against the Skills table ([0x744304]+0xba0 rows of 0x23c), no hit or
+    row-bit test; the wearer casts it on other, or at its own spot with no
+    other, the last argument 0.
+  - **31** item_reanimate (stat 155, FUN_005c09e0, kill): other a monster
+    not champion or unique (mask 0xc); FUN_0045c3e0(wearer seed, 100) under
+    the value; from the wearer up the owner chain (FUN_0058f0d0) to the
+    first player, else 0. It hooks event 0xd on other directly
+    (FUN_005c0ad0, not through the table) with FUN_005c07a0, node +0xc =
+    the key's low 16 bits (the MonStats row to raise), +0x10 and key the
+    player's id (+0xc), owner kind 0 (0x5c0a5c..0x5c0a74). Where event 0xd
+    fires was not traced. FUN_005c07a0 (read in the decompile only) makes
+    that row at the corpse's spot (FUN_005b2f20(x, y, row, 1, -1, 0x4a)),
+    gives it the player as owner (FUN_0058f030), state 96 (revive) and 118
+    (corpse_noselect), an event 7 at frame +1500 (FUN_005417d0), and puts
+    state 173 on the corpse.
   d2d: `buff_events` (Foe::fired_by, damaged_by), `absorb` (Taken::physical
   / elemental).
 - Built: `self_cast` (all of the above), `start_state`, `state_of`,
@@ -1852,7 +2088,7 @@ and per-class base frames, not a table. What's stored:
 
 - **The formula.** `EFCR = FCR × 120 / (120 + FCR)` (integer truncated), the
   same diminishing return as `rules::effective_speed` in
-  `components/rules/combat.hpp:164`. Then
+  `components/rules/combat.cpp:103`. Then
 
   ```
   frames_shown = ceil(base_frames × 256 / (256 + floor(256 × EFCR / 100)))
@@ -1940,7 +2176,7 @@ Cited from the decompile (no oracle run); re-check with
   unit, flag 0x2000 at unit +0xc4: links it through unit +0xe0 into the list
   head FUN_00619f90 returns; asserts on a null unit). Callers:
   0045d705/19/2d, 0046df40, 004c2180 and the four skill functions below.
-  d2d: reads the same, cited from the decompile, no oracle run. `ai.hpp:413` and `ai.cpp:1570` cite the call for
+  d2d: reads the same, cited from the decompile, no oracle run. `ai.hpp:412` and `ai.cpp:1572` cite the call for
   state 0x76 / 0xc, and `FUN_00625a70`'s bit is cited by
   `tools/emu/freeze_rules.py:249`. d2d has no one function for the
   bounded set; each caller writes its flag.
@@ -1975,7 +2211,7 @@ Cited from the decompile (no oracle run); re-check with
   FUN_00627150 sets it in the list. Then stats 0x15e = skill, 0x15f = level
   and FUN_00639e30(unit, passivestate, 1). If the +0x80 state **is** on, the
   tail FUN_006256b0 -> FUN_006277e0 + FUN_00626cd0 removes the passivestate's
-  list. d2d: **agrees** with skills.hpp:765-774 and skills.md:674; this adds
+  list. d2d: **agrees** with skills.hpp:528-537 and skills.md:674; this adds
   the invalid-stat break, level 0 removing the list, and the removal while the
   aura state is on.
 - **FUN_0056de40**(unit in ECX) (37 bytes): refreshes that unit's passives,
@@ -2002,7 +2238,7 @@ Cited from the decompile (no oracle run); re-check with
   unit `+0x10 == 0x11` branch, after FUN_0053fdf0 and before the max life /
   mana / stamina stats are written back and state 0x36 is set then cleared;
   `tick.cpp:572` cites it) and FUN_0055b800. d2d: **not ported**: d2d
-  derives passives on read (`rules::passive_stats`, skills.hpp:765) and
+  derives passives on read (`rules::passive_stats`, skills.hpp:528) and
   does not replay this refresh; whether that differs in play is untested.
 - **FUN_00647110**(unit, skill) -> list entry or 0: 0 for a null unit, a
   skill outside `[0, +0xba0)` or a null record. Sets the passivestate on
@@ -2065,7 +2301,7 @@ Cited from the decompile (no oracle run); re-check with
   extra two are not confirmed from asm). Callers: Dragon Tail's kick
   start FUN_005d7090 and Bash's start FUN_005d7ea0, both just before the
   to-hit roll (FUN_0057ec10). d2d: **not ported** as such; the nearest is
-  the SIAS term (combat.hpp:68), which the kick/bash paths do not add.
+  the SIAS term (combat.hpp:62), which the kick/bash paths do not add.
   This function does not free the list (kind 4, no length):
   **unverified** whether anything removes it later; not claimed.
 - **FUN_004c7be0** (83 bytes) is the same body with line 0x9e5; callers
@@ -2083,6 +2319,33 @@ Cited from the decompile (no oracle run); re-check with
   `d2d_ai_castable(skill, level, 1, 0, 0)` instead. Both end in
   FUN_0056cda0(skill, level, 1). d2d: **not ported**; the 0x15e / 0x15f
   pair agrees with the passive refresh above (FUN_00646d60).
+- **An aura's pulse** (FUN_0056cda0 / FUN_0056ce70, on Skills.txt +4
+  flags 0x40 or 0x20): perdelay (+0x128, a calc) at the skill's level,
+  under 6 taken as 5, and unit event 8 (9 for FUN_0056ce70) armed at
+  `((frame - 1 + d) / d) * d + 1`, frame the game's +0xa8: the first frame
+  after now that is 1 more than a multiple of d. Event 8's handler
+  (FUN_0056fcb0, slot 8 of 0x6e2490) casts the aura (`d2d_ai_castable`)
+  and arms the next the same way, so every aura of one perdelay pulses on
+  the same frames however apart they began; the aura's start
+  (FUN_0056fc50) casts at once. FUN_0056cd50 is the same sum for the
+  states a pulse puts (FUN_005cf010 lasts it to the next pulse + 1). Every
+  1.14d aura's perdelay is 50; the Druid spirits' auras and the masteries
+  have none, so 5. d2d: `rules::aura_next_frame`, `Fight::aura_due`.
+- **An enemy aura's mana** (FUN_005cf3a0, do 66; FUN_005d0e90, do 82, the
+  same): the cost is FUN_00644b10 (Sanctuary's: mana 1, manashift 8, one
+  point; every other do 65 / 66 / 81 / 82 aura costs 0). The party's list
+  (the aurastate +0x80 with passivestat1..5, +0x98 / +0xa4, through
+  FUN_0056b740 -> FUN_005cedc0) is made for a non-player caster
+  (FUN_0044be50: the unit's type) or one with the mana; the targets' list
+  (auratargetstate +0x82 with aurastat1..6, +0x54 / +0x68) only when +0x82
+  is a state and the caster has the mana. The cost is paid (FUN_0056c110)
+  and nomanaregen (state 0x55) put on only when FUN_005cedc0 counted a
+  unit given the target state (+0x40 of the callback's record); otherwise
+  0x55 goes off. Sanctuary has no auratargetstate and no passivestats, so
+  its pulse never pays and never applies its aurastat1..3
+  (item_undeaddamage_percent, item_undead_tohit, skill_bypass_undead):
+  read, not run. Redemption's callback is FUN_005d0d70; the rest of do 66
+  share FUN_005cf2a0. d2d: `Fight::aura_pulse`.
 - **FUN_005a2d80** (124 bytes, no caller in game-calls.tsv, so reached
   through a table or pointer): reads stats 0x15 and 0x16; when 0x16 > 0
   and the unit's class id (+4) is not 0x10f, sets stat 0x15 = max(0, s15
@@ -2117,7 +2380,7 @@ Cited from the decompile (no oracle run); re-check with
   record's calc3 (+0x140) and then calls FUN_0056e520, so the temporary
   attackrate list of Bash is probably calc3 (the value register is not
   visible in the decompile: likely, not certain). d2d: skills.md
-  "Melee skills" and strike.cpp:455 **agree** on the roll, flags, ED
+  "Melee skills" and strike.cpp:481 **agree** on the roll, flags, ED
   and the aurastate list (FUN_006251f0 kind 4, FUN_0056e900 callback,
   FUN_005c6cc0); **not ported**: the town refusal and the attackrate list.
 - **FUN_0056e970** (`d2d_states_put_state`, 622 bytes; fastcall, ECX = a
@@ -2155,7 +2418,7 @@ Cited from the decompile (no oracle run); re-check with
   FUN_0057dbf0 applies it with SrcDam, record +0x1a5 (0x80 when 0;
   HitClass is the separate field at +0x134);
   returns 1 (also on a miss). d2d: **agrees** with skills.md "Dragon Tail"
-  and strike.cpp:415 on the kick at toht + stat 325 and the 0x80 default;
+  and strike.cpp:434 on the kick at toht + stat 325 and the 0x80 default;
   unlike Bash it has no town refusal. **Not ported**: the attackrate list.
 
 ### Skill record and skill-list accessors (work package 004c9460, cited)
@@ -2172,7 +2435,7 @@ Cited from the decompile (no oracle run); re-check with
   result to FUN_00483360 and FUN_00648690. The decompile shows a file and
   line (0x1ca, 0x330) beside the call; the function itself takes the id only
   (no assert in its body), so the pair is not its. The decompile drops the
-  fastcall registers, so what each call passes is inferred. d2d: **agrees**: `skills.hpp:723` returns
+  fastcall registers, so what each call passes is inferred. d2d: **agrees**: `skills.hpp:486` returns
   `params[code - 8]` for operand 8 (the table's Param1); the list has no
   separate Par1 reader for the two starts, which are not ported
   (`FUN_004c9b40`: cited only).
@@ -2185,7 +2448,7 @@ Cited from the decompile (no oracle run); re-check with
   of the 64-bit product by c sign-extended). The tests are signed, so a
   negative a or b passes its own bound, but the 32-bit branch needs both
   (a ≤ 0x100000 and b ≤ 0x10000); one over its bound takes the other paths. d2d: **agrees**,
-  `rules::mul_div` (`combat.hpp:261`) is the same branch for branch (its
+  `rules::mul_div` (`combat.cpp:164`) is the same branch for branch (its
   comment names FUN_00483360); callers in ai.cpp, strike.cpp and
   gamedata.hpp use it. The only wart is the 32-bit wrap (bugs.md #61).
 - **FUN_004833e0**(class in ECX) (36 bytes) -> the CharStats record
@@ -2656,10 +2919,10 @@ the 005dxxxx SkillAss range).
 ### Hit-recovery (FHR) and block-rate (FBR)
 
 Same shape as FCR / IAS: an effective rate on the stat, then the animation
-plays that much faster. Formula in `components/rules/combat.hpp:164`
+plays that much faster. Formula in `components/rules/combat.cpp:103`
 (`effective_speed`, cap 120): `E = 120 * v / (120 + v)`. Applied at
 `components/game/fight/` for kModeGH / kModeBL / kModeSC:
-`len = base_ms * 100 / (100 + E)`. Stats read at `combat.hpp:142` are 99
+`len = base_ms * 100 / (100 + E)`. Stats read at `combat.cpp:81` are 99
 (FHR), 102 (FBR), 105 (FCR).
 
 Base frames come from `animdata.d2` (loaded `gamedata_load.cpp:850`),
@@ -2763,8 +3026,8 @@ Cited from the decompile (no oracle run); re-check with
   (FUN_00648a00 / FUN_00648a10, `+0x10` / `+0x12`).
   Callers: FUN_0056d940, FUN_0056dbc0, FUN_0056e450, FUN_0056e780,
   FUN_0056ecb0 and others (game-calls.tsv). d2d: reads the same, cited from the
-  decompile, no oracle run (ai.cpp:2034, ai.cpp:2811, missiles.cpp:552 and
-  strike.cpp:889 cite it); d2d's `to_x` / `to_y` stand for the point.
+  decompile, no oracle run (ai.cpp:2036, ai.cpp:2813, missiles.cpp:552 and
+  strike.cpp:925 cite it); d2d's `to_x` / `to_y` stand for the point.
 - **Do 44** (FUN_005d6020, Blade Sentinel), read from the decompile: it
   needs the skill id in range of `[0x744304]+0xba0` and a non-null record;
   FUN_0056e620 non-negative; the caster's `+0xc4 |= 0x40`; FUN_0056d2c0's
@@ -2779,7 +3042,7 @@ Cited from the decompile (no oracle run); re-check with
 
 ## Keyboard assignment ownership and hotkey packet follow-up
 
-The keyboard picker wrote the display character's hotkeys, but Town::publish
+The keyboard picker wrote the display character's hotkeys, but ClientSession::publish
 then copied the World's stale header over them. The client now retains its
 binding array when applying gameplay state and updates the local save owner
 immediately when a binding changes, including clearing the former duplicate.

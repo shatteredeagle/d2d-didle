@@ -114,10 +114,10 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         // converted back by SDL_ConvertEventToRenderCoordinates on poll.
         float x = 0, y = 0;
         SDL_RenderCoordinatesToWindow(window.renderer, std::stof(args[1]), std::stof(args[2]), &x, &y);
-        // Motion + down + up land in the next frame's poll. One frame is
-        // enough: update_button and the slot picker both accept a press
-        // and release in the same frame. `down` or `up` pushes only that one,
-        // so a press can be held for frames (a player's click lasts several).
+        // Motion + down land in the next frame's poll, the up a frame later
+        // (a press ends the frame's poll: pointer_events.cpp).
+        // `down` or `up` pushes only that one, so a press can be held for
+        // frames (a player's click lasts several).
         if (*mods != SDL_KMOD_NONE) {
             if (click_queued() == 0 && !click_polled()) click_saved_mods() = SDL_GetModState();
             SDL_SetModState(SDL_Keymod(click_saved_mods() | *mods));

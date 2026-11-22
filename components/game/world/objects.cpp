@@ -85,6 +85,12 @@ auto World::blast(const Npc& object, float x, float y, int size, std::int64_t li
     return d2d::rules::object_blast(life, unit_level, dexterity, defense, object.seed);
 }
 
+auto World::chest_place(const Npc& object, int here, std::uint32_t now_ms, const Level* onto) -> d2d::rules::Placement {
+    return [this, &object, here, now_ms, onto](const d2d::rules::Drop& dropped, int) {
+        return fight.remote_monsters || loot.put(dropped, object.x, object.y, here, fight.spawning.game, now_ms, false, 0, onto);   // a joined game: the host drops them (S->C 0x9c)
+    };
+}
+
 auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {   // force (devctl): the shrine row / trap to play
         using namespace d2d::d2s;
         const auto& object = level->npcs[std::size_t(npc_index)];
@@ -104,13 +110,14 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             const auto treasure_class = d2d::rules::chest_tc(act, diff, here, alvl(low), alvl(high));
             std::vector<d2d::rules::Drop> drops;
             const auto opened = d2d::rules::open_container(object.operate_fn, object.object_id, object.locked, object.sparkle, fight.spawning.objects,
-                                                           [&](int forced) { return d2d::rules::chest_round(game_data->rules, treasure_class, object.seed, drops, forced); });
-            for (const auto& code : opened.extra) drops.push_back({ .code = code });
-            if (!fight.remote_monsters)              // a joined game: the host drops the chest's items (S->C 0x9c)
-                for (const auto& dropped : drops) loot.put(dropped, object.x, object.y, here, fight.spawning.game, now_ms);
+                                                           [&](int forced) { return d2d::rules::chest_round(game_data->rules, treasure_class, object.seed, drops, forced, chest_place(object, here, now_ms)); });
+            for (const auto& code : opened.extra) {
+                const d2d::rules::Drop extra{ .code = code };
+                if (fight.remote_monsters || loot.put(extra, object.x, object.y, here, fight.spawning.game, now_ms)) drops.push_back(extra);
+            }
             return std::pair{ opened, drops.size() };
         };
-        auto to_mode = [&](int mode) {               // FUN_00624690 and its footprint (FUN_00623830); its sound is the client's (Town::object_sounds)
+        auto to_mode = [&](int mode) {               // FUN_00624690 and its footprint (FUN_00623830); its sound is the client's (ClientSession::object_sounds)
             set_footprint(*level, object, object.collision >> mode & 1);
         };
         // Wirt's body (FUN_00583e70) drops the leg once and starts event 7.
@@ -259,9 +266,10 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             });
             const auto [low, high] = d2d::rules::kChestLevels[1];
             std::vector<d2d::rules::Drop> drops;
-            d2d::rules::chest_round(game_data->rules, d2d::rules::chest_tc(1, diff, here, alvl(low), alvl(high)), object.seed, drops, 4);
+            d2d::rules::chest_round(game_data->rules, d2d::rules::chest_tc(1, diff, here, alvl(low), alvl(high)), object.seed, drops, 4, chest_place(object, here, now_ms));
+            const auto rolled = drops.size();
             for (std::uint32_t gold = fight.spawning.quests.next() % 5 + 5; gold > 0; --gold) drops.push_back({ .code = "gld" });
-            for (const auto& dropped : drops) loot.put(dropped, object.x, object.y, here, fight.spawning.game, now_ms);
+            for (auto index = rolled; index < drops.size(); ++index) loot.put(drops[index], object.x, object.y, here, fight.spawning.game, now_ms);
             d2d::log::info("The Horadric Staff: chest {} opened ({} drops)", operate_id, drops.size());
             return;
         }
@@ -299,9 +307,10 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             }
             const auto [low, high] = d2d::rules::kChestLevels[1];
             std::vector<d2d::rules::Drop> drops;
-            d2d::rules::chest_round(game_data->rules, d2d::rules::chest_tc(1, diff, here, alvl(low), alvl(high)), object.seed, drops, 4);
+            d2d::rules::chest_round(game_data->rules, d2d::rules::chest_tc(1, diff, here, alvl(low), alvl(high)), object.seed, drops, 4, chest_place(object, here, now_ms));
+            const auto rolled = drops.size();
             for (std::uint32_t gold = fight.spawning.quests.next() % 5 + 5; gold > 0; --gold) drops.push_back({ .code = "gld" });
-            for (const auto& dropped : drops) loot.put(dropped, object.x, object.y, here, fight.spawning.game, now_ms);
+            for (auto index = rolled; index < drops.size(); ++index) loot.put(drops[index], object.x, object.y, here, fight.spawning.game, now_ms);
             d2d::log::info("The Tainted Sun: the altar, the sun's back ({} drops)", drops.size() + std::size_t(amulets));
             return;
         }
@@ -331,8 +340,8 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             const char* part = operate_id == d2d::rules::operate_fn::kKhalimHeart ? K::kHeartCode : operate_id == d2d::rules::operate_fn::kKhalimEye ? K::kEyeCode : K::kBrainCode;
             each_player([&](Player&) { if (!carries(part) && !carries(K::kWillCode)) drops.push_back({ .code = part }); });
             const auto [low, high] = d2d::rules::kChestLevels[std::size_t(std::clamp(act(), 0, 2))];
-            d2d::rules::chest_round(game_data->rules, d2d::rules::chest_tc(act(), diff, here, alvl(low), alvl(high)), object.seed, drops, 4);
             for (const auto& dropped : drops) loot.put(dropped, object.x, object.y, here, fight.spawning.game, now_ms);
+            d2d::rules::chest_round(game_data->rules, d2d::rules::chest_tc(act(), diff, here, alvl(low), alvl(high)), object.seed, drops, 4, chest_place(object, here, now_ms));
             d2d::log::info("Khalim's Will: chest {} opened ({} drops)", operate_id, drops.size());
             return;
         }
@@ -544,12 +553,13 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             std::vector<int> rooms;
             for (const auto& [room_level, room] : near_rooms(*game_data, *level, actor->player.x, actor->player.y))
                 if (room_level == level) rooms.push_back(room);
+            fight.restamp();                                         // the lists as they stand now (FUN_0064c2c0 re-files a unit as it changes rooms)
             std::vector<d2d::rules::RoomUnit> units;
             for (const auto& monster : fight.monsters) {
                 const auto& kind = game_data->monsters.types[std::size_t(monster.type)];
                 units.push_back({ room_of(*level, monster.unit.x, monster.unit.y),
                                   monster.alive() && monster.align == 0 && (monster.mode == "NU" || monster.mode == "WL") && kind.can_walk && kind.height != 0 &&
-                                      !kind.boss_column && !kind.prime_evil && monster.boss == d2d::rules::Boss::none });
+                                      !kind.boss_column && !kind.prime_evil && monster.boss == d2d::rules::Boss::none, monster.unit.room_stamp });
             }
             int best = -1, best_distance = 0xffff;
             const int player_x = int(std::floor(actor->player.x * 5)), player_y = int(std::floor(actor->player.y * 5));
@@ -658,16 +668,29 @@ auto World::object_item(const cmd::ObjectItem& given, std::uint32_t now_ms) -> v
         // (0x46b100 in the table at 0x7129d8) plays the jingle with the orifice
         // (object 152) near its player.
         music_cue_near("music_quest_horadric", object.x, object.y);
+        // The same S->C 0x89 {3} to every player (FUN_00545760 at 0x59de02): the light show.
+        each_player([&](Player& player) { player.events.push_back(ev::UniqueEvent{ 3 }); });
         d2d::log::info("The Horadric Staff: placed in the orifice");
     }
 
-// Rooms laid again (relevel) stamp every door as its preset left it; the
-// doors used since go back to their mode's footprint.
-// ponytail: every frame, a few doors; on relevel only if it shows.
+// Rooms laid again (relevel) stamp every door and object as its preset left
+// it; the doors and the shrines / chests used since go back to their mode's
+// footprint.
+// Only after a relevel of this level (Level::lays moved on).
 auto World::reopen_doors() -> void {
+        if (std::exchange(doors_laid, std::pair{ level, level->lays }) == std::pair{ level, level->lays }) return;
         for (const auto& [key, door] : doors)
             if (key.first == level && std::size_t(key.second) < level->npcs.size())
                 set_footprint(*level, level->npcs[std::size_t(key.second)], level->npcs[std::size_t(key.second)].collision >> door.mode & 1);
+        // The used shrines and chests (World::operated) too: relevel stamps
+        // the preset mode's footprint, and tick_level re-stamps one only when
+        // its mode changes, so one already OP / ON is put back here.
+        for (const auto& [key, when_ms] : operated) {
+            const auto npc_index = std::size_t(key.second);
+            if (key.first != level || npc_index >= level->npcs.size() || npc_index >= npc_states.size() || npc_states[npc_index].mode.empty()) continue;
+            const auto& npc = level->npcs[npc_index];
+            set_footprint(*level, npc, npc.collision >> mode_index(npc_states[npc_index].mode) & 1);
+        }
     }
 
 auto World::set_door_mode(int npc_index, int mode, std::uint32_t now_ms) -> void {
@@ -684,12 +707,15 @@ auto World::set_door_mode(int npc_index, int mode, std::uint32_t now_ms) -> void
 // 0x58223c); FUN_00581490 takes a door still in mode 1 to mode 2 (ON), its
 // footprint ON's (HasCollision2). The time is object_op_ticks', as the
 // chests' tick: the sooner of that event and the client's OP counter's end.
-// ponytail: on this level's tick only; one left mid-OP goes ON when it's back in view.
+// An event comes only while the game runs the door's room (one near a
+// player: Fight::near_players, as the monsters'); one due while it wasn't
+// comes as it's run again. A level no player is on
+// runs no rooms.
 auto World::slime_doors_on(std::uint32_t now_ms) -> void {
         for (const auto& [key, state] : doors) {
             if (key.first != level || state.mode != 1 || std::size_t(key.second) >= level->npcs.size()) continue;
             const auto& door = level->npcs[std::size_t(key.second)];
-            if (door.operate_fn != d2d::rules::operate_fn::kSlimeDoor) continue;
+            if (door.operate_fn != d2d::rules::operate_fn::kSlimeDoor || !fight.near_players(door.x, door.y)) continue;
             const int on_ticks = object_op_ticks(door);
             if (on_ticks < 0) continue;
             const std::uint32_t on_ms = state.when + std::uint32_t(on_ticks) * kTickMs;
@@ -736,47 +762,100 @@ auto World::explode(int npc_index, std::uint32_t now_ms) -> void {
         using namespace d2d::d2s;
         const auto& barrel = level->npcs[std::size_t(npc_index)];
         operated[{ level, npc_index }] = now_ms;
-        // FUN_00584240: a physical blast (FUN_005dfa00 type 0) on each live
-        // unit within 3 subtiles: every player, their merc and pets, then
-        // the monsters.
-        // ponytail: in that order, not the rooms' unit lists (the seed's
-        // draws go by those); a monster's, pet's and the merc's life in whole
-        // points (Monster::hit_points), not the game's 256ths.
+        // FUN_00584240 walks the barrel's own room's unit list (room +0x74, next
+        // +0xe8; room stamps, rules::room_order), the barrel itself skipped: a
+        // player not dead (mode 0x11) or a monster (the mercs and pets too) not
+        // in DD (0xc) within 3 subtiles takes a physical blast (FUN_005dfa00
+        // type 0) on the barrel's seed, life in 256ths; an exploding barrel
+        // (class 0xb) still in mode 0 under 3 off (FUN_006416d0) goes off there
+        // and then (FUN_00584330), the walk going on after it.
+        // ponytail: the other barrels list last (objects keep no room stamp); game.exe's walk puts
+        // an object group's barrel, made after the room's preset monsters, ahead of them.
         auto nearby = [&](float x, float y, float subtiles) { return std::hypot(x - barrel.x, y - barrel.y) * 5 <= subtiles; };
+        const int room = room_of(*level, barrel.x, barrel.y);
+        const auto in_room = [&](float x, float y) { return level->rooms.empty() || room_of(*level, x, y) == room; };
+        enum class Kind { player, merc, pet, monster, other_barrel };
+        struct Listed { Kind kind; Player* player = nullptr; Fight::Pet* pet = nullptr; std::size_t index = 0; };
+        fight.restamp();                                             // the lists as they stand now (FUN_0064c2c0 re-files a unit as it changes rooms)
+        std::vector<Listed> listed;
+        std::vector<d2d::rules::RoomUnit> order;
+        const auto add = [&](Listed entry, float x, float y, std::uint32_t stamp) {
+            if (!in_room(x, y)) return;
+            listed.push_back(entry);
+            order.push_back({ 0, true, stamp });
+        };
         each_player([&](Player& player) {
-            const auto& fighter = player.player_combat;
-            if (nearby(player.player.x, player.player.y, 3) && player.character.stats.values[kLife] > 0) {
+            add({ Kind::player, &player }, player.player.x, player.player.y, player.player.room_stamp);
+            if (player.merc) add({ Kind::merc, &player }, player.merc->unit.x, player.merc->unit.y, player.merc->unit.room_stamp);
+            for (auto& pet : player.pets)
+                if (pet.where == level) add({ Kind::pet, &player, &pet }, pet.monster.unit.x, pet.monster.unit.y, pet.monster.unit.room_stamp);
+        });
+        if (fight.mon_level == level)
+            for (std::size_t k = 0; k < fight.monsters.size(); ++k)
+                add({ Kind::monster, nullptr, nullptr, k }, fight.monsters[k].unit.x, fight.monsters[k].unit.y, fight.monsters[k].unit.room_stamp);
+        for (std::size_t k = 0; k < level->npcs.size(); ++k)
+            if (int(k) != npc_index && level->npcs[k].object_id == d2d::rules::object_ids::kExplodingBarrel)
+                add({ Kind::other_barrel, nullptr, nullptr, k }, level->npcs[k].x, level->npcs[k].y, 0);
+        const std::vector<int> one_room{ 0 };
+        for (const int listed_at : d2d::rules::room_order(order, one_room)) {
+            const auto& entry = listed[std::size_t(listed_at)];
+            switch (entry.kind) {
+            case Kind::player: {
+                auto& player = *entry.player;
+                const auto& fighter = player.player_combat;
+                if (!nearby(player.player.x, player.player.y, 3) || player.character.stats.values[kLife] <= 0) break;
                 take_blast(player.character.stats.values[kLife], d2d::rules::blast_taken(blast(barrel, player.player.x, player.player.y, 2, player.character.stats.values[kLife], int(player.character.stats.get(kLevel)),
                                                                                         int(player.character.stats.get(kDex) + player.psum[kDex]), fighter.defense),
                                                                                   fighter.dr_flat, fighter.dr_pct));
                 player.struck_by = { 2, barrel.object_id };
+                break;
             }
-            if (player.merc && nearby(player.merc->unit.x, player.merc->unit.y, 3) && player.merc->hit_points > 0) {
+            case Kind::merc: {
+                auto& player = *entry.player;
+                auto& merc = *player.merc;
+                if (!nearby(merc.unit.x, merc.unit.y, 3) || merc.mode == "DD" || merc.hit_points <= 0) break;
+                Player* const was = actor;
+                act_as(player);
                 const auto merc_fighter = fight.merc_fighter();
                 const int dexterity = player.merc_st.dex + int(fight.merc_gear().sum[std::size_t(kDex)]);
-                player.merc->hit_points -= d2d::rules::blast_taken(blast(barrel, player.merc->unit.x, player.merc->unit.y, 2, std::int64_t(player.merc->hit_points) << 8, player.merc_st.level, dexterity, merc_fighter.defense),
-                                                           merc_fighter.dr_flat, merc_fighter.dr_pct) >> 8;
+                const int taken = d2d::rules::blast_taken(blast(barrel, merc.unit.x, merc.unit.y, 2, merc.life_fine(), player.merc_st.level, dexterity, merc_fighter.defense),
+                                                          merc_fighter.dr_flat, merc_fighter.dr_pct);
+                std::int64_t life = merc.life_fine();
+                take_blast(life, taken);                                 // under one point is dead, as the player's
+                merc.set_life_fine(int(life));
+                act_as(*was);
+                break;
             }
-            for (auto& pet : player.pets) {
-                if (pet.where != level || !pet.monster.alive() || !nearby(pet.monster.unit.x, pet.monster.unit.y, 3)) continue;
+            case Kind::pet: {
+                auto& pet = *entry.pet;
+                if (!pet.monster.alive() || pet.monster.mode == "DD" || !nearby(pet.monster.unit.x, pet.monster.unit.y, 3)) break;
+                Player* const was = actor;
+                act_as(*entry.player);
                 const auto target = pet.monster.target(*game_data);
                 const int damage = d2d::rules::blast_taken(blast(barrel, pet.monster.unit.x, pet.monster.unit.y, game_data->monsters.types[std::size_t(pet.monster.type)].size,
-                                                                 std::int64_t(pet.monster.hit_points) << 8, pet.monster.stats.level, 0, pet.monster.stats.armor_class), 0, target.res[0]);
-                fight.pet_hurt(pet, damage >> 8, now_ms);
+                                                                 pet.monster.life_fine(), pet.monster.stats.level, 0, pet.monster.stats.armor_class), 0, target.res[0]);
+                fight.pet_hurt(pet, damage >> 8, now_ms, 0, false, damage & 0xff);
+                act_as(*was);
+                break;
             }
-        });
-        if (fight.mon_level == level)
-            for (std::size_t k = 0; k < fight.monsters.size(); ++k) {
-                auto& monster = fight.monsters[k];
-                if (!monster.alive() || !nearby(monster.unit.x, monster.unit.y, 3)) continue;
+            case Kind::monster: {
+                auto& monster = fight.monsters[entry.index];
+                if (!monster.alive() || monster.mode == "DD" || !nearby(monster.unit.x, monster.unit.y, 3)) break;
                 const auto target = monster.target(*game_data);
                 const int damage = d2d::rules::blast_taken(blast(barrel, monster.unit.x, monster.unit.y, game_data->monsters.types[std::size_t(monster.type)].size,
-                                                                 std::int64_t(monster.hit_points) << 8, monster.stats.level, 0, monster.stats.armor_class), 0, target.res[0]);
-                if (hurt(*game_data, monster, damage >> 8, now_ms)) fight.killed(k, now_ms);
+                                                                 monster.life_fine(), monster.stats.level, 0, monster.stats.armor_class), 0, target.res[0]);
+                if (hurt(*game_data, monster, damage >> 8, now_ms, damage & 0xff)) fight.killed(entry.index, now_ms);
+                break;
             }
-        for (std::size_t k = 0; k < level->npcs.size(); ++k)          // the next barrels along (class 11, still NU)
-            if (const auto& other = level->npcs[k]; other.object_id == d2d::rules::object_ids::kExplodingBarrel && !other.preoperated && !operated.contains({ level, int(k) }) && std::hypot(other.x - barrel.x, other.y - barrel.y) * 5 < 3)
-                explode(int(k), now_ms);
+            case Kind::other_barrel: {
+                const auto& other = level->npcs[entry.index];
+                const int apart = d2d::rules::unit_range(int(std::floor(other.x * 5)) - int(std::floor(barrel.x * 5)), int(std::floor(other.y * 5)) - int(std::floor(barrel.y * 5)),
+                                                         barrel.size_x, other.size_x);
+                if (!other.preoperated && !operated.contains({ level, int(entry.index) }) && apart < 3) explode(int(entry.index), now_ms);
+                break;
+            }
+            }
+        }
         set_footprint(*level, barrel, barrel.collision >> 1 & 1);
         d2d::log::info("barrel {} exploded", npc_index);
     }
@@ -800,6 +879,19 @@ auto World::spring_traps(std::uint32_t now_ms) -> void {
         }
     }
 
+// The trap monster acts once and is gone, so its shot goes straight
+// from the chest at the target its monster search picks: missile
+// level 1 / 4 / 8 by difficulty; a row with a Skill (chainlightning)
+// carries that skill's damage, the others their own columns.
+// trapfirebolt bursts into its fireexplode as any missile does (its
+// ExplosionMissile, missiles_update). Its first think is two frames
+// after FUN_00582420 makes it; only a searched target within aip1
+// (Trap-Missile 25 / 30 / 32 by difficulty; Trap-Poison / Trap-Nova
+// 20) gets the act. Trap 1's chainlightning doesn't hop: its hops
+// (missile data +0x28) are set only through FUN_0064a710, which the
+// mode's missile path (FUN_005a6d50, FUN_0056ecb0, FUN_0059fa30)
+// never calls, so hit function 12 (FUN_005aa730: hops over 1) finds
+// none.
 auto World::spring_trap(int trap, float x, float y, int alvl, std::uint32_t now_ms, int undead) -> void {
         cues.cue("object_trap_trigger", now_ms, x, y);
         const int diff = std::clamp(actor->character.header.active_difficulty(), 0, 2);

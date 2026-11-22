@@ -214,7 +214,7 @@ std::vector<Monster> spawn_monsters(const GameData& game_data, std::span<const d
         for (std::size_t layer = 0; layer < 16; ++layer)
             if (look[layer] < type_info.parts[layer].size()) monster.npc.comp[layer] = type_info.parts[layer][look[layer]];
         const auto gear = spawn_gear(game_data, spawn.gear, difficulty);
-        if (!boss && !spawn.gear.empty()) wear_gear(monster.stats, gear);
+        if (!boss && !spawn.gear.empty()) { wear_gear(monster.stats, gear); wear_gear_stats(monster, gear); }
         if (boss) make_boss(game_data, monster, spawn.boss, spawn.mods, spawn.super, spawn.name_seed, difficulty, rng, players, spawn.gear.empty() ? nullptr : &gear);
         else if (auto act_boss = d2d::rules::act_boss(spawn.type, type_info.base)) {   // FUN_005b1cf0: flag 8, no unique stats
             monster.boss = d2d::rules::Boss::unique;
@@ -276,6 +276,61 @@ int mode_end_event(const GameData& game_data, const Monster& monster, std::strin
     return frame + int(game_data.npc_timing(monster.npc, mode).length_ms() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, mode)) / 40) + 1;
 }
 
+namespace {
+
+constexpr std::array<std::string_view, 16> kMonModes{ "DT", "NU", "WL", "GH", "A1", "A2", "BL", "SC", "S1", "S2", "S3", "S4", "DD", "KB", "SQ", "RN" };
+
+int mon_mode(std::string_view mode) {
+    const auto found = std::ranges::find(kMonModes, mode);
+    return found == kMonModes.end() ? 1 : int(found - kMonModes.begin());
+}
+
+int anim_speed(const GameData& game_data, const Monster& monster, std::string_view mode) {
+    const auto& anim = game_data.npc_timing(monster.npc, mode);
+    return int(anim.speed ? anim.speed : anim.cof_speed ? anim.cof_speed : 256);
+}
+
+bool npc_row(const GameData& game_data, const Monster& monster) {
+    return monster.type >= 0 && std::size_t(monster.type) < game_data.mon_is_npc.size() && game_data.mon_is_npc[std::size_t(monster.type)];
+}
+
+}  // namespace
+
+int mode_rate(const GameData& game_data, const Monster& monster, std::string_view mode) {
+    const auto* skill = game_data.skills.get(monster.skill);
+    const bool known = monster.type >= 0 && std::size_t(monster.type) < game_data.monsters.types.size();
+    d2d::rules::ModeRateIn rate_in{ .mode = mon_mode(mode), .low_class = monster.type >= 0 && monster.type < 0x19a, .npc = npc_row(game_data, monster),
+                               .use_attack_rate = skill && skill->use_attack_rate, .speed = anim_speed(game_data, monster, mode),
+                               .velocity_pct = monster.walk_pct, .fhr = monster.props.fhr, .fcr = monster.props.fcr, .ias = monster.props.ias,
+                               .attack_rate = 100 + monster.attack_pct + monster.aura_rate, .other_rate = 100 + monster.anim_pct };
+    if (known) rate_in.base = { game_data.monsters.types[std::size_t(monster.type)].walk_base, game_data.monsters.types[std::size_t(monster.type)].run_base };
+    return d2d::rules::monster_mode_rate(rate_in);
+}
+
+// ponytail: FUN_006214a0 also makes SQ (and S1..S4 for a class at or above 0x19a) a moving mode when the unit's
+// skill instance has flags & 1 and not 0x1000 (FUN_006446a0: set by do-funcs such as DiabRun's, 0x5cd498); d2d
+// keeps no skill instance flags, so those play at their attack / other rate.
+bool own_rate_mode(const GameData& game_data, const Monster& monster, std::string_view mode) {
+    const int index = mon_mode(mode);
+    const bool skill_mode = index >= 8 && index <= 11;
+    return index == 0 || index == 2 || index == 6 || index == 12 || index == 13 || index == 15
+        || (skill_mode && monster.type >= 0 && monster.type < 0x19a && !npc_row(game_data, monster));
+}
+
+int chill_pct(const GameData& game_data, const Monster& monster) {
+    if (monster.type < 0 || std::size_t(monster.type) >= game_data.monsters.types.size()) return 0;
+    return game_data.monsters.types[std::size_t(monster.type)].diff[std::size_t(std::clamp(monster.difficulty, 0, 2))].cold_effect;
+}
+
+int anim_rate_pct(const GameData& game_data, const Monster& monster, std::string_view mode) {
+    if (mode != "GH" && own_rate_mode(game_data, monster, mode)) {
+        const int speed = anim_speed(game_data, monster, mode), rate = std::max(mode_rate(game_data, monster, mode), 1);
+        return int((std::int64_t(rate) * 100 + speed - 1) / speed) - 100;
+    }
+    const auto* skill = game_data.skills.get(monster.skill);
+    return anim_rate_pct(monster, mode, skill && skill->use_attack_rate);
+}
+
 std::vector<UnitState> npc_start(const Level& level) {
     std::vector<UnitState> out;
     for (const auto& npc : level.npcs) out.push_back({ .x = Fine(npc.x), .y = Fine(npc.y), .shape = npc.shape });
@@ -294,6 +349,8 @@ int facing16(int dir64) {
 
 }  // namespace
 
+// World files the states its rooms grow in a frame; npc_patrol files the
+// rest the first time it meets them.
 void file_first_think(UnitState& state, std::uint32_t now_ms) {
     constexpr std::uint32_t kFrameMs = 40;
     state.filed = true;
@@ -733,7 +790,7 @@ Search search_target(const GameData& game_data, const Level& level, Monster& mon
             if (room_level == &level) rooms.push_back(near_room);
         std::vector<d2d::rules::RoomUnit> units;
         units.reserve(foes.size());
-        for (const auto& foe : foes) units.push_back({ room_of(level, foe.x, foe.y), true });
+        for (const auto& foe : foes) units.push_back({ room_of(level, foe.x, foe.y), true, foe.room_stamp });
         const auto near_of = d2d::rules::room_order(units, rooms);
         std::vector<d2d::rules::NearFoe> nears;
         nears.reserve(near_of.size());
@@ -842,6 +899,23 @@ void charge_swing(const GameData& game_data, Monster& monster, const Foe& foe, i
 // heals its level in life; then it casts MonTeleport (0xb8) at the spot
 // (FUN_005dead0 command 4) and true. No heal under state 0x34
 // (Prevent Monster Heal), its roll still drawn.
+// FUN_0054dc40 with no unit: 20 tries, each rand(width) then rand(height) on
+// the room's seed (+0x6c) inside the room's subtiles less its first row and
+// column, the first where FUN_005b2f20 places the type at radius -1.
+std::optional<std::pair<int, int>> room_free_spot(const GameData& game_data, const Level& level, const Crowd& crowd, Spawning::LevelState* rooms_in_play,
+                                                  int type, int room) {
+    const auto rect = room < 0 ? std::nullopt : level_room(level, std::size_t(room));
+    if (!rect || !rooms_in_play || std::size_t(room) >= rooms_in_play->room_seeds.size()) return std::nullopt;
+    const int left = rect->x * 5 + 1, top = rect->y * 5 + 1, width = (rect->x + rect->width) * 5 - left, height = (rect->y + rect->height) * 5 - top;
+    for (int tries = 0; tries < 20; ++tries) {
+        auto& room_seed = rooms_in_play->room_seeds[std::size_t(room)];
+        const int try_x = room_seed(width) + left, try_y = room_seed(height) + top;
+        int at_x = 0, at_y = 0;
+        if (spawn_spot(game_data, level, crowd, rooms_in_play, type, try_x, try_y, -1, room, at_x, at_y)) return std::pair{ at_x, at_y };
+    }
+    return std::nullopt;
+}
+
 bool teleport_mod(const GameData& game_data, const Level& level, Monster& monster, int distance, const Crowd& crowd, Spawning::LevelState* rooms_in_play, std::uint32_t now_ms) {
     if ((monster.boss != d2d::rules::Boss::unique && monster.boss != d2d::rules::Boss::superunique) || !std::ranges::contains(monster.mods, d2d::rules::umod::teleport)
         || monster.seed.next() % 100 >= 40) return false;
@@ -851,28 +925,27 @@ bool teleport_mod(const GameData& game_data, const Level& level, Monster& monste
     if (!low && (melee || distance >= 10)) return false;
     if (monster.seed(100) >= 15) return false;
     const int teleport = skill_id(game_data, "MonTeleport");
-    const int room = room_of(level, monster.unit.x, monster.unit.y);
-    const auto rect = room < 0 ? std::nullopt : level_room(level, std::size_t(room));
-    if (teleport < 0 || !rect || !rooms_in_play || std::size_t(room) >= rooms_in_play->room_seeds.size()) return false;
-    const int left = rect->x * 5 + 1, top = rect->y * 5 + 1, width = (rect->x + rect->width) * 5 - left, height = (rect->y + rect->height) * 5 - top;
-    for (int tries = 0; tries < 20; ++tries) {
-        auto& room_seed = rooms_in_play->room_seeds[std::size_t(room)];
-        const int try_x = room_seed(width) + left, try_y = room_seed(height) + top;
-        int at_x = 0, at_y = 0;
-        if (!spawn_spot(game_data, level, crowd, rooms_in_play, monster.type, try_x, try_y, -1, room, at_x, at_y)) continue;
-        if (low && monster.seed(100) < 25 && now_ms >= monster.no_heal_until) heal(monster, monster.stats.level);
-        monster.skill = teleport;
-        monster.skill_sound = teleport;
-        monster.skill_x = at_x; monster.skill_y = at_y; monster.at_point = true;
-        monster.unit.walking = false;
-        set_mode(game_data, monster, "S1", now_ms);                              // MonTeleport's monanim
-        monster.struck = false;
-        return true;
-    }
-    return false;
+    if (teleport < 0) return false;
+    const auto spot = room_free_spot(game_data, level, crowd, rooms_in_play, monster.type, room_of(level, monster.unit.x, monster.unit.y));
+    if (!spot) return false;
+    if (low && monster.seed(100) < 25 && now_ms >= monster.no_heal_until) heal(monster, monster.stats.level);
+    monster.skill = teleport;
+    monster.skill_sound = teleport;
+    monster.skill_x = spot->first; monster.skill_y = spot->second; monster.at_point = true;
+    monster.unit.walking = false;
+    set_mode(game_data, monster, "S1", now_ms);                              // MonTeleport's monanim
+    monster.struck = false;
+    return true;
 }
 
 }  // namespace
+
+// The AI search's pick (search_target, FUN_005dd7f0) as a foe index: a pet that runs its own monster's search (a
+// revived monster: alignment 2, mode 5).
+int search_foe(const GameData& game_data, const Level& level, Monster& monster, std::span<Foe> foes, const Crowd& crowd) {
+    const auto found = search_target(game_data, level, monster, foes, nullptr, crowd);
+    return found.target ? int(found.target - foes.data()) : -1;
+}
 
 auto ThinkCtx::idle(int frames) -> void {                           // FUN_005de080
     if (monster.mode != "NU") set_mode(game_data, monster, "NU", now_ms);
@@ -952,7 +1025,7 @@ const AiRow* ai_row(std::string_view ai_name) {
 // and first step are open.
 bool think(const GameData& game_data, const Level& level, Monster& monster, std::span<Foe> foes, d2d::rules::Rng& rng, std::uint32_t now_ms,
            int walk, int run, const Crowd& crowd, std::span<Monster> pack, AreaSeen* seen, const OpenDoor* open_door, std::vector<Monster>* born,
-           Spawning::LevelState* rooms_in_play, int players_counted) {
+           Spawning::LevelState* rooms_in_play, int players_counted, const Spawning* spawning) {
     auto& unit = monster.unit;
     const auto& type_info = game_data.monsters.types[std::size_t(monster.type)];
     const auto& per_difficulty = type_info.diff[std::size_t(monster.difficulty)];
@@ -973,7 +1046,7 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
     const auto self = pack.empty() ? pack.size() : std::size_t(&monster - pack.data());
     const int frame = int(now_ms / 40);
     ThinkCtx ctx{ game_data, level, monster, type_info, per_difficulty, foes, pack, crowd, rooms_in_play, now_ms, rng, has_run, frame, self, unit, input,
-                  x, y, target, best, targeted, target_x, target_y, dx, dy, act, second, corpse, kin, aid, imp_found, lay_x, lay_y, wisp_finds };
+                  x, y, target, best, targeted, target_x, target_y, dx, dy, act, second, corpse, kin, aid, imp_found, lay_x, lay_y, wisp_finds, spawning };
     // A move runs to its end (move_frame), then it thinks: a walk or run's
     // end does so at once (FUN_005a8030: DAT_0073c6d0 flags WL and RN),
     // whatever think is pending (that one still comes).
@@ -998,6 +1071,33 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
     // (FUN_00648eb0: what its last path's steps met, on_door), its door
     // (OpenDoor) operated, it stands 5.
     if (type_info.open_doors && on_door(level, unit, type_info.velocity != 0) && open_door && *open_door && (*open_door)(monster, now_ms)) { ctx.idle(5); return true; }
+    // Then FUN_005b0ff0: a unique's minion (its AI control's +0xc the leader, FUN_005a0c00 -> FUN_005dd330)
+    // over 0x14 from its leader (FUN_005dc380, its own size off) walks to a spot 0x13 about it (FUN_005df530 on
+    // its seed) on path type 7 with 0x28 steps (FUN_005de190(7, 0, 0x28)), before any search or think; the
+    // leader gone or dead, or itself without WL, and it never does again.
+    // ponytail: d2d's leader is its group's spawn index, which a pack grown since (births, trap risers) can
+    // shift: a leader that isn't a boss is taken as not known, not as gone; a minion without one (the act 4
+    // seal bosses', act 3's Blade fetishes: leader -1) doesn't follow. FUN_005dd330's other units (a revived
+    // monster's owner, item_reanimate's FUN_005c07a0, Taunt's taunter) aren't monsters with that leader here.
+    if (monster.boss == d2d::rules::Boss::minion && !monster.leader_lost && monster.leader >= 0 && std::size_t(monster.leader) < pack.size()
+        && &pack[std::size_t(monster.leader)] != &monster && pack[std::size_t(monster.leader)].boss != d2d::rules::Boss::none
+        && pack[std::size_t(monster.leader)].boss != d2d::rules::Boss::minion) {
+        const auto& lead = pack[std::size_t(monster.leader)];
+        const int lead_x = subtile(lead.unit.x), lead_y = subtile(lead.unit.y), own_x = subtile(unit.x), own_y = subtile(unit.y);
+        const int gap = d2d::rules::near_distance(lead_x - own_x, lead_y - own_y, type_info.size);
+        const auto step = d2d::rules::leader_follow(0, 1, type_info.can_walk, true, !lead.alive(), gap, false);
+        if (step.cleared) monster.leader_lost = true;
+        if (step.walk) {
+            const auto [spot_x, spot_y] = d2d::rules::spot_about(monster.seed, lead_x, lead_y, 0x13);
+            unit.goal_x = (float(spot_x) + 0.5f) / 5; unit.goal_y = (float(spot_y) + 0.5f) / 5;
+            monster.next_path_type = 7;
+            ctx.set_off(false, nullptr, false, 0x28);
+        }
+        if (step.acted) return true;
+    }
+    // ReanimatedHorde's think (FUN_005e1540) first puts the unit flags 0xe back
+    // (|= 0xe at 0x5e156c), whatever it then does: its rise (Monster::rising) is over.
+    if (type_info.ai_name == "ReanimatedHorde") monster.rising = false;
     x = subtile(unit.x); y = subtile(unit.y);
     const auto searched = search_target(game_data, level, monster, foes, seen, crowd);
     target = searched.target; best = searched.best; nearest = searched.nearest;
@@ -1093,6 +1193,7 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
     // young come out on spawnx / spawny off (FUN_005fd350 tests crownest's only).
     input.frame = frame; input.state2 = &monster.ai_state2;
     input.spot_free = nest_spot_free(game_data, level, crowd, monster.type, x, y, false);
+    input.room_spot = [&] { return room_free_spot(game_data, level, crowd, rooms_in_play, monster.type, room_of(level, monster.unit.x, monster.unit.y)); };   // Baal's teleport
     input.home_dist = d2d::rules::ai_distance(subtile(monster.home_x) - x, subtile(monster.home_y) - y);
     input.off_x = target_x - x; input.off_y = target_y - y;
     int pace = 0;
@@ -1583,7 +1684,8 @@ void countess_firewall(const GameData& game_data, const Monster& monster, std::u
 
 bool monster_update(const GameData& game_data, const Level& level, Monster& monster, std::span<Foe> foes, d2d::rules::Rng& rng,
                     std::uint32_t now_ms, float elapsed, const Crowd& crowd, std::vector<Missile>& missiles, std::span<Monster> pack,
-                    std::vector<Monster>* born, AreaSeen* seen, const OpenDoor* open_door, Spawning::LevelState* rooms_in_play, int players_counted) {
+                    std::vector<Monster>* born, AreaSeen* seen, const OpenDoor* open_door, Spawning::LevelState* rooms_in_play, int players_counted,
+                    const Spawning* spawning) {
     auto& unit = monster.unit;
     // Its foe: the one its last think's mode or move was set against
     // (FUN_005ddf90 / FUN_005dead0 / FUN_005deb60 put the target in the mode
@@ -1595,6 +1697,12 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
     if (monster.chase >= 0 && std::size_t(monster.chase) < foes.size() && foes[std::size_t(monster.chase)].alive) pick = &foes[std::size_t(monster.chase)];
     Foe& foe = *pick;
     const auto& type_info = game_data.monsters.types[std::size_t(monster.type)];
+    // Its walk % this frame (the chill, its think's pace, Spider Lay's -100 % and the rest; FUN_00623f50 0x62414e:
+    // at least 25), before any mode's early return: a moving mode's rate reads it (mode_rate), the walk below too.
+    const int walk_chill = now_ms < monster.chill_until ? chill_pct(game_data, monster) : 0;
+    const int walk_pace = monster.move_pct - (now_ms < monster.laid_until ? 100 : 0);
+    const int walk_pct = std::max(kMonsterVelocityPct + monster.speed_pct + monster.boss_speed + walk_pace + walk_chill, 25);
+    monster.walk_pct = walk_pct;
     // Its think event comes due mid-mode too (FUN_005b1740 reads no mode) and
     // its act replaces the mode (FUN_005a7c20 stops none), but not under
     // state 0x36 (FUN_005a7c20's error 0x753) or frozen (FUN_005a7f80 drops
@@ -1722,7 +1830,10 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
         }
         const auto& par = run_skill->par;
         const int lvl = skill_level(game_data, monster, monster.skill);
-        const std::uint32_t frame_ms = std::max<std::uint32_t>(game_data.npc_timing(monster.npc, "RN").ms_per_frame() * 100 / std::uint32_t(100 + monster.anim_pct), 1);
+        // A sequence skill (seq_diablorun): game.exe plays it in SQ (mode 14) at the SQ rate, not the run's.
+        // ponytail: the do-func sets the skill instance's flags to 1 (FUN_005cd380, 0x5cd498), which makes a later
+        // FUN_00623f50 rate it as a moving mode (walk base x walk %); d2d keeps the SQ rate throughout.
+        const std::uint32_t frame_ms = std::max<std::uint32_t>(game_data.npc_timing(monster.npc, "RN").ms_per_frame() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, "SQ")), 1);
         const int frames = int((now_ms - monster.diab_run_ms) / frame_ms);
         const auto contact = [&] {
             if (!foe.alive || d2d::rules::unit_distance(subtile(foe.x) - subtile(unit.x), subtile(foe.y) - subtile(unit.y), type_info.size, foe.size) > type_info.melee_rng + 1) return;
@@ -1796,6 +1907,7 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
             if (taken.hit) struck.struck_by(type_info.hit_class);
             if (taken.hit) monprop_hit(monster, struck, false);         // a melee blow: MonProp knock / crush, as the strike's
             struck.melee_by.push_back(monster.id);
+            if (taken.hit) struck.landed_by.push_back(monster.id);
         }
         monster.seq_frame = (*seq)[std::size_t(rows) % seq->size()].frame;
         monster.seq_mode = (*seq)[std::size_t(rows) % seq->size()].mode;
@@ -1961,6 +2073,7 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
                         if (taken.hit) { foe.knocked_from = std::pair{ unit.x, unit.y }; foe.struck_by(type_info.hit_class); monprop_hit(monster, foe, false); }
                         d2d::log::info("{} lands its leap attack ({})", monster.npc.name, taken.hit ? "hit" : "missed");
                         foe.melee_by.push_back(monster.id);
+                        if (taken.hit) foe.landed_by.push_back(monster.id);
                     }
                     monster.seq_once = true;
                 }
@@ -2567,10 +2680,30 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
                 if (taken.hit && monster.mana_hi > 0) foe.mana_burn += d2d::rules::mana_burn_fine(monster.mana_lo, monster.mana_hi, rng);   // Mana Burn: 256ths, 256 times the points
                 if (taken.hit) cursed_hit(game_data, monster, foes, foe);
                 foe.melee_by.push_back(monster.id);
+                if (taken.hit) foe.landed_by.push_back(monster.id);
                 if (taken.damage > 0) foe.damaged_by.push_back(monster.id);
                 const auto& res = type_info.diff[std::size_t(monster.difficulty)].res;
-                const int thorns = foe.fighter.thorns + d2d::rules::resisted(foe.fighter.thorns_light, res[3]) + taken.damage * foe.fighter.thorns_pct / 100
-                                 + taken.damage * monster.reflect_pct / 100;  // Iron Maiden
+                // Iron Maiden (FUN_005c5f50, rules::iron_maiden_fine) as the hit lands: its own record back, the
+                // physical resisted on the monster (FUN_0057c1e0, res[0]), with Thorns' 0x4021 (below). It is the
+                // striker's domeleedamage event, which FUN_0057c6c0 raises after FUN_0057c1e0 has run the struck
+                // unit's own events (its absorbs: Bone Armor, Energy Shield, 0x57c2fc) and its reduction, so +8
+                // is what they left. A player's absorbs come off as its blows resolve: its blow carries `reflect`
+                // and Fight::hurt_side sends it back then; a merc or pet has none, so it goes now.
+                const bool absorbs_later = !foe.pet && !foe.of;
+                if (const auto* maiden = monster.curse.skill >= 0 ? game_data.skills.get(monster.curse.skill) : nullptr; taken.hit && maiden && maiden->auratarget == "ironmaiden" && absorbs_later) {
+                    if (!foe.blows.empty()) foe.blows.back().reflect = true;
+                } else if (taken.hit && maiden && maiden->auratarget == "ironmaiden") {
+                    const int physical = taken.raw >= 0 ? d2d::rules::reduce_fine_signed(taken.raw, foe.fighter.dr_pct, foe.fighter.dr_flat) : taken.physical << 8;
+                    if (const auto back = d2d::rules::iron_maiden_fine(true, false, false, physical, monster.reflect_pct, 0, 0)) {
+                        const int fine = d2d::rules::resisted_fine(*back, std::max(monster.target(game_data).res[0], -100));
+                        const bool out_of_gh = monster.mode != "GH";
+                        if (hurt(game_data, monster, fine >> 8, now_ms, fine & 255, maiden->hit_class)) return true;
+                        // The record is ResultFlags 0x4001 | 0x20 (0x4021, as Thorns'): FUN_0057cee0's 0x4000
+                        // branch raises event 4 (FUN_005a43a0) whatever the damage, 0 included.
+                        if (out_of_gh) monster.struck_event = true;
+                    }
+                }
+                const int thorns = foe.fighter.thorns + d2d::rules::resisted(foe.fighter.thorns_light, res[3]) + taken.damage * foe.fighter.thorns_pct / 100;
                 if (taken.hit && thorns > 0) {
                     // Thorns' record carries 0x4021 (FUN_005bf670): FUN_0057cee0 raises event 4
                     // (FUN_005a43a0) for 0x4000, and hook 4 tests the mode it was struck in.
@@ -2601,15 +2734,12 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
     // think's pace, Spider Lay's -100 % and the rest; the walk % is their
     // sum, at least 25 (FUN_00623f50, 0x62414e): laid (-100 %), it
     // creeps at that floor in game.exe too.
-    const int chill = now_ms < monster.chill_until ? type_info.diff[std::size_t(monster.difficulty)].cold_effect : 0;
-    const int pace = monster.move_pct - (now_ms < monster.laid_until ? 100 : 0);
-    const int walk_pct = std::max(kMonsterVelocityPct + monster.speed_pct + monster.boss_speed + pace + chill, 25);
     const int walk = path_velocity(type_info.velocity, walk_pct);
     // A moving mode's path velocity is MonStats Velocity (FUN_00621360,
     // +0x32) x the walk %, RN too (FUN_00623f50, 0x6241a9); Run only comes
     // in through an AI's pace (Run x 100 / Velocity - 100) or a charge.
     const int run = walk;
-    if (think(game_data, level, monster, foes, rng, now_ms, walk, run, crowd, pack, seen, open_door, born, rooms_in_play, players_counted)) return false;
+    if (think(game_data, level, monster, foes, rng, now_ms, walk, run, crowd, pack, seen, open_door, born, rooms_in_play, players_counted, spawning)) return false;
     // AI Idle (MonAI row 1: the cow, chickens, rats, birds, the doors and
     // barricades; search type 0, no target looked for): FUN_005b0cd0 stands
     // 200 frames when it's in a room (FUN_00620bb0), and that's all.
@@ -2797,11 +2927,11 @@ void cursed_hit(const GameData& game_data, Monster& monster, std::span<Foe> foes
             near_foe.cursed = { 66, curse_level };
 }
 
+// rules::ai_swappable (FUN_005dd480): a champion is refused too (+0x16 & 0xa, its 0xd).
 bool swaps_ai(const GameData& game_data, const Monster& monster) {
-    const auto& type_info = game_data.monsters.types[std::size_t(monster.type)];
-    using d2d::rules::Boss;
-    return !monster.uninterruptable() && type_info.can_walk && !type_info.boss_column && type_info.switch_ai && !(type_info.base == 0x1ec && monster.riding)
-        && (monster.targetable() || !monster.alive()) && monster.boss != Boss::unique && monster.boss != Boss::superunique;
+    const d2d::rules::CorpseState unit{ .mode = monster.alive() ? 1 : 0xc, .flags = d2d::rules::monster_data_flags(monster.boss), .targetable = monster.targetable(),
+                                        .uninterruptable = monster.uninterruptable(), .attached = monster.riding };
+    return d2d::rules::ai_swappable(game_data.monsters.types[std::size_t(monster.type)], unit);
 }
 
 void ai_toggle(const GameData& game_data, Monster& monster, int special) {
@@ -2826,11 +2956,66 @@ d2d::rules::GearSum spawn_gear(const GameData& game_data, std::span<const d2d::r
 void wear_gear(d2d::rules::MonStats& stats, const d2d::rules::GearSum& gear) {
     // FUN_0057b420 reads the unit's stats whatever the mode, so a two-handed
     // weapon's damage stands in for every mode's (A1 / A2 / S1).
-    // ponytail: the items' other stats (resistances, life, to-hit, their
-    // elements) don't reach a made monster yet.
+    // The items' other stats are wear_gear_stats'.
     for (auto [low, high] : { std::pair{ &stats.a1_min, &stats.a1_max }, std::pair{ &stats.a2_min, &stats.a2_max }, std::pair{ &stats.s1_min, &stats.s1_max } })
         std::tie(*low, *high) = d2d::rules::gear_damage(gear, *low, *high);
     stats.armor_class += int(gear.defense + gear.sum[d2d::d2s::kArmorClass]);
+}
+
+// What a monster's gear adds to its max life on a base of `base_fine`: maxhp
+// (7, whole points) and item_maxhp_percent (76) of the base, as a merc's.
+int gear_life_fine(const d2d::rules::GearSum& gear, int base_fine) {
+    return int(gear.sum[d2d::d2s::kMaxLife]) * 256 + d2d::rules::mul_div(base_fine, int(gear.sum[d2d::d2s::kMaxLifePercent]), 100);
+}
+
+int boss_life_fine(int life, std::initializer_list<int> pcts, const d2d::rules::GearSum* gear) {
+    for (const int pct : pcts) {
+        if (pct == 0) continue;                                        // FUN_005a0d20 runs only for these mods
+        const int whole = gear ? life + gear_life_fine(*gear, life) : life;
+        life = int(std::uint32_t(whole) + std::uint32_t(d2d::rules::mul_div(whole, pct, 100)));
+    }
+    return life;
+}
+
+// The unit's stats are its base list's plus its items' (FUN_00625480 over the
+// lists), so each item stat reaches what reads it: the resistances (36 damage,
+// 37 magic, 39 / 41 / 43 / 45 the elements) into target(); max life (7, whole
+// points) and its percent (76) of the base (gear_life_fine; a boss's scaling
+// counted it already, make_boss); the attack rating (19) and its percent
+// (119) on each mode's; fire, lightning, cold and magic damage (48..56) on
+// every blow as a boss's enchants are (FUN_0057b7d0 reads the unit's
+// stats), the cold's length too; poison (57..59) as its own poison stats.
+void wear_gear_stats(Monster& monster, const d2d::rules::GearSum& gear) {
+    using namespace d2d::d2s;
+    const auto& sum = gear.sum;
+    auto& stats = monster.stats;
+    const std::array<int, 6> res_stats{ kDamageResist, kMagicResist, kFireResist, kLightningResist, kColdResist, kPoisonResist };
+    for (std::size_t k = 0; k < res_stats.size(); ++k) monster.gear_res[k] += int(sum[std::size_t(res_stats[k])]);
+    const int base_fine = monster.max_life_fine();
+    const int extra_fine = gear_life_fine(gear, base_fine);
+    if (extra_fine != 0) {
+        const int max_fine = std::max(base_fine + extra_fine, 256);
+        const int life_fine = std::max(monster.life_fine() + extra_fine, 1);
+        stats.hit_points = (max_fine + 255) >> 8;
+        monster.max_life_frac = stats.hit_points * 256 - max_fine;
+        monster.set_life_fine(std::min(life_fine, max_fine));
+    }
+    for (int* to_hit : { &stats.to_hit, &stats.to_hit2, &stats.to_hit_s1 })
+        *to_hit += int(sum[kToHit]) + *to_hit * int(sum[kToHitPercent]) / 100;
+    const std::array<std::pair<int, int>, 5> element_stats{ { { kFireMinDamage, kFireMaxDamage }, { kLightningMinDamage, kLightningMaxDamage },
+                                                              { kColdMinDamage, kColdMaxDamage }, { 0, 0 }, { kMagicMinDamage, kMagicMaxDamage } } };
+    for (std::size_t type = 0; type < element_stats.size(); ++type) {
+        const auto [low_stat, high_stat] = element_stats[type];
+        if (low_stat == 0) continue;
+        const int low = int(sum[std::size_t(low_stat)]), high = int(sum[std::size_t(high_stat)]);
+        if (low == 0 && high == 0) continue;
+        auto& enchant = stats.enchants[type];
+        enchant = enchant ? std::pair{ enchant->first + low, enchant->second + high } : std::pair{ low, high };
+    }
+    stats.enchant_len += int(sum[kColdLength]);
+    stats.poison_min += int(sum[kPoisonMinDamage]);
+    stats.poison_max += int(sum[kPoisonMaxDamage]);
+    stats.poison_len += int(sum[kPoisonLength]);
 }
 
 void poison_hit(const GameData& game_data, Monster& monster, int difficulty, bool unique) {
@@ -2856,9 +3041,10 @@ void make_boss(const GameData& game_data, Monster& monster, d2d::rules::Boss kin
     monster.super = super;
     monster.name_seed = name_seed;
     // FUN_005a0d20 scales max life in 256ths, first for hpmultiply and then for the champion kind.
-    int life = monster.stats.hit_points * 256;
-    life = int(std::uint32_t(life) + std::uint32_t(d2d::rules::mul_div(life, boss.hp_pct, 100)));
-    life = int(std::uint32_t(life) + std::uint32_t(d2d::rules::mul_div(life, boss.life_after_pct, 100)));
+    // It reads the unit's whole max life (FUN_00625d10: its gear's too, made with it in FUN_00573cb0)
+    // and writes that scaled as the base stat 7, the gear's list still adding on top
+    // (wear_gear_stats): a boss's item life counts in each scaling and again after.
+    int life = boss_life_fine(monster.stats.hit_points * 256, { boss.hp_pct, boss.life_after_pct }, gear);
     monster.lifeless = life <= 0;                                       // as make_monster's
     monster.set_life_fine(std::max(life, 256));
     monster.stats.hit_points = monster.hit_points;
@@ -2910,6 +3096,7 @@ void make_boss(const GameData& game_data, Monster& monster, d2d::rules::Boss kin
             if (const auto found = format.find(placeholder); found != std::string::npos) format.replace(found, placeholder.size(), value);
         monster.npc.name = std::move(format);
     }
+    if (gear) wear_gear_stats(monster, *gear);
 }
 
 int soak(Monster& monster, int physical, int damage) {
@@ -2920,11 +3107,12 @@ int soak(Monster& monster, int physical, int damage) {
     return damage - absorbed;
 }
 
-bool hurt(const GameData& game_data, Monster& monster, int damage, std::uint32_t now_ms, int fraction, int hit_class, bool marked) {
+bool hurt(const GameData& game_data, Monster& monster, int damage, std::uint32_t now_ms, int fraction, int hit_class, bool marked, int crush) {
     if (!monster.targetable() || (damage <= 0 && fraction <= 0 && !monster.lifeless)) return false;
     // This blow's own size in 256ths, for its get-hit, before the carried
-    // part of a point joins it.
-    const std::int64_t blow_fine = (std::int64_t(std::max(damage, 0)) << 8) + std::max(fraction, 0);
+    // part of a point joins it: the record's total (+0x4c), which a Crushing
+    // Blow's life is not in (FUN_0057c1e0 sums it before the strike events).
+    const std::int64_t blow_fine = std::max<std::int64_t>((std::int64_t(std::max(damage, 0)) << 8) + std::max(fraction, 0) - std::max(crush, 0), 0);
     // Life is in 256ths in game.exe (0057c852): carry the part of a point,
     // and a life under one point after a hit is dead (0057c865).
     monster.life_frac += std::max(fraction, 0);
@@ -2943,6 +3131,12 @@ bool hurt(const GameData& game_data, Monster& monster, int damage, std::uint32_t
                  && game_data.monsters.types[std::size_t(monster.type)].can_get_hit))
         set_mode(game_data, monster, "GH", now_ms);
     return !monster.alive();
+}
+
+bool blow_hurt(const GameData& game_data, Monster& monster, const d2d::rules::Blow& blow, std::uint32_t now_ms) {
+    // Bone Armor's pool takes the record's fine physical (FUN_005c6370 on +8).
+    const int taken = soak(monster, blow.phys_fine, (blow.damage << 8) + blow.frac);
+    return hurt(game_data, monster, taken >> 8, now_ms, taken & 255, blow.hit_class, blow.elemental || blow.deadly, blow.crush_fine);
 }
 
 void heal(Monster& monster, int points) {

@@ -330,9 +330,10 @@ network flush.
 | `FUN_00571840` | 0x9a skill at x, y | 0x14 | skill id, skill level, x, y, a byte |
 | `FUN_005718c0` | 0x9e unit stat set | 0x14 | unit GUID, stat id (asserts ≤ 0xfe), value |
 | `FUN_00571960` | 0xa1 unit stat delta | 0x18 | unit GUID, stat id (asserts ≤ 0xfe), old value, new value — queued only when old != new |
-| `FUN_00571aa0` | 0xa3 progressive-skill overlay | 0x28 | wArg1/wArg2/byParam, source unit type+GUID, target unit type+GUID (or -1 with no target), dwParam1/dwParam2 |
-| `FUN_00571a10` | 0xab health update | 0x14 | unit type, unit GUID, hp % 128 |
-| `FUN_00571b70` | 0xa5 force-stop skill | 0x14 | unit type, unit GUID, skill id; also clears `STATE_skill_move` on the unit immediately (`D2Common::DATATBLS::ItemStats::SetState`), not only when the queued packet is later sent |
+| `FUN_00571aa0` | 0xa3 a skill's effect | 0x28 | ECX source unit, EDX target unit (null allowed), five stack words (`ret 0x14`): +8 u8 a4, +0xa u16 a0 (the Skills.txt row), +0xc u16 a1 (the skill level the do function was given, at `FUN_005c8080`; 1 at `FUN_005d2a10`), +0x10 source type, +0x14 source id, +0x18 target type, +0x1c target id (−1 with no target; the type stays 0), +0x20 u32 a2, +0x24 u32 a3. Line 0x2ea. Callers: `FUN_005c8080` (srvdofunc 123, Volcano; a2, a3 are the two words `FUN_0056d2c0` fills, a4 `FUN_0045c390`), `FUN_005c8520` (States.txt srvactivefunc 146, Armageddon), `FUN_005ca4d0` (srvdofunc 29, Thunder Storm), `FUN_005d2a10` (passes 1, 0, 0, 0 after the skill), `FUN_005d5220` (a finisher's release) |
+| `FUN_00571a10` | 0xab health update | 0x14 | ECX unit, DL: +8 u8 unit type (6 with no unit), +0xc u32 id (−1), +0x10 u8 DL (life / 128 on the client, below). Line 0x2d9 |
+| `FUN_00571b70` | 0xa5 stop a skill's move | 0x14 | ECX unit, u16 DX: +8 u8 unit type (6 with no unit), +0xc u32 id (−1), +0x10 u16 DX (the Skills.txt row). First clears state 0x12 on the unit (`FUN_00639db0(unit, 0x12, 0)`), at queue time, not at send. Line 0x30f. Callers `FUN_005cf900`, `FUN_005d8f50`, `FUN_005d9460`, `FUN_005da120` |
+| `FUN_00571c00` | 0xa4 load a monster class | 0xc | ECX unit, u16 DX: +8 u16 DX (a MonStats row). Line 0x322. One caller, BaalThrone (`FUN_005ef320`), with the next wave's class (quests-act5.md) |
 
 `SERVER_UnitQueuePacketSend` (`FUN_00571cd0`, 443 bytes) drains the list
 per client and dispatches on `nOpcode` to the real S→C builders:
@@ -342,8 +343,11 @@ per client and dispatches on `nOpcode` to the real S→C builders:
 here, is the "last argument set" flag of line 287 above that turns 0x4c
 / 0x4d into 0x99 / 0x9a), `..._0x9E_0x9F_0xA0_MercAttribute`,
 `..._0xA1_0xA2_0xA0_MercExperience`, `..._0xA3_PROGRESSIVE_SKILL`,
-`..._0xA4_PRELOAD_MONSTER` (0xa4 is queued elsewhere, not in this
-batch), `..._0xA5_FORCESTOPSKILL`, `..._0xAB_HEALTH_UPDATE`.
+`..._0xA4_PRELOAD_MONSTER`, `..._0xA5_FORCESTOPSKILL`,
+`..._0xAB_HEALTH_UPDATE` (names from D2MOO). In game.exe the 0xa3,
+0xa4, 0xa5 and 0xab cases call `FUN_0053c0e0`, `FUN_0053e1a0`,
+`FUN_0053c190` and `FUN_0053c150` ("Verified in the emulator: server
+packet builders" below has their layouts).
 
 Call site `0x571dab` (inside this function) is the second caller of
 `FUN_0053bfd0`'s wrapper named in bugs.md #94: it passes (stat id, old
@@ -358,6 +362,35 @@ target (`D2Game::UNIT::SUnit::UNITS_CheckIfCanAttackTarget`) — rechecked
 on every drain, not only when the 0xab message was queued. Not ported
 (d2d has no server-side per-client attack-legality gate for this
 packet).
+
+**What the client does with 0xa3, 0xa4 and 0xa5** (the table at
+`0x7114d0`: 0xa3 `0x45d5e0` size 0x18, 0xa4 `0x45d760` size 3, 0xa5
+`0x45d6a0` size 8; 0xab is in "Units: movement and modes"):
+
+- **0xa3** (`0x45d5e0`): finds the source unit (type +6, id +7,
+  `FUN_00463990`); none drops the packet. Then the target (type +0xb, id
+  +0xc), which may be missing. The skill is the i16 at +2, dropped when
+  negative or not below the Skills count (data tables +0xba0; rows of
+  0x23c at +0xb98). With the row's flag byte +4 & 4 (the mask byte at
+  `0x6ce270`) it calls `FUN_004c6ac0`, else `FUN_004c6930`, both with
+  ECX source, EDX target, then skill, the i16 at +4, u32 +0x10,
+  u32 +0x14, u8 +1.
+- **0xa4** (`0x45d760`): the u16 at +1, if below the MonStats count (data
+  tables +0xa80), goes to `FUN_0046f870(class, 0)` (a tail jump). That
+  takes the class's MonStats2 row (MonStats +0x18; rows of 0x134 at
+  +0xa90) and, for each mode in the list at `0x712ac4` (count
+  `0x712b00`) whose bit is set in MonStats2 +0xf0, calls
+  `FUN_0046f650(row, mode, 0)`, which walks the mode's components
+  (`FUN_004dbcf0`, `FUN_006001f0`); what it builds is not traced
+  further. Its one sender is BaalThrone, before the next wave.
+- **0xa5** (`0x45d6a0`): finds the unit (type +1, id +2); none drops it.
+  The u16 skill at +6 must be below the Skills count. By the row's i16
+  at +0x2e (`0x45d6df`; a 12-entry byte table at `0x45d748`, jumps at
+  `0x45d738`): 0x43 calls `FUN_004ca000`, 0x4c `FUN_004c9420`, 0x4d and
+  0x4e `FUN_004c8b80` (the same split as `FUN_004c7890`, skills.md),
+  any other does nothing. Every path that passes the checks then clears
+  state 0x12 on the unit (`FUN_00639db0(unit, 0x12, 0)`), as the server
+  did when it queued it.
 
 ### Life, mana, stamina and the own player's position
 
@@ -577,7 +610,7 @@ ids).
   opens, 2 a topic under Talk) and u16 message at +10; the client keeps
   the list (`FUN_00661510`, sorted by `FUN_006616e0`). A lone line of
   kind 3 is a number over the NPC (`FUN_00661110`), not quest lines.
-  d2d: `NetGame::npc_quests` → `Town::net_quests` / `take_npc_quest`. The server's `FUN_005456a0` (the
+  d2d: `NetGame::npc_quests` → `ClientSession::net_quests` / `take_npc_quest`. The server's `FUN_005456a0` (the
   Moldy Tome's message 127) sends mode 2, the object's unit id, +8 byte
   0, +10 u16 the message; the client's mode 2 (+8 not 3) keeps the id
   (0x7bf206) and opens the speech box (`FUN_004a1320`, 0x145 wide at
@@ -893,12 +926,54 @@ The ids apps/d2proxy flagged in a real game.exe client's session (table
   merc's with skill 84 (Bone Spear) at level 16: the u16 may not be a
   plain skill row here.
 
+### The table's thin handlers (read from the disassembly)
+
+Read in the disassembly, not run. The id is the handler's slot in the
+table at `0x7114d0` (12 bytes an id), and the size is the table's,
+which matches the server's (`0x730ae8`) for each id here but 0x17. "Copy" means
+the handler copies the packet's bytes to the stack and calls the routine
+with ECX = the copy. Most of these packets' fields are described above
+under their subject.
+
+| Id | Size | Handler | What it does |
+|---|---|---|---|
+| 0x17 | var | `FUN_0045d260` (the unit handler; the entry's handler is the no-op `0x45c900`) | ECX the unit, EDX the packet. Does nothing for the client's own player (`FUN_00463dd0`). A null unit is fatal (line 0x841). Otherwise `FUN_00480c10(&{u8 +6 >> 1, pointer to two words}, 1)` with ECX = u8 +7, EDX = the unit. The two words are read **through** the u16s at +8 and +0xa, used as addresses (`0x45d298`..`0x45d2a7`). The server's size for 0x17 is 0 (not sent, above) |
+| 0x26 | var | `FUN_0045dfc0` | Copies bytes +0..+3, the u32 at +4, and bytes +8 and +9 into a local record. Then copies the name from +10 (at most 0x10, `FUN_004135d0`) and the message after its NUL (at most 0x100), and calls `FUN_0049f490` (ECX = the record) |
+| 0x2a | 15 | `FUN_0045e0d0` | copy → `FUN_004b6390` |
+| 0x3f | 8 | `FUN_0045e220` | copy → `FUN_004c4620` |
+| 0x4e | 7 | `FUN_0045e3d0` | copy → `FUN_004b3240` |
+| 0x5a | 40 | `FUN_0045e070` | copy (`rep movsd`, 10 dwords) → `FUN_0049eb10` |
+| 0x60 | 7 | `FUN_0045e610` | copy, then a fatal error (line 0xd21) when `FUN_00463de0` finds no player, then `FUN_004bdf30` |
+| 0x76 | 6 | `FUN_0045e050` | copy → `FUN_0049f8c0` |
+| 0x78 | 21 | `FUN_0045e810` | copy → `FUN_004b9010` |
+| 0x7d | 18 | `FUN_0045e930` | copy → `FUN_004c2270` |
+| 0x81 | 20 | `FUN_0045e890` | not a copy: `FUN_00478bb0(u8 +1, u16 +2, &{u32 +0xc, u32 +0x10, 0})` with ECX = u32 +8, EDX = u32 +4 |
+| 0x8a | 6 | `FUN_0045ea40` | copy → `FUN_004b3380` |
+| 0x93 | 8 | `FUN_0045dd10` | Looks up the type 0 unit with the u32 at +1 (`FUN_00463990`, EDX 0). If found, calls `FUN_004c7990(ECX unit, EDX = +5 as a signed byte (converted only above 0x80), u8 +6, u8 +7)`. The server's only 0x93 builder, `FUN_0053c6f0`, is an orphan (stubs.md) |
+| 0x96 | 9 | `FUN_0045dc50` | Unpacks (`FUN_0045dbe0`), then acts on the client's player (`FUN_00463de0`; none: nothing). Sets stat 10 to stamina << 8 (`FUN_00627260(unit, 10, v << 8, 0)`). Then calls `FUN_004804e0` with ECX = the unit, EDX = the dword at x (x is its low word), and on the stack the dword at y, 0, (x + dx) & 0xffff, (y + dy) & 0xffff. dx and dy are signed only above 0x80, as above |
+| 0x98 | 7 | `FUN_0045de50` | copy → `FUN_004b1240` |
+| 0x9a | 17 | `FUN_0045dec0` | The unit of type u8 +1, id u32 +2 (`FUN_00463990`). If found, calls `FUN_004ca230(ECX unit, EDX u16 +6, u8 +0xa, u16 +0xb, u16 +0xd, u16 +0xf)` |
+| 0xa7 | 7 | `FUN_0045ede0` | The unit of type u8 +1, id u32 +2. If found, calls `FUN_004d9b20` then `FUN_004d9e60`, each with ECX = the unit, EDX = u8 +6 (the state). Builder `FUN_0053e260` |
+| 0xa9 | 7 | `FUN_0045ef60` | the same, with `FUN_004d9f40` then `FUN_004d9c30`. Builder `FUN_0053e290` |
+
+**The unit packet queue's growth** (`FUN_0045f610`, EAX = the unit;
+only caller `FUN_0045f730`, `0x45f74d`; allocations name SCmd.cpp,
+`0x6d69e4`). On first use it caches a slot size in
+`DAT_007a5230`: the largest table size among the ids that have a unit
+handler, plus 5. Variable ids (−1) lose the signed compare. It takes the unit's queue
+record (`FUN_00464770`, unit +0xd8). With none, it allocates a zeroed 16-byte record
+(line 0x1266) and stores it (`FUN_004647a0`). It allocates a zeroed
+buffer of slot × (count + 5) bytes (line 0x126b), copies the old buffer
+at record +0xc into it and frees the old one (line 0x126f). Then
+count (+0) grows by 5 and the new buffer goes to +0xc, and it returns the
+record.
+
 ### Not traced
 
 0x12..0x14
 and 0x66 (no-op handlers), 0x45 and 0x54 (no-ops), 0x47 / 0x48
-relators, 0x53 darkness, 0x5d / 0x5e / 0x5f, 0x61, 0x78, 0x79,
-0x7c / 0x7d, 0x7e (loads `cmncof_aN.d2`), 0x91..0x93, 0x98, 0x9b,
+relators, 0x53 darkness, 0x5d / 0x5e / 0x5f, 0x61, 0x79,
+0x7c / 0x7d, 0x7e (loads `cmncof_aN.d2`), 0x91, 0x92, 0x9b,
 0xa3..0xa6: handlers are known (the table), fields not.
 
 ## Client → server: layouts and d2d's commands
@@ -1029,7 +1104,7 @@ rest, and a d2d client talking to it must too.
   buffer: a correcting form re-paths from where the unit is.
   d2d plays a host monster's (or its merc's) act mode for that mode's
   animation length (`Scene::npc_anim`), then stands or walks again
-  (`Town::net_overlay`).
+  (`ClientSession::net_overlay`).
 - **Animation is the client's.** Modes come as commands; the frame
   pacing, the COF / AnimData timing, where an attack's frame falls are
   local (d2d already does this from its tables). The host's hits come as
@@ -1040,7 +1115,12 @@ rest, and a d2d client talking to it must too.
   only 0x2c sounds.
 - **Rooms come and go** by 0x07 / 0x08: the client builds the act's map
   from the seed (0x03, the handshake note) and adds rooms as they come
-  into play; units are only sent for rooms in play.
+  into play; units are only sent for rooms in play. The server's side is
+  `FUN_00537b50`, run as the player's room (unit +0x1b4) changes: each room
+  in the new room's near list (`d2d_act5_rooms_near`) but not the old one's
+  goes through `FUN_0053a8e0` (0x07 for it, then `FUN_00571f90` for each
+  unit in its list, room +0x74, next +0xe8), each room only in the old
+  list through `FUN_0053a9b0` (0x08). d2d: `World::view`'s monsters.
 - **Monster life** is a byte (life / 128) and the client shows only
   that; exact numbers stay on the server.
 - **A held button** repeats the same packet; the send throttle drops
@@ -1285,9 +1365,9 @@ Not claimed: what the hooked callees do, the click-on-map family (0x02, 0x04,
 
 ## Verified in the emulator: server packet builders (SCmd.cpp)
 
-`tools/emu/scmd_senders.py` runs 33 server-to-client packet builders of
+`tools/emu/scmd_senders.py` runs 37 server-to-client packet builders of
 `GAME/SCmd.cpp` and the queue they hand their packet to (`FUN_0053b280`) for real in the
-emulator against stock game.exe 1.14d: 2263 cases, 37 deliberate model defects
+emulator against stock game.exe 1.14d: 2503 cases (run of 2026-11-19), 37 deliberate model defects
 planted and caught (`--mutation-check`). A builder takes the client in ECX
 (copied to EDI for the queue), the packet id or a pointer in EDX and the rest
 on the stack (`ret 4 * n`); the oracle hooks the queue to log EDI, the buffer
@@ -1330,6 +1410,9 @@ words `a0`, `a1` ... are the arguments in order, each read at its field width):
 | `FUN_0053bcd0` | 0xb | id (DL; 9 at its one call site `005721e2` in `FUN_00571f90`), u8 a0 (+1, the unit type), u32 a1 (+2), u8 a2 (+6), u16 a3 (+7), u16 a4 (+9): the 0x09 assign warp packet (the caller passes the type byte of its record, the id at +0xc, the warp class byte at +4 and two words); no lookup, no checks |
 | `FUN_0053bd10` | 0xe | id (DL; `0x51` at its one call site `0x572067`, in `FUN_00571f90`), u8 a0 (unit type, 2 there), u32 a1 (+2, the unit id), u16 a2 (+6), u16 a3 (+8), u16 a4 (+0xa), u8 a5 (+0xc), u8 a6 (+0xd): the assign object packet. It first finds the unit (a0, a1) in the client's game (`FUN_005387c0`, `FUN_00552f60`) and takes the fatal report (line 0x341) when there is none |
 | `FUN_0053bda0` | 6 | id (DL; 0x0a at its three call sites `0052e03d`, `0053a7fe`, `0057160e`), u8 a0 (+1, the unit type), u32 a1 (+2, the id): the 0x0a remove unit packet. A type of 3 (a missile) queues nothing |
+| `FUN_0053c0e0` | 0x18 | 0xa3 (a constant), DL (+1), u16 a0 (+2), u16 a1 (+4), u8 a2 (+6), u32 a3 (+7), u8 a4 (+0xb), u32 a5 (+0xc), u32 a6 (+0x10), u32 a7 (+0x14); eight stack words, `ret 0x20`. Its one caller, the unit-queue drain `FUN_00571cd0` (`0x571dc5..0x571dec`), passes the 0xa3 record's byte +8 in DL and its u16 +0xa, u16 +0xc, dwords +0x10, +0x14, +0x18, +0x1c, +0x20, +0x24 (below, "The server's per-unit outbound queue") |
+| `FUN_0053c150` | 7 | 0xab (a constant), DL (+1), u32 a0 (+2), u8 a1 (+6): health update. `FUN_00571cd0` (`0x571e2a..0x571e38`) passes the record's byte +8, dword +0xc, byte +0x10 |
+| `FUN_0053c190` | 8 | 0xa5 (a constant), DL (+1), u32 a0 (+2), u16 a1 (+6). `FUN_00571cd0` (`0x571e3f..0x571e4d`) passes the record's byte +8, dword +0xc, u16 +0x10 |
 | `FUN_0053c520` | 0xc | 0x22 (a constant), u8 EDX (+1, unit type), u32 a0 (+3, unit id), u16 a1 (+7, skill), low byte of a2 (+9, count), +0xa not written, +0xb flag: 1 when `FUN_00552f60` finds the unit (type EDX, id a0) in the client's game and `FUN_00639df0(unit, 7)` is nonzero, else 0. Callers `FUN_0055c070`, `FUN_0055c110`, `FUN_0055e0d0`, `FUN_0055e170`, `FUN_0055f9c0` |
 | `FUN_0053c590` | 0xd | 0x23, EDX byte, u32 a0 (+2), u8 a1 (+6), u16 a2 (+7), u32 a3 (+9): set skill |
 | `FUN_0053cb30` | 0xd | 0x7a, EDX byte, u8 a0, u16 a3 (+3), u32 a2 (+5), u32 a1 (+9): pet list |
@@ -1337,6 +1420,7 @@ words `a0`, `a1` ... are the arguments in order, each read at its field width):
 | `FUN_0053d4d0` | 0x11 | 0x4d, or 0x9a when a6 != 0; EDX byte, u32 a0 (+2), u32 a3 (+6), u8 a5 (+0xa), u16 a1 (+0xb), u16 a2 (+0xd), u16 a4 (+0xf): skill at x, y |
 | `FUN_0053d2e0` | 6 | 0x42, the byte at EDX+0 (6 when EDX is null), u32 at EDX+0xc (0xffffffff when null): clear cursor |
 | `FUN_0053e020` | 0x21 | 0x8f then 32 zero bytes: the pong |
+| `FUN_0053e1a0` | 3 | 0xa4 (a constant), u16 DX (+1); no stack words (`ret`). `FUN_00571cd0` (`0x571db5`) passes the record's u16 +8 |
 
 **Struct copies**: the packet is the first n bytes of the structure EDX points
 at (its first byte is the id the caller set): `FUN_0053c900` 10 (0x53,
@@ -1394,9 +1478,11 @@ stack words in order.
 |---|---|---|
 | `FUN_0053b400` | 5 | id (DL), u32 a0 at +1 |
 | `FUN_0053c1d0` | 0xa | id (DL), u32 a0 at +1, u8 a1 at +5, u32 a2 at +6. A word a1 of 0xff or more is fatal (line 0x4b8, file string `0x6cc837`) |
+| `FUN_0053c6f0` | 8 | 0x93, u32 EDX at +1, u8 a0 at +5, u8 a1 at +6, u8 at +7 (a3 when the stack word a2 is not 0, else 4) (`ret 0x10`). An orphan (stubs.md): the client's 0x93 handler is `FUN_0045dd10` |
 | `FUN_0053cab0` | 2 | 0x77, u8 DL at +1 |
 | `FUN_0053cad0` | 0x15 | the 0x15 bytes of the structure at EDX (the id is its first byte, set by the caller) |
 | `FUN_0053cbe0` | 6 | 0x79, u8 a0 at +1, u32 EDX at +2 |
+| `FUN_0053cc90` | (none) | Not a sender: a change test (EAX = a unit; stack words a0 a unit, a1, a2; `ret 0xc`). It returns 0 in three cases: `FUN_00554010` (ECX = the unit) gives 0; `FUN_00540710` (ECX = that result, EDX = the unit) gives 0xffff or differs from the same call with EDX = a0; or `FUN_006221a0(unit)` is null. Otherwise it walks the 0x14-byte records at that data's +0x98 (next at +0x10) for a0's id (`[a0+0xc]`, or 0xffffffff when a0 is null). When none matches, it allocates one (`FUN_0040b430`, SCmd.cpp line 0x6fa, ECX = `[result+0x1c]`; a failed allocation returns 0), zeroes it, stores the id at +0 and links it at the head. If the record's +8 differs from a2, it stores a1 at +4 and a2 at +8 and returns 1; else it returns `FUN_0053cc10()`. Only caller `FUN_0053cd80` (`0x53cdda`) |
 | `FUN_0053d220` | 8 | 0x3f, u8 at +1 (a0 when the stack word a1 is 0, else 0xff), u32 at +2 (`[EDX+0xc]`, or 0 when EDX is null), u16 a3 at +6. The stack word at +0x10 is not read |
 | `FUN_0053d270` | 0xd | 0x40, u32 at +1 (`[EDX+0xc]`, or 0xffffffff when EDX is null), u32 a0 at +5, u32 a1 at +9 |
 | `FUN_0053d330` | (wrapper) | `FUN_0053cef0(a0, 0x13, a1, 0)` with ECX and EDX as they came in; `FUN_0053cef0` is the 0x9d builder |
@@ -1415,12 +1501,21 @@ stack words in order.
 | `FUN_0053db20` | 8 | 0x7b, u8 DL at +1, u16 at +2 (a0 & 0xfff, with 0x8000 set when the stack word a1 is not 0), u32 a2 at +4 |
 | `FUN_0053db70` | 5 | 0x7e at +0. The four bytes after it are not written, so the queue copies what is on the stack (bugs.md #113) |
 | `FUN_0053db90` | 0x1d | 0x82, u32 at +1 (`[P+0xc]`), 16 bytes at +5 (the name from `FUN_006221a0(P)`, copied by `FUN_004135d0` with count 0x10), u32 a0 at +0x15, u32 a1 at +0x19. P is found in two steps: `FUN_00552f60(client, type 2, a0)` gives the first unit, `FUN_00552b10` on it gives an id, and `FUN_00552f60(client, type 0, id)` gives P. Sent only when both lookups find a unit |
+| `FUN_0053dc20` | a0 + 0xb | 0x83. The string at EDX is copied to +1 with no bound, then u16 a1 at +5, u16 a0 (the data length) at +7, u16 a2 at +9 and the a0 bytes at a3 from +0xb are stored, so a string past 4 characters is overwritten. `ret 0x10`, a 0x1a0-byte stack buffer. An orphan (stubs.md), and the server's size for 0x83 is 0 |
+| `FUN_0053dcc0` | a0 + 2 | 0x84, u8 DL at +1, the a0 bytes at a1 from +2 (`ret 8`). An orphan; the server's size for 0x84 is 0 |
+| `FUN_0053dd20` | a0 + 0xb | 0x88, laid out as `FUN_0053dc20`. An orphan; the server's size for 0x88 is 0 |
 | `FUN_0053df50` | 0xa | the callback of `FUN_0053df80`: ECX is the unit (the walker's EDX), the stack word the record pointer (`ret 4`). Calls `FUN_005531c0(0xbff)` with ECX = unit, then queues the record with EDI set to that result, so the walker's client is not the queue target. `FUN_005531c0` returns 0 when the unit is null or its first dword is not 0; otherwise the dword at +0x9c of `FUN_006221a0(unit)` |
 | `FUN_0053df80` | (none) | not a sender here: it stores a 10-byte record (0x8e, u8 a1 at +1, u32 EDX at +2, u32 a0 at +6) and passes its address to `FUN_005538d0` with EDX = 0x53df50 (the callback, `FUN_0053df50`, below). `FUN_005538d0` walks the client's unit lists (the 0x80 heads at client +0x1120, the link at unit +0xe4) and calls that routine for each unit where `FUN_00639df0(unit, 7)` is 0 |
 | `FUN_0053dff0` | 6 | the 6 bytes of the structure at EDX (u32 at +0, u16 at +4) |
 | `FUN_0053e0a0` | 7 | 0x98, u32 EDX at +1, u16 a0 at +5 |
 | `FUN_0053e0e0` | 7 | 0x9b, u16 DX at +1, u32 a0 at +3 |
 | `FUN_0053e110` | 1 | 0x97 |
+| `FUN_0053e1c0` | a1 + 6 | 0xa6, u8 DL at +1, u16 size (a1 + 6) at +2, u16 a0 at +4, the a1 bytes at a2 from +6 (`ret 0xc`). A size of 0xffff or more is fatal (line 0xd0d). That is the only bound, though the stack buffer runs 0x1008 bytes to the cookie. An orphan (stubs.md) |
+| `FUN_0053e260` | 7 | 0xa7 (delayed state), u8 DL at +1, u32 a0 at +2, u8 a1 at +6 (`ret 8`); client handler `FUN_0045ede0`. Called twice by `FUN_005711d0` (`0x5714f4`, `0x57150f`) |
+| `FUN_0053e290` | 7 | 0xa9 (end state), laid out as `FUN_0053e260`; client handler `FUN_0045ef60`. Caller `FUN_005711d0` (`0x571523`) |
+| `FUN_0053e2c0` | (none) | `FUN_00410eb0(ECX, a0 != 0, 1)`: writes one bit to the bit writer at ECX (`ret 4`). An orphan |
+| `FUN_0053e840` | a0 + 3 | 0xae, u16 a0 at +1, the a0 bytes at EDX from +3, returns 1 (`ret 4`). a0 above 0x1fd is fatal (line 0xe38), the bound the client's size rule for 0xae uses. An orphan |
+| `FUN_0053e8d0` | a0 | queues the a0 bytes at EDX as they are (`FUN_0053b280` with EDI = ECX; `ret 4`). Callers `FUN_00570e30` (`0x5711ac`) and `FUN_005711d0` (`0x5714df`) |
 | `FUN_0053ec00` | (none) | a wrapper: `FUN_0053eae0(0, a0, 0)` with ECX and EDX as they came in |
 
 **`FUN_0053cdf0`** (EDX the unit; a null unit is fatal, line 0x72a) sends up

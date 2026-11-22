@@ -10,6 +10,7 @@
 // file (`party_regroup.py gen`) it prints `id ids...` for each line, as the oracle's `game` does.
 #include "party.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using d2d::client::PartyPanel;
@@ -62,7 +64,8 @@ int print_file(const char* path) {
         std::istringstream fields(line);
         int case_id = 0, local = 0, by_key = 0, count = 0;
         if (!(fields >> case_id >> local >> by_key >> count)) continue;
-        std::vector<PartyPanel::Row> rows(std::size_t(count > 0 ? count : 0));
+        count = std::clamp(count, 0, 64);              // bounded: party_regroup.py writes a roster's few records
+        std::vector<PartyPanel::Row> rows(static_cast<std::size_t>(count));
         for (auto& row : rows) {
             std::string name;
             fields >> row.id >> row.party >> row.sort_key >> name;
@@ -70,7 +73,7 @@ int print_file(const char* path) {
                 for (std::size_t at = 0; at + 1 < name.size(); at += 2) row.name.push_back(char(std::stoi(name.substr(at, 2), nullptr, 16)));
         }
         std::printf("%d", case_id);
-        for (const auto id : regrouped(rows, std::uint32_t(local), by_key != 0)) std::printf(" %d", int(id));
+        for (const auto id : regrouped(std::move(rows), std::uint32_t(local), by_key != 0)) std::printf(" %d", int(id));
         std::printf("\n");
     }
     return 0;
@@ -96,7 +99,7 @@ int main(int argc, char** argv) try {
             const auto& record = sample.records[std::size_t(index)];
             rows.push_back({ .id = record.id, .name = record.name, .party = record.party, .sort_key = record.sort_key });
         }
-        const auto got = regrouped(rows, std::uint32_t(sample.local), sample.by_key != 0);
+        const auto got = regrouped(std::move(rows), std::uint32_t(sample.local), sample.by_key != 0);
         bool same = got.size() == std::size_t(sample.count);
         for (std::size_t index = 0; same && index < got.size(); ++index) same = int(got[index]) == sample.after[index];
         if (!same) {

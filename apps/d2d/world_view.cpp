@@ -8,13 +8,18 @@
 #include "scene.hpp"
 #include "watchdog.hpp"
 
+#include <blend.hpp>
 #include <cof.hpp>
 #include <combat.hpp>
 #include <dc6.hpp>
 #include <dt1.hpp>
+#include <level_ids.hpp>
+#include <missiles.hpp>
 #include <overlays.hpp>
 #include <palette.hpp>
 #include <room_tiles.hpp>
+#include <rules.hpp>
+#include <stars.hpp>
 #include <weather.hpp>
 
 #include <algorithm>
@@ -23,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <span>
 #include <thread>
 #include <unordered_map>
@@ -171,13 +177,11 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
         const auto [iso_x, iso_y] = iso(cell_x, cell_y);
         const int tile_height = std::abs(tile.height);
         const int screen_x = iso_x - kIsoW / 2;         // block x counts from the cell's left corner, whatever the tile's width
-        // A wall's block y counts from the cell's bottom corner (iso_y + 80):
-        // upper walls rise above it, lower walls (16..19: Act 5's cliffs) hang below.
-        // Walls sit 16 px higher than a floor's frame would put them
-        // (measured live against game.exe in Lut Gholein: floors, roofs,
-        // units and walls each on game.exe's pixels; not traced).
-        const int wall_lift = layer == 0 ? 16 : 0;
-        const int screen_y = (layer == 0 && tile.type >= 16 ? iso_y + kIsoH - tile.y_shift : iso_y - (tile_height - kIsoH)) - wall_lift;
+        // Walls: one origin for upper and lower walls (16..19: the Arcane
+        // Sanctuary's walkway sides, Act 5's cliffs), wall_screen_y. Every
+        // upper wall of LvlTypes' DT1s (4,454) has y_shift = |height| - 32,
+        // so they stay where they were measured.
+        const int screen_y = layer == 0 ? wall_screen_y(iso_y, tile) : iso_y - (tile_height - kIsoH);
         const bool drawn = layer == 1 ? floor_drawn(screen_x, screen_y) : layer == 0 && wall_drawn(screen_x, screen_y, tile);
         if (drawn) g_drawn.cells.push_back({ cell_x, cell_y, source });
         if (layer == 1) { floors.push_back({ &tile, screen_x, screen_y, cell_x, cell_y }); return drawn; }   // drawn after the sweep, below
@@ -272,6 +276,25 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
     };
 
     const auto& upal_splash = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
+    // The Arcane Sanctuary's stars (FUN_00476290, from the world draw
+    // FUN_00476bc0 in level 74, before the lower walls): each a point in its
+    // palette index (the driver's line, FUN_004f6380, from (x, y) to itself),
+    // then the drift. Made once a run, on the screen's size then.
+    // ponytail: not traced whether a side panel moves them (the driver's view offset).
+    if (level.id == d2d::rules::level_ids::kArcaneSanctuary) {
+        static d2d::rules::Stars stars;
+        const int screen_h = int(framebuffer.size() / 4) / std::max(screen_w, 1);
+        if (!stars.made)
+            stars.make(std::uint32_t(std::uint64_t(std::time(nullptr)) & 0xffffffffu) + elapsed_ms, screen_w, screen_h,   // game.exe: time() and the clock mixed (FUN_00650de0)
+                       [&](int red, int green, int blue) { return upal_splash.nearest(red, green, blue); });
+        for (const auto& star : stars.stars) {
+            if (star.x < 0 || star.y < 0 || star.x >= screen_w || star.y >= screen_h) continue;
+            const auto colour = upal_splash[star.colour];
+            auto* pixel = framebuffer.data() + (std::size_t(star.y) * std::size_t(screen_w) + std::size_t(star.x)) * 4;
+            pixel[0] = colour.r; pixel[1] = colour.g; pixel[2] = colour.b;
+        }
+        stars.step(elapsed_ms, screen_w, screen_h);
+    }
     // Lower walls (16..19: cliff faces hanging below their cell) go first,
     // under every floor (FUN_004df480 before the floors' FUN_004ded10).
     for (int dy = -kReach; dy <= kReach; ++dy)
@@ -470,9 +493,20 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 if (dirs == 0 || fpd == 0) continue;
                 // AnimSpeed in 16ths of a frame a tick, or the unit's own rate (+0x4c) where one was set.
                 const std::uint32_t per_256 = unit.missile_rate > 0 ? std::uint32_t(unit.missile_rate) : std::uint32_t(unit.missile->anim_speed) * 16u;
-                const auto frame = (elapsed_ms - unit.mode_ms) * per_256 / (40u * 256u)
-                                   % std::min<std::uint32_t>(std::uint32_t(unit.missile->anim_len), fpd);
-                if (blit_dcc_frame(framebuffer, spr.frame(d2d::game::missile_direction(unit.dir, int(dirs)), std::uint8_t(frame)), unit.missile->trans ? upal0 : upal, anchor_x, anchor_y, unit.missile->trans))
+                const std::uint32_t frames = std::min<std::uint32_t>(std::uint32_t(unit.missile->anim_len), fpd);
+                auto frame = (elapsed_ms - unit.mode_ms) * per_256 / (40u * 256u) % frames;
+                if (unit.missile->clt_do == 5 && unit.missile_dies > unit.mode_ms) {
+                    // Client do 5 (FUN_004d3540 / FUN_004d30c0): rise once, burn in SubStart..SubStop, sink at the end.
+                    // ponytail: the jump's draw is game.exe's client unit seed (+0x20), not traced; d2d seeds by spot and birth.
+                    d2d::rules::Rng seed{ unit.mode_ms ^ (std::uint32_t(std::lround(unit.x * 5)) << 16) ^ std::uint32_t(std::lround(unit.y * 5)) };
+                    const int ticks = int((elapsed_ms - unit.mode_ms) / 40u), life = int((unit.missile_dies - unit.mode_ms) / 40u);
+                    frame = std::uint32_t(d2d::rules::ground_fire_frame(std::min(ticks, life), life, unit.missile->anim_len, unit.missile->sub_start,
+                                                                        unit.missile->sub_stop, unit.missile->sub_loop != 0 && unit.missile->loop_anim != 0, int(per_256), seed)) % frames;
+                }
+                // Lit as any unit, Trans or not: FUN_004df510 hands FUN_004dc7b0 the unit's light (FUN_00475aa0), and the cel
+                // draw (0x511fb0) takes its light table [light >> 3] under the draw mode's blend (FUN_00471ec0: Trans 1 / 2 ->
+                // draw mode 3 / 4).
+                if (blit_dcc_frame(framebuffer, spr.frame(d2d::game::missile_direction(unit.dir, int(dirs)), std::uint8_t(frame)), upal, anchor_x, anchor_y + unit.missile_z, unit.missile->trans))
                     Scene::note_drawn("missiles", unit.missile->cel_file);
                 continue;
             }
@@ -594,17 +628,12 @@ bool blit_dcc_frame(std::vector<std::uint8_t>& framebuffer,
             const auto colour = pal[idx];
             auto* pixel = framebuffer.data() + (std::size_t(pixel_y) * std::size_t(screen_w) + std::size_t(pixel_x)) * 4;
             const d2d::palette::Rgba under{ pixel[0], pixel[1], pixel[2], 0xFF };
-            if (trans == 1 || trans == 2) {                            // PL2 additive / multiply
-                const auto mixed = trans == 1 ? d2d::palette::additive_blend(under, colour) : d2d::palette::multiply_blend(under, colour);
-                pixel[0] = mixed.r; pixel[1] = mixed.g; pixel[2] = mixed.b;
-            }
-            else if (trans >= 3 && trans <= 5) {                       // a quarter, half, three quarters of the layer (PL2 +0x23500 / +0x13500 / +0x3500)
-                constexpr int weights[]{ d2d::palette::kAlphaQuarter, d2d::palette::kAlphaHalf, d2d::palette::kAlphaThreeQuarters };
-                const auto mixed = d2d::palette::alpha_blend(under, colour, weights[trans - 3]);
-                pixel[0] = mixed.r; pixel[1] = mixed.g; pixel[2] = mixed.b;
-            }
-            else if (trans == 6) {                                     // weighted by the file colour's greatest channel (PL2 +0x5b500)
-                const auto mixed = d2d::palette::max_component_blend(under, colour, d2d::palette::max_component_weight(pal.entries()[idx]));
+            if (trans >= 1 && trans <= 6) {                            // through the PL2's tables (blend.hpp)
+                // 1 / 2 additive / multiply; 3..5 a quarter, half, three quarters of the layer (+0x23500 /
+                // +0x13500 / +0x3500); 6 weighted by the colour's greatest channel (+0x5b500).
+                using d2d::palette::Blend;
+                constexpr Blend kModes[]{ Blend::kAdditive, Blend::kMultiply, Blend::kAlpha25, Blend::kAlpha50, Blend::kAlpha75, Blend::kMaxComponent };
+                const auto mixed = d2d::palette::blend(kModes[trans - 1], under, colour);
                 pixel[0] = mixed.r; pixel[1] = mixed.g; pixel[2] = mixed.b;
             }
             else { pixel[0] = colour.r; pixel[1] = colour.g; pixel[2] = colour.b; }
@@ -630,7 +659,8 @@ void shadow_composite(std::vector<std::uint8_t>& framebuffer, const Scene::Playe
                 const int pixel_x = left + x - pixel_row / 2;
                 if (row[x] == 0 || pixel_x < 0 || pixel_x >= screen_w) continue;
                 auto* pixel = framebuffer.data() + (std::size_t(pixel_y) * std::size_t(screen_w) + std::size_t(pixel_x)) * 4;
-                pixel[0] = std::uint8_t(pixel[0] / 4); pixel[1] = std::uint8_t(pixel[1] / 4); pixel[2] = std::uint8_t(pixel[2] / 4);
+                const auto mixed = d2d::palette::blend(d2d::palette::Blend::kAlpha75, { pixel[0], pixel[1], pixel[2], 0xFF }, { 0, 0, 0, 0xFF });   // T[ground][0]
+                pixel[0] = mixed.r; pixel[1] = mixed.g; pixel[2] = mixed.b;
             }
         }
     });

@@ -130,7 +130,7 @@ inline void monster_look(Out& out, const Monster& monster) {
     out.i32(monster.type).i32(monster.stats.hit_points).i32(monster.stats.level).u8(int(monster.boss)).u8(int(monster.mods.size()));
     for (const int mod : monster.mods) out.u8(mod);
     npc(out, monster.npc);
-    out.i32(monster.anim_pct).i32(monster.aura_rate).i32(monster.props.ias).i32(monster.props.fcr);
+    out.i32(monster.anim_pct).i32(monster.attack_pct).i32(monster.walk_pct).i32(monster.aura_rate).i32(monster.props.ias).i32(monster.props.fcr);
     // Its resists' sources (Monster::target): the hover bar's immunity lines (rules::immunity_lines).
     out.u8(monster.difficulty);
     for (const int resist : monster.boss_res) out.i32(resist);
@@ -142,6 +142,8 @@ inline void monster_look(In& input, Monster& monster) {
     for (int k = input.get<std::uint8_t>(); k > 0 && input.ok; --k) monster.mods.push_back(input.get<std::uint8_t>());
     monster.npc = npc(input);
     monster.anim_pct = input.get<std::int32_t>();
+    monster.attack_pct = input.get<std::int32_t>();
+    monster.walk_pct = input.get<std::int32_t>();
     monster.aura_rate = input.get<std::int32_t>();
     monster.props.ias = input.get<std::int32_t>();
     monster.props.fcr = input.get<std::int32_t>();
@@ -162,7 +164,7 @@ inline d2d::rules::OneShots one_shots(In& input) {
 inline void monster_state(Out& out, const Monster& monster) {
     out.i32(monster.hit_points).u8(monster.corpse_used).str(monster.mode);
     unit(out, monster.unit);
-    // What its states draw from (town.hpp monster_states): the timers change only as a state starts.
+    // What its states draw from (session.hpp monster_states): the timers change only as a state starts.
     out.u32(monster.poison_until).u32(monster.chill_until).u32(monster.stun_until).i32(monster.curse.skill).u32(monster.curse.until);
     out.u8(int(std::min<std::size_t>(monster.states.size(), 255)));
     for (std::size_t k = 0; k < std::min<std::size_t>(monster.states.size(), 255); ++k) out.i32(monster.states[k].skill).u32(monster.states[k].until);
@@ -206,7 +208,7 @@ inline std::vector<std::uint8_t> encode_view(const GameData& game_data, const Vi
         wire::unit(chunk, view.player);
         chunk.u8(view.running).u8(view.dead).u8(view.poisoned).u8(view.chilled).u8(view.stamina_blue).u8(view.stamina_shrine).i32(view.life_preview).i32(view.mana_preview).i32(view.curse).u8(view.stunned).i32(view.pmode).f32(view.prate).i32(view.walk_percent).u32(view.seq_frame_ms).u8(view.seq_loop);
         wire::one_shots(chunk, view.one_shots);   // its one-shot overlays (its casts': FUN_004c6140)
-        chunk.u32(view.pmode_until).u8(view.knocked).i32(view.fhr);   // its get-hit's drawn frame (town/draw.cpp, FUN_00463390)
+        chunk.u32(view.pmode_until).u8(view.knocked).i32(view.fhr);   // its get-hit's drawn frame (session/draw.cpp, FUN_00463390)
         chunk.u16(int(view.seq.size()));
         for (const auto& frame : view.seq) chunk.u8(frame.mode).u8(frame.frame).u8(frame.event);
         for (const auto look_byte : view.gfx) chunk.u8(look_byte);
@@ -238,6 +240,7 @@ inline std::vector<std::uint8_t> encode_view(const GameData& game_data, const Vi
         for (const auto& [stat, val] : view.boost) chunk.i32(stat).i32(val);
         chunk.u8(view.boost_code);
         chunk.i32(view.gold_lost);
+        chunk.u8(view.hand_status[0]).u8(view.hand_status[1]);
         chunk.u16(int(view.buffs.size()));
         for (const int buff : view.buffs) chunk.i32(buff);
         wire::section(out, enc.section[0], std::move(chunk.bytes));
@@ -268,7 +271,7 @@ inline std::vector<std::uint8_t> encode_view(const GameData& game_data, const Vi
     {
         wire::Out chunk;
         chunk.u16(int(view.missiles.size()));
-        for (const auto& missile : view.missiles) chunk.str(missile.info->name).f32(missile.x).f32(missile.y).u8(missile.dir).u32(missile.born).i32(missile.sound).i32(missile.anim_rate);
+        for (const auto& missile : view.missiles) chunk.str(missile.info->name).f32(missile.x).f32(missile.y).u8(missile.dir).u32(missile.born).i32(missile.sound).i32(missile.anim_rate).u32(missile.dies);
         wire::section(out, enc.section[2], std::move(chunk.bytes));
     }
     // 3: the ground, 4: fires.
@@ -397,6 +400,7 @@ inline std::vector<std::uint8_t> encode_view(const GameData& game_data, const Vi
         else if (const auto* service = std::get_if<ev::ServiceResult>(&event)) out.u8(10).i32(service->npc).u8(service->kind);
         else if (const auto* said = std::get_if<ev::Message>(&event)) out.u8(11).u8(int(said->kind)).str(said->name).str(said->text);
         else if (const auto* stones = std::get_if<ev::StoneOrder>(&event)) { out.u8(12); for (const int stone : stones->order) out.u8(stone); }
+        else if (const auto* unique = std::get_if<ev::UniqueEvent>(&event)) out.u8(13).u8(unique->event);
         else {
             const auto& open_ui = std::get<ev::OpenUI>(event);
             out.u8(1).u8(int(open_ui.kind)).i32(open_ui.npc).u16(int(open_ui.quest.size()));
@@ -444,7 +448,7 @@ inline bool apply_view(const GameData& game_data, std::span<const std::uint8_t> 
             const auto type = input.str();
             const auto mode = wire::intern(input.str());
             const auto unit = wire::unit(input);
-            const int fhr = i32();   // its faster hit recovery: its get-hit's drawn frames (town/view.cpp)
+            const int fhr = i32();   // its faster hit recovery: its get-hit's drawn frames (session/view.cpp)
             auto shots = wire::one_shots(input);
             if (const auto found = game_data.mercs.find(std::atoi(type.c_str())); found != game_data.mercs.end()) view.merc = View::Merc{ unit, &found->second.npc, mode, fhr, std::move(shots) };
         }
@@ -477,6 +481,7 @@ inline bool apply_view(const GameData& game_data, std::span<const std::uint8_t> 
         for (int count = u16(); count > 0 && input.ok; --count) { const int stat = i32(); view.boost.emplace_back(stat, i32()); }
         view.boost_code = byte();
         view.gold_lost = i32();
+        view.hand_status = { byte(), byte() };
         view.buffs.clear();
         for (int count = u16(); count > 0 && input.ok; --count) view.buffs.push_back(i32());
     });
@@ -521,7 +526,8 @@ inline bool apply_view(const GameData& game_data, std::span<const std::uint8_t> 
             const int dir = byte();
             const auto born = u32();
             const int sound = i32(), anim_rate = i32();
-            if (const auto found = game_data.missiles.find(name); found != game_data.missiles.end()) view.missiles.push_back({ &found->second, x, y, dir, born, sound, anim_rate });
+            const auto dies = u32();
+            if (const auto found = game_data.missiles.find(name); found != game_data.missiles.end()) view.missiles.push_back({ &found->second, x, y, dir, born, sound, anim_rate, 0, dies });
         }
     });
     body([&] {
@@ -661,7 +667,9 @@ inline bool apply_view(const GameData& game_data, std::span<const std::uint8_t> 
         } else if (kind_byte == 12) {
             ev::StoneOrder stones;
             for (auto& stone : stones.order) stone = byte();
-            view.events.push_back(stones);
+            view.events.push_back(std::move(stones));
+        } else if (kind_byte == 13) {
+            view.events.push_back(ev::UniqueEvent{ byte() });
         } else if (kind_byte == 11) {
             const auto kind = byte();
             if (kind > ev::Message::slain) return false;

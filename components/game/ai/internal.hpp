@@ -80,6 +80,7 @@ struct ThinkCtx {
     int& lay_x;
     int& lay_y;
     std::vector<int>& wisp_finds;
+    const Spawning* spawning;                  // the rooms come up (missile_rooms)
 
     // The acts (ai.cpp): stand (FUN_005de080), set off at a foe or to
     // unit.goal, walk to a spot subtiles off, a mode against the target.
@@ -97,7 +98,7 @@ struct ThinkCtx {
             if (room_level == &level) rooms.push_back(room);
         std::vector<d2d::rules::RoomUnit> units;
         units.reserve(pack.size());
-        for (const auto& other : pack) units.push_back({ room_of(level, other.unit.x, other.unit.y), eligible(other) });
+        for (const auto& other : pack) units.push_back({ room_of(level, other.unit.x, other.unit.y), eligible(other), other.unit.room_stamp });
         return d2d::rules::room_order(units, rooms);
     }
     template <class Eligible>

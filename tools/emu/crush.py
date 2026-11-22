@@ -7,7 +7,7 @@
     uv run python crush.py game cases.tsv > game.tsv       # id crush life_at_event life_after, 256ths
     uv run python crush.py order cases.tsv > order.tsv     # FUN_0057c6c0: the life the strike events see, and after the damage
     g++ -O2 -std=c++23 -I<d2d>/components/rules -I<d2d>/components -I<d2d>/components/d2s -I<d2d>/components/txt \\
-        -o crush_harness crush_harness.cpp && ./crush_harness < cases.tsv > d2d.tsv
+        -o crush_harness crush_harness.cpp <d2d>/build/components/rules/librules.a && ./crush_harness < cases.tsv > d2d.tsv
     uv run python crush.py compare cases.tsv game.tsv d2d.tsv        # exit 1 on a mismatch
     uv run python crush.py gen-pair 2000 7 > pair.tsv                 # Crushing Blow and leech on one blow
     uv run python crush.py pair pair.tsv > game_pair.tsv              # id crush life mana, 256ths
@@ -15,7 +15,7 @@
     uv run python crush.py compare-pair pair.tsv game_pair.tsv d2d_pair.tsv
 
 A case line is `id life phys res div`: life = the defender's current life (256ths), phys = the record's damage (256ths), res
-= the defender's stat 0x24 (percent), div = 4 (a plain monster), 8 (boss or unique), 10 (hireling): the branch of FUN_005bffc0.
+= the defender's stat 0x24 (percent), div = 4 (a plain monster), 8 (boss or superunique), 10 (hireling): the branch of FUN_005bffc0.
 
 `game` runs FUN_005bffc0 natively (event 5: a melee strike) on a defender whose stat 6 is `life`: the handler takes
 life / divisor (256ths, whole division), less MulDiv(that, min(res, 100), 100) when res > 0, and sets stat 6 (a life that

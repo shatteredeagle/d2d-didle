@@ -25,6 +25,16 @@ struct Rows {
     int end = INT_MAX;
 };
 
+// The screen row of a wall's packed buffer (its top, block y -y_shift) for
+// a cell whose tile point is at row `iso_y` (world_view's iso): every wall's
+// signed block y counts from one origin, upper and lower walls alike
+// (FUN_004df1c0 / FUN_004dedf0 -> FUN_004f6920; dt1.md), iso_y + 48 less
+// the 16 px walls sit higher (measured live in Lut Gholein, not traced).
+[[nodiscard]] constexpr int wall_screen_y(int iso_y, const d2d::dt1::Tile& tile) noexcept {
+    constexpr int kWallOrigin = 48, kWallLift = 16;
+    return iso_y + kWallOrigin - kWallLift - tile.y_shift;
+}
+
 // A see-through hole in what's drawn (the roof cut-out round each player).
 struct Hole {
     std::vector<std::pair<int, int>> centres;       // screen centres (a player each: local co-op's several), pixels
@@ -59,7 +69,6 @@ void blit_dt1_tile(std::vector<std::uint8_t>& framebuffer,
 // T0[ground][tile], a quarter of the ground under three quarters of the
 // tile, unlit (driver +0xa4, callback FUN_004f82d0 at alpha 0xc0). Drawn
 // once every floor is down (FUN_004df510).
-// ponytail: the mix in RGB, not the table's nearest palette colour.
 void blit_dt1_shadow(std::vector<std::uint8_t>& framebuffer, const d2d::dt1::Tile& tile,
                      const d2d::palette::Palette& pal, int screen_x, int screen_y);
 

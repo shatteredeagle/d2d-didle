@@ -20,6 +20,7 @@
 #include "common.hpp"
 #include "controls.hpp"
 #include "cursor.hpp"
+#include "cursor_anim.hpp"
 #include "devctl/verbs.hpp"
 #include "devctl_dump.hpp"
 #include "frontend.hpp"
@@ -31,10 +32,12 @@
 #include "lobby.hpp"
 #include "lockstep.hpp"
 #include "platform.hpp"
+#include "pointer_events.hpp"
 #include "roster.hpp"
 #include "scene.hpp"
-#include "touch_input.hpp"
 #include "session.hpp"
+#include "title_rules.hpp"
+#include "touch_input.hpp"
 #include "ui.hpp"
 #include "video.hpp"
 #include "watchdog.hpp"
@@ -70,7 +73,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#ifdef D2D_WITH_SENTRY
 #include <condition_variable>
+#endif
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -81,13 +86,14 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <functional>
 #include <future>
 #include <initializer_list>
 #include <ios>
 #include <iterator>
 #include <map>
+#ifdef D2D_WITH_SENTRY
 #include <mutex>
+#endif
 #include <optional>
 #include <random>
 #include <span>
@@ -127,6 +133,16 @@ unsigned int _newlib_heap_size_user = 300 * 1024 * 1024;
 #endif
 
 namespace {
+
+// The frame as it goes to the screen (and a screenshot): through the display ramp, DirectDraw's on the
+// whole picture (FUN_006be190, Palette::ramp_rgba). The frame itself keeps the palette's colours, so
+// a blend through the PL2 tables finds them (palette::Blender).
+const std::vector<std::uint8_t>& shown_frame(const std::vector<std::uint8_t>& framebuffer) {
+    static std::vector<std::uint8_t> shown;
+    shown = framebuffer;
+    d2d::palette::Palette::ramp_rgba(shown);
+    return shown;
+}
 
 #ifdef D2D_WITH_SENTRY
 std::string cpu_model() {
@@ -616,7 +632,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
         SDL_Event event;
         while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_QUIT, SDL_EVENT_QUIT) > 0) quit = true;
         if (boot_title) render_title(framebuffer, *scene, boot_title->buttons, std::uint32_t(SDL_GetTicks()), boot_title->version);
-        SDL_UpdateTexture(win.texture, nullptr, framebuffer.data(), int(kScreenWidth * 4));
+        SDL_UpdateTexture(win.texture, nullptr, shown_frame(framebuffer).data(), int(kScreenWidth * 4));
         SDL_RenderClear(win.renderer);
         SDL_RenderTexture(win.renderer, win.texture, nullptr, nullptr);
         SDL_RenderPresent(win.renderer);
@@ -687,6 +703,8 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
     CinematicsUI cin_ui = scene ? cinematics_ui(*scene, cinematics_unlocked(read_seen())) : CinematicsUI{};
     Screen last_screen = screen;
     Mouse  mouse;
+    CursorAnim cursor_anim;                       // the hand's animation (FUN_00468310)
+    std::pair<int, int> cursor_seen{ -1, -1 };     // the mouse at the last draw: a move there is FUN_00468840's
     Gamepads gamepads;
     pad::Mapper pad_mapper{ g_pad_config };
     std::array<bool, std::size_t(pad::Button::Count)> pad_capture_held{};   // last frame's buttons, for Configure Controls' pad edit
@@ -862,6 +880,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
         session.enter();
     }
     std::array<bool, 8> frontend_played{};   // title-screen ambience picks
+    bool frontend_restart = true;             // the playlist starts at track 0 (frontend_track)
     std::uint32_t last_ms = 0;
 
     // Watchdog — writes to stderr the second the main thread stops
@@ -936,7 +955,12 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
         bool mouse_took_over = false;   // the mouse moved or clicked this frame: it ends the pad's field mode
         session.touch_input.frame();
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        // A press ends the frame's poll before the next pointer event (pointer_events.cpp, #545).
+        const auto press_waits = [&mouse] {
+            SDL_Event next;
+            return SDL_PeepEvents(&next, 1, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1 && waits_for_next_frame(mouse, next.type);
+        };
+        while (!press_waits() && SDL_PollEvent(&event)) {
             // SDL3 doesn't rescale event coords under logical presentation;
             // convert so the mouse lands in 800x600 game pixels.
             SDL_ConvertEventToRenderCoordinates(win.renderer, &event);
@@ -948,8 +972,11 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             }
             else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) event.button.x -= view_off;
             else if (event.type == SDL_EVENT_MOUSE_WHEEL) event.wheel.mouse_x -= view_off;
+            if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && screen == Screen::InGame) session.pad.teleport.clear();
             if (session.touch_enabled && screen == Screen::InGame) {
                 if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                    session.touch_cancel_skill_chase(); session.touch_stop_skill_chase(false);
+                    session.touch_teleport.clear(); session.touch_skill_hold.clear();
                     session.touch_input.clear(); session.touch_item_finger = -1; session.touch_fingers = 0;
                     session.touch_pointer = {}; session.touch_sheet = {}; session.touch_item_drag = false;
                 }
@@ -1042,6 +1069,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                                                                          : session.pad_field() ? pad::Context::Game : pad::Context::Panel)
                                            : screen == Screen::Title  ? pad::Context::Title : pad::Context::Menu;
             const auto pad_changes = gamepads.changes();
+            if (!pad_changes.went.empty()) session.pad.teleport.clear();
             if (screen == Screen::InGame) {                      // hotplug, shown: a pad in or out mid-game (not the Deck's own controls: docked, they play no one)
                 for (const auto& pad : pad_changes.came) if (!pad.built_in) session.add_chat(pad.name + " connected");
                 for (const auto& pad : pad_changes.went) if (!pad.built_in) session.add_chat(pad.name + " disconnected");
@@ -1289,7 +1317,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             session.pad.move = screen == Screen::InGame
                 ? ClientSession::PadMove{ pad_actions.move_x, pad_actions.move_y, pad_actions.move_active,
                                 pad_field && pad_actions.click_press, pad_field && pad_actions.click_down, pad_field && pad_actions.rclick_press,
-                                pad_actions.aim_active, pad_actions.aim_x, pad_actions.aim_y }
+                                pad_actions.aim_active, pad_actions.aim_x, pad_actions.aim_y, pad_actions.aim_magnitude }
                 : ClientSession::PadMove{};
             if (session.touch_enabled && session.last_device == touch::LastDevice::Touch && session.pad_field()) session.pad.move = {};
         }
@@ -1337,20 +1365,18 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
         if ((prev_screen == Screen::InGame || prev_screen == Screen::Video) && !game_screen) audio.stop_world();
         if (screen == Screen::Video && prev_screen == Screen::InGame) audio.pause_world(true);
         // Frontend music (FUN_00516250's music thread + FUN_00514990): on
-        // the menus, whenever nothing plays, a random not-yet-played track
-        // of the 8-track list (the LoD one at 0x72f8b8; classic uses
-        // 0x72f878's), each played by path at full volume; all played ->
-        // start over (FUN_00514860). Entering a game stops it.
+        // the menus, whenever nothing plays, the next track of the 8-track
+        // list (the LoD one at 0x72f8b8; classic uses 0x72f878's), played
+        // by path at full volume (frontend_track picks it). Entering a game
+        // stops it (FUN_00514930); back on the menus it starts over.
+        if (screen == Screen::InGame) frontend_restart = true;
         if (scene && screen != Screen::InGame && screen != Screen::Video && audio.ok && audio.music.sound == 0) {
             static constexpr const char* kFrontendMusic[8] = {
                 R"(data\global\music\introedit.wav)", R"(data\global\music\act5\icecaves.wav)",
                 R"(data\global\music\act5\xtemple.wav)", R"(data\global\music\act2\desert.wav)",
                 R"(data\global\music\act2\sewer.wav)", R"(data\global\music\act3\kurast.wav)",
                 R"(data\global\music\act3\kurastsewer.wav)", R"(data\global\music\act4\diablo.wav)" };
-            if (std::ranges::all_of(frontend_played, std::identity{})) frontend_played.fill(false);
-            int pick = session.rng(8);
-            while (frontend_played[std::size_t(pick)]) pick = (pick + 1) % 8;
-            frontend_played[std::size_t(pick)] = true;
+            const int pick = frontend_track(frontend_played, frontend_restart, session.rng(8));
             audio.play_music_path(*scene, kFrontendMusic[pick], -(pick + 1), 1.f, false);
         }
         if (scene) {
@@ -1471,7 +1497,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                         // loop cannot reach its usual presentation until they return.
                         render_tcpip(framebuffer, *scene, tcpip, now_ms);
                         render_connecting(framebuffer, *scene);
-                        SDL_UpdateTexture(win.texture, nullptr, framebuffer.data(), fb_width(framebuffer) * 4);
+                        SDL_UpdateTexture(win.texture, nullptr, shown_frame(framebuffer).data(), fb_width(framebuffer) * 4);
                         SDL_RenderClear(win.renderer);
                         SDL_RenderTexture(win.renderer, win.texture, nullptr, nullptr);
                         SDL_RenderPresent(win.renderer);
@@ -1935,8 +1961,14 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             // game (the OS pointer is hidden). DC6 frames anchor bottom-
             // left, which puts the fingertip on the hotspot. Palette of
             // the screen underneath.
-            // ponytail: frame 0 idle, the closed hand (7) while pressed;
-            // D2 plays the grab frames in between.
+            // The hand plays CursorAnim's row and frame (FUN_004683c0 draws
+            // row 0x7a6adc at frame 0x7a6ae0 >> 8, then FUN_00468310 steps it).
+            // The mouse's press, release and moves reach the hand whether it's drawn or not (a held
+            // item, an identify pick, a pad's field mode), so a release then can't leave it pressed.
+            if (mouse.press_this_frame) cursor_anim.press(now_ms);
+            if (mouse.release_this_frame) cursor_anim.release(now_ms);
+            if (mouse.x != cursor_seen.first || mouse.y != cursor_seen.second) cursor_anim.move(now_ms);
+            cursor_seen = { mouse.x, mouse.y };
             const int cursor_dx = (fb_width(framebuffer) - int(kScreenWidth)) / 2;
             bool os_cursor = false;   // the OS shows the gauntlet this frame (hw_cursor.hpp)
             if (g_cursor_off.load(std::memory_order_relaxed)) {
@@ -1956,7 +1988,10 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                 const auto& pal = screen == Screen::InGame
                                       ? (scene->act_pal.entries().empty() ? scene->pal : scene->act_pal)
                                   : screen == Screen::CharCreate ? scene->charselect_pal : scene->pal;
-                const auto& frame = scene->cursor.frame(0, mouse.down ? 7 : 0);
+                const auto& row_sprite = scene->cursor_rows[std::size_t(std::clamp(cursor_anim.row, 0, 5))];
+                const auto& sheet = row_sprite.frames_per_direction() > std::uint32_t(cursor_anim.frame()) ? row_sprite : scene->cursor;
+                const auto& frame = sheet.frame(0, std::uint32_t(&sheet == &row_sprite ? cursor_anim.frame() : 0));
+                cursor_anim.tick(now_ms);
                 // Co-op with two pads or more: the first player's cursor in their seat's colour.
                 const bool seat_colour = coop_game && std::ranges::count_if(gamepads.pads(), [](const Gamepads::Pad& pad) { return !pad.built_in; }) >= 2;
                 const auto& lead = kSeatColours[std::size_t(std::clamp(session.focus_colour(), 0, 3))];
@@ -1982,7 +2017,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
         if (!(wflags & SDL_WINDOW_MINIMIZED) && !d2d::lockstep::skip_draw()) {
             current_phase.store(std::uint32_t(MainPhase::Upload),
                                 std::memory_order_relaxed);
-            SDL_UpdateTexture(win.texture, nullptr, framebuffer.data(), fb_width(framebuffer) * 4);
+            SDL_UpdateTexture(win.texture, nullptr, shown_frame(framebuffer).data(), fb_width(framebuffer) * 4);
             SDL_RenderClear(win.renderer);
             SDL_RenderTexture(win.renderer, win.texture, nullptr, nullptr);
             current_phase.store(std::uint32_t(MainPhase::Present),
@@ -2350,7 +2385,7 @@ int main(int argc, char** argv) {
         const fs::path out = fs::path(args[1]).is_relative() ? shot_dir / args[1]
                                                              : fs::path(args[1]);
         const auto shoot = [&framebuffer, out] {
-            const auto written = d2d::screenshot::save_png(out, framebuffer, std::uint32_t(fb_width(framebuffer)), kScreenHeight);
+            const auto written = d2d::screenshot::save_png(out, shown_frame(framebuffer), std::uint32_t(fb_width(framebuffer)), kScreenHeight);
             return "ok " + std::to_string(written) + "\n";
         };
         if (d2d::lockstep::clock().lockstep) {   // the framebuffer is stale: draw the next frame, then answer

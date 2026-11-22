@@ -15,6 +15,7 @@
 #include <merc.hpp>
 #include <missiles.hpp>
 #include <monsters.hpp>
+#include <pets.hpp>
 #include <rules.hpp>
 #include <shatter.hpp>
 #include <skills.hpp>
@@ -60,6 +61,8 @@ bool rise_spot_blocked(const Level* level, const Crowd& crowd, std::span<const F
 
 }  // namespace
 
+// The blast is centred on the unit kicked (FUN_00553540's, esi at
+// 0x5d71f7), so it's in it.
 auto Fight::dragon_tail(const d2d::rules::Skill& skill, std::size_t target, int phys, std::uint32_t now_ms) -> void {
         const int lvl = skill_level ? skill_level(skill.id) : 1;
         const auto env = calc_env();
@@ -74,6 +77,8 @@ auto Fight::dragon_tail(const d2d::rules::Skill& skill, std::size_t target, int 
         }
     }
 
+// A hit taken in GH fires the bolts 2 frames on (event 7,
+// FUN_005a37d0).
 // Each monster's mod hooks in the fight (monsters.md "Boss mods in the fight"), incl. mod 34's FUN_005a3840 / FUN_005a3910.
 auto Fight::boss_events(std::span<Foe> foes, std::uint32_t now_ms) -> void {
         using d2d::rules::Boss;
@@ -117,12 +122,11 @@ auto Fight::boss_events(std::span<Foe> foes, std::uint32_t now_ms) -> void {
             // set_mode, as it dies. Hook 2 (FUN_005a3910, event 7, `rise_at`): a corpse in DD, no unique, not
             // good, its spot free around the corpse (every hero's side), fewer than 2 rises (AI scratch +0x14),
             // takes skill 0x125 in S1: life full, flags 0x4020000 off, scratch + 1, its think 0x33 frames on
-            // (`next_act`); a blocked spot tries again aip1 x 10 + 1 frames on. ponytail: the S1 end's own
-            // restore of the unit flags 0xe is `rising` off when the mode leaves S1.
+            // (`next_act`); a blocked spot tries again aip1 x 10 + 1 frames on. Srvstfunc 61 (0x5d1bf0)
+            // takes the unit flags 0xe off (`rising`); its think (FUN_005e1540) puts them back.
             if (std::ranges::contains(family, d2d::rules::umod::ai_after_death) && monster.type >= 0) {
                 const auto& type_info = game_data->monsters.types[std::size_t(monster.type)];
                 const auto& per_difficulty = type_info.diff[std::size_t(std::clamp(monster.difficulty, 0, 2))];
-                if (monster.rising && monster.mode != "S1") monster.rising = false;
                 // A death animation that ran out while no hero was near (monster_update, which ends it, is not
                 // called out of range) is over before event 7 is delivered: the corpse is in DD, as FUN_005a3910 finds it.
                 if (monster.mode == "DT" && !monster.alive() && now_ms >= monster.mode_until) set_mode(*game_data, monster, "DD", now_ms);
@@ -169,7 +173,8 @@ auto Fight::boss_events(std::span<Foe> foes, std::uint32_t now_ms) -> void {
             // becomes 0xa0, and FUN_004afc10 breaks it into ice (rules::shatter_rows) from it.
             // Each stands on the corpse unless its row has a speed (rules::shatter_row_made),
             // for its Range + LevRange at level 1, facing a draw below 64 (FUN_004cd540, flags 0x2020).
-            // ponytail: the draw is sound_rng (the client's rolls), not the missile's own seed (+0x20).
+            // The draw is on the missile's own client seed (+0x20): its room's client stream stepped once,
+            // {low, 666} (FUN_00465fd0, client_unit_seed), each made in turn.
             if (monster.mode != monster.fx_mode && monster.mode == "DT" && (monster.shatter || now_ms < monster.frozen_until)) {
                 monster.corpse_used = true;
                 monster.hit_class = (monster.hit_class & 0xf) | 0xa0;
@@ -178,8 +183,12 @@ auto Fight::boss_events(std::span<Foe> foes, std::uint32_t now_ms) -> void {
                     if (const auto found = game_data->missiles.find(std::string(d2d::rules::shatter_row_name(row)));
                         found != game_data->missiles.end() && d2d::rules::shatter_row_made(found->second.vel, found->second.vel_lev)) {
                         const int ice_frames = d2d::rules::missile_range(found->second.range, found->second.lev_range, 1);
-                        Missile ice{ &found->second, monster.unit.x, monster.unit.y, 0, 0, sound_rng(64), now_ms, now_ms + std::uint32_t(std::max(ice_frames, 1)) * 40, {} };
+                        auto client_seed = level ? client_unit_seed(*level, room_of(*level, monster.unit.x, monster.unit.y)) : d2d::rules::Rng{ 1 };
+                        const int facing = client_seed(64);
+                        Missile ice{ &found->second, monster.unit.x, monster.unit.y, 0, 0, facing, now_ms, now_ms + std::uint32_t(std::max(ice_frames, 1)) * 40, {} };
                         ice.visual_only = true;
+                        ice.client_seed = client_seed;
+                        ice.client_seeded = true;
                         pending.push_back(std::move(ice));
                     }
             }
@@ -284,6 +293,7 @@ auto Fight::quest_death(Monster& boss, std::uint32_t now_ms) -> void {
                 for (const auto& [room_level, near_room] : near_rooms(*game_data, *level, boss.unit.x, boss.unit.y))
                     if (room_level == level) rooms.push_back(near_room);
             }
+            restamp();                                               // the lists as they stand now (FUN_0064c2c0 re-files a unit as it changes rooms)
             std::vector<d2d::rules::RoomUnit> units;
             units.reserve(monsters.size());
             for (const auto& other : monsters) {
@@ -292,7 +302,7 @@ auto Fight::quest_death(Monster& boss, std::uint32_t now_ms) -> void {
                 const bool undead = other.type >= 0 && std::size_t(other.type) < game_data->monsters.types.size() && game_data->monsters.types[std::size_t(other.type)].undead;
                 const bool take = std::ranges::contains(rooms, other_room) && other.targetable() && other.align == 0 && other.type != row(0x14d)
                     && off_x * off_x + off_y * off_y <= hook.radius * hook.radius && (!hook.undead_only || undead);
-                units.push_back({ other_room, take });
+                units.push_back({ other_room, take, other.unit.room_stamp });
             }
             for (const int index : d2d::rules::room_order(units, rooms)) {
                 auto& other = monsters[std::size_t(index)];
@@ -503,12 +513,40 @@ auto Fight::player_thorns(std::size_t target, const d2d::rules::Blow& blow) -> v
             actor->self_hurt += std::int64_t(std::max(thorns * (100 - hero.dr_pct) / 100 - hero.dr_flat, 0)) << 8;
 }
 
-auto Fight::pet_strike(Pet& pet, std::size_t target, const d2d::rules::Blow& struck, std::uint32_t now_ms) -> void {
+auto Fight::pet_strike(Pet& pet, std::size_t target, const d2d::rules::Blow& struck, std::uint32_t now_ms, bool curse_in_swing) -> void {
         const int thorns = monsters[target].props.thorns;
         auto blow = struck;
-        if (const int percent = pet_buff_stat(pet, d2d::d2s::kDamagePercent); percent != 0 && blow.hit)   // a curse's (Weaken) on its physical part
+        // A curse's damagepercent (Weaken) is in a blow built by pet_swing (before the roll, curse_in_swing); one
+        // from another fighter (a Shadow's owner's, its kick's) takes its share here.
+        // ponytail: those blows' stat 25 isn't joined to their fighter's percent before the roll.
+        if (const int percent = pet_buff_stat(pet, d2d::d2s::kDamagePercent); !curse_in_swing && percent != 0 && blow.hit)
             blow.damage = std::max(blow.damage + d2d::rules::resisted(blow.phys * percent / 100, target_of(target).res[0]), 0);
+        const int target_life = monsters[target].life_fine();               // as FUN_005c6530 reads it: before the blow's loss
         const bool landed = land(target, blow, false, now_ms, pet.monster.id);
+        // Blood Golem's life steal (its skill's domeleedamage event, func 23: rules::blood_golem_steal), on the
+        // golem before the struck one's thorns come back (event 5 before event 1 / 2, FUN_0057c6c0).
+        if (const auto* skill = game_data->skills.get(pet.skill); landed && skill && !dead()) {   // an owner dying: none at all (0x5c65d4)
+            for (std::size_t event = 0; event < 3; ++event) {
+                if (skill->aura_event[event] != "domeleedamage" || skill->aura_event_func[event] != 23) continue;
+                const auto& victim = monsters[target];
+                const int drain = game_data->monsters.types[std::size_t(victim.type)].diff[std::size_t(victim.difficulty)].drain;
+                const int owner_max = int(actor->character.stats.values[d2d::d2s::kMaxLife]);
+                // The steal reads blow.phys_fine, the swing's physical with any Weaken in it (pet_swing, FUN_0057b420).
+                const auto lives = d2d::rules::blood_golem_steal(true, drain, victim.align == 0, blow.phys_fine, target_life,
+                                                                 d2d::rules::calc_dm(skill->par[0], skill->par[1], pet.level), skill->par[2], true,
+                                                                 { int(actor->character.stats.values[d2d::d2s::kLife]), pet.monster.life_fine() }, owner_max,
+                                                                 pet.monster.max_life_fine());
+                actor->character.stats.values[d2d::d2s::kLife] = lives.owner_life;
+                pet.monster.set_life_fine(lives.golem_life);
+            }
+        }
+        // Its item_slow's domeleedamage (func 19, FUN_005c0310; Clay Golem's aurastat, hooked by FUN_005c4470
+        // 0x5c4686..0x5c46f2): the struck monster slowed (rules::item_slow, put_slow).
+        if (auto& victim = monsters[target]; landed && pet.slow != 0 && victim.type >= 0) {
+            const bool boss = game_data->monsters.types[std::size_t(victim.type)].boss_column;
+            if (const int slow = d2d::rules::item_slow(pet.slow, 1, victim.target(*game_data).special, boss, false, victim.boss == d2d::rules::Boss::superunique))
+                put_slow(*game_data, victim, slow, now_ms);
+        }
         // A MonProp thorns monster's flat value back on the pet (FUN_005bf670),
         // a monster striker: through its own damage resist, as a monster's hit on a monster.
         if (landed && thorns > 0) pet_hurt(pet, d2d::rules::resisted(thorns, pet.monster.target(*game_data).res[0]), now_ms);

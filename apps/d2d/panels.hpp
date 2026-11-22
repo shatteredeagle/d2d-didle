@@ -4,6 +4,7 @@
 
 #include "common.hpp"
 #include "scene.hpp"
+#include "touch_quest_notice.hpp"
 
 #include <ai.hpp>
 #include <automap_cells.hpp>
@@ -315,7 +316,7 @@ int automap_cel(const Scene& scene, const Level& level, int orientation, int mai
 // level's monsters with a MonStats2 automapCel, into list 2 (FUN_00458dc0
 // -> FUN_00457e80), the player at (player_x, player_y) cells.
 void automap_icons(const GameData& game_data, const Level& level, Automap& automap, float player_x, float player_y,
-                   const std::vector<UnitState>& states, std::span<const d2d::game::Monster> monsters = {});
+                   const std::vector<UnitState>& states, std::span<const d2d::game::Monster> monsters = {}, const d2d::game::Spawning* spawning = nullptr);
 
 void draw_automap(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const Automap& automap, float player_x, float player_y);
 
@@ -392,6 +393,7 @@ inline constexpr std::array<int, 5> kQuestTabX = { 5, 0x43, 0x81, 0xbf, 0xfd };
 inline constexpr std::array<int, 4> kQuestTabXClassic = { 5, 0x52, 0x9f, 0xec };
 // The log's client state (QuestLog.cpp's globals).
 struct QuestLog {
+    touch::QuestNotice touch_notice;
     bool open = false;                       // UI 0xf
     int act = 0, slot = -1;                  // the tab (0x7c0255) and the quest picked (0x7bf2b9)
     int pressed = -1;                        // the icon held down (0x7bf2b5)

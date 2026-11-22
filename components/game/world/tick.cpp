@@ -68,7 +68,7 @@ int object_op_ticks(const Npc& npc) {
     int client = -1;
     if (npc.frames[1] != 1) {
         const int need = (int(npc.frames[1]) - 1 - int(npc.loop_from[1])) * 256;
-        const int rate = object_frame_delta(npc, 1);
+        const int rate = object_frame_delta_peek(npc, 1);
         if (need <= 0) client = 0;
         else if (rate) client = (need + rate - 1) / rate;
     }
@@ -253,7 +253,7 @@ auto World::life_update_frame(std::uint32_t tick_ms) -> void {
 // The merc's items run too (game.exe's timer is on any item unit), never
 // mended: an item's owner id (item data +0xc) is its inventory's owner only
 // when that's a player (FUN_0063afd0), else -1.
-auto World::replenish_frame() -> void {
+auto World::replenish_frame(std::uint32_t tick_ms) -> void {
         const auto& tables = game_data->rules;
         bool mended = false;
         const auto due = [&](d2d::d2s::Item& item, bool owned) {
@@ -261,10 +261,12 @@ auto World::replenish_frame() -> void {
         };
         for (auto& item : actor->character.items)
             if (due(item, true)) { d2d::rules::wield_enters(tables, actor->character.items, item); mended = true; }
-        if (actor->held) (void)due(*actor->held, true);
+        bool held_mended = false;
+        if (actor->held) held_mended = due(*actor->held, true);
         for (auto& item : actor->character.merc_items) (void)due(item, false);
         for (auto& page : actor->store.tabs) for (auto& item : page) (void)due(item, false);   // the vendor's window: its stock
         if (mended) settle_requirements(*game_data, actor->character);
+        if (mended || held_mended) hand_skills(tick_ms);   // FUN_0055f900 -> FUN_0055c5c0, an owner's item
     }
 
 // The same for what lies on the floors, every level's, never mended: an
@@ -323,9 +325,18 @@ auto World::tick(std::span<const Order> orders, std::uint32_t now_ms, std::uint3
         if (now_ms - day_at > 1000) day_at = now_ms;
         day_frames.clear();
         for (; now_ms - day_at >= kTickMs; day_at += kTickMs) day_frames.push_back(day_at);
+        auto sweep_rooms = [&] {
+            std::vector<RoomPosition> room_positions;
+            room_positions.reserve(players.size());
+            for (const auto& player : players)
+                room_positions.push_back({ level_of(*player), player->player.x, player->player.y });
+            for ([[maybe_unused]] const auto frame_at : day_frames)
+                sweep_idle_rooms(*game_data, fight.spawning, room_positions);
+        };
         first_turn = true;
         if (!split_levels) {
             tick_level(orders, now_ms, last_ms);
+            sweep_rooms();
             gidbinn_due = false;                             // a3q3's one look (FUN_005b9a30): this tick's turns only
             hand_out_announced();
             if (turn_done) turn_done();
@@ -367,6 +378,7 @@ auto World::tick(std::span<const Order> orders, std::uint32_t now_ms, std::uint3
         fight.heroes = std::move(all_heroes);
         act_as(lead());
         swap_to(lead().on_level);                                  // the host's screen: where its player is now
+        sweep_rooms();
         hand_out_announced();                                // the joiners have them in their next View
     }
 
@@ -450,7 +462,7 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
                 credit_party([&] { act1_tick(); act2_tick(); if (quest_step) { act1_quest_step(); act2_quest_step(); act3_quest_step(); act4_quest_step(); act5_quest_step(); } });
             }
             tyrael_frame();
-            each_player([&](Player&) { stamina_frame(); replenish_frame(); life_update_frame(frame_at); footstep_frame(frame_at); find_voice(frame_at); });
+            each_player([&](Player&) { stamina_frame(); replenish_frame(frame_at); life_update_frame(frame_at); footstep_frame(frame_at); find_voice(frame_at); });
         }
         day_at = day_end;
         each_player([&](Player& player) {
@@ -563,8 +575,8 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
                     // The slain message (FUN_00580ec0 -> FUN_0054d8a0) goes out only with a killer, named as
                     // the client's FUN_0049eb10 shows it: a monster's MonStats NameStr or its SuperUnique's
                     // name, an object's Objects.txt Name ("an Exploding Barrel", 0xc98, for object 0xb).
-                    // ponytail: the killer is the last blow's this frame (Foe::striker_id), not the record that took
-                    // the life under one point. FUN_0054d8a0 swaps a monster killer for its owner (FUN_0058f0d0)
+                    // The killer is the striker of the record that took the life under one point (Fight::hurt_side
+                    // walks the frame's blows in landing order). FUN_0054d8a0 swaps a monster killer for its owner (FUN_0058f0d0)
                     // only when that owner is a player; no pet or merc strikes a player here (no PvP), and a
                     // monster's owner (party_owner) is a monster, so the killer stands as it is.
                     if (const auto killer = killer_name(actor->killer); split_levels && !killer.empty()) {
@@ -581,6 +593,14 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
             for (const auto& command : cmds) {
                 if (std::holds_alternative<cmd::Resurrect>(command) || std::holds_alternative<cmd::Say>(command)) continue;
                 if (actor->ghost && !std::holds_alternative<cmd::Move>(command) && !std::holds_alternative<cmd::Run>(command)) continue;   // a ghost only walks
+                const auto worn = [&] {
+                    std::vector<std::pair<std::uint32_t, int>> worn_now;
+                    for (const auto& item : actor->character.items)
+                        if (item.location == d2d::d2s::item_location::kEquipped) worn_now.emplace_back(item.id, item.slot + (item.wielded ? 0x100 : 0));
+                    return worn_now;
+                };
+                const auto worn_before = worn();
+                const auto header_before = actor->character.header.weapon_set;
                 apply(command, now_ms);
                 // ItemMode.cpp's server moves end with FUN_0055dbc0: a hand's or body
                 // slot's item off (FUN_00560cd0) or on (FUN_005606b0 ..), into the
@@ -590,6 +610,10 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
                     || std::holds_alternative<cmd::SwapWeapons>(command) || std::holds_alternative<cmd::Buy>(command) || std::holds_alternative<cmd::Sell>(command)
                     || std::holds_alternative<cmd::Repair>(command))
                     settle_requirements(*game_data, actor->character);
+                // A body slot's item off or on and the weapon switch then run the hand-skill
+                // pass (FUN_00560cd0, FUN_005606b0, FUN_00560f00, FUN_00561220, FUN_00563d20,
+                // FUN_005616a0 -> FUN_0055c5c0); a mend's is in deal / replenish_frame.
+                if (worn() != worn_before || actor->character.header.weapon_set != header_before) hand_skills(now_ms);
             }
             // In reach as the server's interact has it (FUN_005b0f50): an
             // object by rules::object_reach (a player's size 2) with no wall
@@ -815,7 +839,12 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
         // The player's mode as the merc's think reads it: 2 walk, 3 run, 6 walk in town.
         for (auto& player : players)
             player->owner_mode = !player->player.walking ? 1 : player->running && player->character.stats.values[d2d::d2s::kStamina] > 0 ? 3 : in_moor ? 2 : 6;
+        // The fight moves players too (a leap's flight, a knockback's slide:
+        // Fight::hurt_side): the leash again after it.
+        std::vector<std::pair<float, float>> before_fight;
+        for (const auto& player : players) before_fight.emplace_back(player->player.x, player->player.y);
         fight.world(in_moor, now_ms, elapsed, crowd);
+        leash(before_fight);
         den_count(now_ms);                                       // the killers' credit, then their party's (den_count)
         each_player([&](Player& player) {
             if (std::exchange(player.reassigned, false)) player.events.push_back(ev::Reassigned{});
@@ -866,7 +895,15 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
         raise_step(elapsed, now_ms);
         if (in_town(level))                                      // the party in a town: its ghosts are up again
             each_player([&](Player& player) { if (player.ghost) revive(player, now_ms); });
+        hand_statuses(now_ms);
         loot.standing = nullptr;                                 // the crowd dies with this tick
+    }
+
+auto World::hand_statuses(std::uint32_t now_ms) -> void {
+        each_player([&](Player& player) {
+            const auto& header = player.character.header;
+            player.hand_status = { fight.skill_status(int(header.left_skill), now_ms), fight.skill_status(int(header.right_skill), now_ms) };
+        });
     }
 
 // State 153 on a unit: each client's setfunc 2 (FUN_004d87e0) dips its

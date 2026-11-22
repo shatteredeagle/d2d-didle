@@ -34,7 +34,12 @@ apart (`Monster::frozen_until`, `freeze()`).
 It fills a params block (AI control at monster data +0x28, MonStats row)
 and goes, stopping at the first step that acts:
 
-1. FUN_005b10e0: state 0x15 stands 3; FUN_005b0f50; FUN_005b0ff0 (flee from the unit at AI control +0x0c).
+1. FUN_005b10e0: state 0x15 stands 3; FUN_005b0f50; FUN_005b0ff0, the walk back to the unit AI control +0x0c / +0x10 names
+   (FUN_005dd330 sets it: a unique's minions their leader, FUN_005a0c00 0x5a0cb9; a revived monster its owner, FUN_005c55c0;
+   item_reanimate's monster its player, FUN_005c07a0; Taunt's its taunter, FUN_005d8570). Without WL (FUN_0046c140(row, 2)), the unit not found or dead or dying: +0xc cleared.
+   Within 1 of a player (+0x10 0): a back-off 0x13 from it (FUN_005defe0), failing that the walk. Over 0x14 (FUN_005dc380,
+   its own size off): FUN_005de190(7, 0, 0x28), a walk to a spot 0x13 about it (FUN_005df530); the step acts.
+   `tools/emu/leader_follow.py`, `rules::leader_follow`; d2d: a unique's minions (`Monster::leader_lost`).
 2. FUN_005b1650: the target search the MonAI table entry names (0x73ca18 + ai × 16; a special AI's 0x73d358, FUN_005b15d0):
    - type 1: FUN_005de890 (search; none found: stand or wander; its
      collision bit 0x40 test is FUN_0064d910 on the unit's own pattern,
@@ -383,7 +388,7 @@ worktree root, with `GAME_EXE` set to stock 1.14d:
 ```sh
 mkdir -p build/ai-boss-range
 uv run --no-sync --project tools/emu python tools/emu/ai_boss_player_range.py --cpp > build/ai-boss-range/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-boss-range/cases.cpp -o build/ai-boss-range/cases
+c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-boss-range/cases.cpp build/components/rules/librules.a -o build/ai-boss-range/cases
 build/ai-boss-range/cases > build/ai-boss-range/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_boss_player_range.py --cases build/ai-boss-range/cases.txt --exe "$GAME_EXE"
 ```
@@ -397,7 +402,7 @@ From the worktree root with `GAME_EXE` set to stock 1.14d:
 ```sh
 mkdir -p build/ai-diablo-melee
 uv run --no-sync --project tools/emu python tools/emu/ai_diablo_melee_choice.py --cpp > build/ai-diablo-melee/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-diablo-melee/cases.cpp -o build/ai-diablo-melee/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-diablo-melee/cases.cpp build/components/rules/librules.a -o build/ai-diablo-melee/cases
 build/ai-diablo-melee/cases > build/ai-diablo-melee/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_diablo_melee_choice.py --cases build/ai-diablo-melee/cases.txt --exe "$GAME_EXE"
 ```
@@ -460,7 +465,7 @@ check search ordering or the later skill action. From the worktree root with
 ```sh
 mkdir -p build/ai-mephisto-target
 uv run --no-sync --project tools/emu python tools/emu/ai_mephisto_target_choice.py --cpp > build/ai-mephisto-target/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-mephisto-target/cases.cpp -o build/ai-mephisto-target/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-mephisto-target/cases.cpp build/components/rules/librules.a -o build/ai-mephisto-target/cases
 build/ai-mephisto-target/cases > build/ai-mephisto-target/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_mephisto_target_choice.py --cases build/ai-mephisto-target/cases.txt --exe "$GAME_EXE"
 ```
@@ -547,7 +552,7 @@ with the emulator set up and `GAME_EXE` pointing to stock 1.14d:
 ```sh
 mkdir -p build/ai-imp-ride
 uv run --no-sync --project tools/emu python tools/emu/ai_imp_ride_init.py --cpp > build/ai-imp-ride/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-imp-ride/cases.cpp -o build/ai-imp-ride/cases
+c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-imp-ride/cases.cpp build/components/rules/librules.a -o build/ai-imp-ride/cases
 build/ai-imp-ride/cases > build/ai-imp-ride/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_imp_ride_init.py --cases build/ai-imp-ride/cases.txt --exe "$GAME_EXE"
 ```
@@ -560,7 +565,7 @@ skill action. From the worktree root, with the same `GAME_EXE`:
 ```sh
 mkdir -p build/ai-imp-teleport
 uv run --no-sync --project tools/emu python tools/emu/ai_imp_teleport_point.py --cpp > build/ai-imp-teleport/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-imp-teleport/cases.cpp -o build/ai-imp-teleport/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-imp-teleport/cases.cpp build/components/rules/librules.a -o build/ai-imp-teleport/cases
 build/ai-imp-teleport/cases > build/ai-imp-teleport/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_imp_teleport_point.py --cases build/ai-imp-teleport/cases.txt --exe "$GAME_EXE"
 ```
@@ -574,7 +579,7 @@ checked. From the worktree root, with `GAME_EXE` set to stock 1.14d:
 ```sh
 mkdir -p build/ai-countess-firewall
 uv run --no-sync --project tools/emu python tools/emu/ai_countess_firewall.py --cpp > build/ai-countess-firewall/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-countess-firewall/cases.cpp -o build/ai-countess-firewall/cases
+c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-countess-firewall/cases.cpp build/components/rules/librules.a -o build/ai-countess-firewall/cases
 build/ai-countess-firewall/cases > build/ai-countess-firewall/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_countess_firewall.py --cases build/ai-countess-firewall/cases.txt --exe "$GAME_EXE"
 ```
@@ -742,7 +747,7 @@ root, with `GAME_EXE` set to stock 1.14d:
 ```sh
 mkdir -p build/ai-baal-melee
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_melee_choice.py --cpp > build/ai-baal-melee/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-melee/cases.cpp -o build/ai-baal-melee/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-melee/cases.cpp build/components/rules/librules.a -o build/ai-baal-melee/cases
 build/ai-baal-melee/cases > build/ai-baal-melee/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_melee_choice.py --cases build/ai-baal-melee/cases.txt --exe "$GAME_EXE"
 ```
@@ -755,7 +760,7 @@ post-action seed is not compared because some d2d actions draw again.
 ```sh
 mkdir -p build/ai-baal-blocked
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_blocked_choice.py --cpp > build/ai-baal-blocked/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-blocked/cases.cpp -o build/ai-baal-blocked/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-blocked/cases.cpp build/components/rules/librules.a -o build/ai-baal-blocked/cases
 build/ai-baal-blocked/cases > build/ai-baal-blocked/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_blocked_choice.py --cases build/ai-baal-blocked/cases.txt --exe "$GAME_EXE"
 ```
@@ -778,7 +783,7 @@ IDs and levels are hooked. It compares action outcomes, with choices 2 and
 ```sh
 mkdir -p build/ai-baal-hands
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_hand_predicate.py --cpp > build/ai-baal-hands/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-hands/cases.cpp -o build/ai-baal-hands/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-hands/cases.cpp build/components/rules/librules.a -o build/ai-baal-hands/cases
 build/ai-baal-hands/cases > build/ai-baal-hands/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_hand_predicate.py --cases build/ai-baal-hands/cases.txt --exe "$GAME_EXE"
 ```
@@ -791,7 +796,7 @@ and does not compare the seed after the action.
 ```sh
 mkdir -p build/ai-baal-clear
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_clear_choice.py --cpp > build/ai-baal-clear/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-clear/cases.cpp -o build/ai-baal-clear/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-baal-clear/cases.cpp build/components/rules/librules.a -o build/ai-baal-clear/cases
 build/ai-baal-clear/cases > build/ai-baal-clear/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_baal_clear_choice.py --cases build/ai-baal-clear/cases.txt --exe "$GAME_EXE"
 ```
@@ -818,8 +823,12 @@ uv run --no-sync --project tools/emu python tools/emu/ai_baal_clear_choice.py --
   max life (stat 7, FUN_00625d10) or it's no player, else Blood Mana
   (Skill7) at a player; 9 Tentacles (0x13b, S2); 10 A2; 11 Nova (0x13c,
   S3); 12 Inferno (0x13d, S1); 13 Cold Missiles (0x13e, A1); 14 Teleport
-  (Skill5) to him + (him − target) × 25 / FUN_006416d0 (uber Baal 0x2c5:
-  the target's spot); 15 a clone (FUN_005fc860), then stand 5; else stand 5.
+  (Skill5): him + (him − target) × 25 / FUN_006416d0 is worked out, then its
+  words are FUN_0054dc40's outputs (ECX game, EDX his room; no unit, his
+  class, &x, &y, 0; `ret 0x14`): 20 tries at random in his room on its
+  seed, the first FUN_005b2f20 places him at radius -1; none, act 0
+  (stand 5). So he lands somewhere in his room, never 25 off (uber Baal
+  0x2c5 skips it: the target's spot); 15 a clone (FUN_005fc860), then stand 5; else stand 5.
 - Clone (FUN_005fc860): none while one of his lives (FUN_0058f380 /
   FUN_005fc830); baalclone (0x23a) at his spot + low % 24 − 12 per axis
   (his seed), a third of his max life and life, regen 0, flags 0x4020000
@@ -853,7 +862,7 @@ comparison. From the worktree root with `GAME_EXE` set to stock 1.14d:
 ```sh
 mkdir -p build/ai-korlic
 uv run --no-sync --project tools/emu python tools/emu/ai_korlic_no_skill.py --cpp > build/ai-korlic/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-korlic/cases.cpp -o build/ai-korlic/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-korlic/cases.cpp build/components/rules/librules.a -o build/ai-korlic/cases
 build/ai-korlic/cases > build/ai-korlic/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_korlic_no_skill.py --cases build/ai-korlic/cases.txt --exe "$GAME_EXE"
 ```
@@ -866,7 +875,7 @@ approach branches are not checked.
 ```sh
 mkdir -p build/ai-madawc
 uv run --no-sync --project tools/emu python tools/emu/ai_madawc_no_skill.py --cpp > build/ai-madawc/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-madawc/cases.cpp -o build/ai-madawc/cases
+c++ -std=c++23 -Icomponents -Icomponents/rules -Icomponents/d2s -Icomponents/txt build/ai-madawc/cases.cpp build/components/rules/librules.a -o build/ai-madawc/cases
 build/ai-madawc/cases > build/ai-madawc/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_madawc_no_skill.py --cases build/ai-madawc/cases.txt --exe "$GAME_EXE"
 ```
@@ -1163,7 +1172,7 @@ Minions and Leader election:
   counts unless its mode is Death/Dead, a monster killer unless Death/Kick
   and only if `UNITS_CheckIfCanAttackTarget` allows it (masked, not
   branched: `-(canAttack) & killer`); otherwise null. This is the
-  Overseer's `attacker` input (`act5.cpp:59`, `monsters.hpp:1343`: "the one
+  Overseer's `attacker` input (`act5.cpp:59`, `monsters.hpp:1001`: "the one
   that last struck at it").
 - **The catapult-gone check, `FUN_005edf70`/`AI_Monster_FindDeadMonsterNearby`**
   (`ECX` game, `EDX` unit; halts at 0x141b with no room): `MONSTERS_GetUpgradeSkillsAndCount`
@@ -1172,7 +1181,7 @@ Minions and Leader election:
   (`× try count`) and call `SUNITINACTIVE_CheckDeadMonsterAtCoords(game,
   room, x, y, classId − 0x13)`; the first hit's nonzero handle is returned,
   0 after three misses. This is the CatapultSpotter's "catapult gone" test
-  (`act5.hpp:239`, `monsters.hpp:1352`), despite the generic name.
+  (`act5.hpp:239`, `monsters.hpp:1010`), despite the generic name.
 - **The upgrade anim-flags getter, `FUN_0063ee10`/`MONSTERS_GetUpgradeSkillsAndCount`**
   (`MonStats.cpp`, `__stdcall`; halts at line 0x2c8/0x2c9 on a non-monster
   unit or an out-of-range upgrade index): `MONSTERTBLS_GetUpgradeDataByMonStatsId(classId,

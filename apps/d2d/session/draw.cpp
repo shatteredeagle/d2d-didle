@@ -40,6 +40,7 @@
 #include <quests_act5.hpp>
 #include <rules.hpp>
 #include <shake.hpp>
+#include <staff_show.hpp>
 #include <userdir.hpp>
 
 #include <algorithm>
@@ -87,7 +88,7 @@ auto ClientSession::open_menu(int npc) -> void {
 
 auto ClientSession::trade_result(const ev::TradeResult& result, int mouse_x, int mouse_y) -> void {
         if (result.npc < 0) {
-            if (store.npc >= 0) npc_menu = open_trade_refused(*scene, store.npc, result.result, mouse_x, mouse_y);
+            if (store.npc >= 0) { store.refused(); npc_menu = open_trade_refused(*scene, store.npc, result.result, mouse_x, mouse_y); }
             return;
         }
         if (!level || std::size_t(result.npc) >= level->npcs.size()) return;
@@ -117,6 +118,7 @@ auto ClientSession::draw(std::vector<std::uint8_t>& framebuffer, const Mouse& mo
     if (screen_w == int(kScreenWidth)) {
         draw_view(framebuffer, nullptr, mouse, frame_ms);
         draw_touch(framebuffer);
+        draw_combat_previews(framebuffer);
         draw_coop_portraits(framebuffer, left_panel_open());
         return;
     }
@@ -127,6 +129,7 @@ auto ClientSession::draw(std::vector<std::uint8_t>& framebuffer, const Mouse& mo
     for (std::size_t y = 0; y < kScreenHeight; ++y)
         std::copy_n(ui_buffer.begin() + std::ptrdiff_t(y * kScreenWidth * 4), kScreenWidth * 4,
                     framebuffer.begin() + std::ptrdiff_t((y * std::size_t(screen_w) + std::size_t(off)) * 4));
+    draw_combat_previews(framebuffer);
     draw_coop_portraits(framebuffer, left_panel_open());       // on the whole frame: widescreen's spare width
 }
 
@@ -194,6 +197,9 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         const std::pair<float, float> hero_at{ hero_x, hero_y };
         state_clock.now = frame_ms;
         std::vector<View::Shot> client_effects = den_beams;
+        for (const auto& spark : spark_trail.sparks) client_effects.push_back(spark.shot);
+        if (staff_show.level == level)   // the staff's light show, on its own level only
+            for (const auto& shot : staff_show.shots) client_effects.push_back(shot.shot);
         if (cairn_flash) {
             const std::uint32_t lifetime = std::uint32_t(std::max(cairn_flash->info ? cairn_flash->info->range : 0, 1)) * kTickMs;
             if (frame_ms - cairn_flash->born < lifetime) client_effects.push_back(*cairn_flash);
@@ -256,6 +262,9 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                 if (shown != net_alert_ms.end()) alert_clocks[i].start = frame_ms - (world_ms - shown->second);
             }
         }
+        // The orifice's light_jet (0x46b100): once, from the light show's start, on its level.
+        std::vector<ObjectFlash> object_flashes;
+        if (staff_show.playing && staff_show.level == level) object_flashes.push_back({ staff_show.orifice, d2d::rules::staff_show::kLightJet, staff_show.born });
         Unit player_look{};
         auto look_states = player_states(*scene, view);
         if (net_game)
@@ -349,7 +358,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                       !(pmode == kModeDD && !view.corpses.empty()),    // dead, the corpse lies there instead
                       &player_look, alt_held || pad_show_items || function_held(keys::kShowItems),   // Alt, or a slot bound to Show Items
                       Hud{ view.poisoned, view.running, run_down, character.header.weapon_set != 0, coop_hud_hidden() || touch_compact,
-                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks);
+                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes);
         for (const auto& body : view.bodies)                       // local co-op: a body being raised
             if (body.raisers > 0 || body.raised > 0) {
                 const float dx = body.x - cam_x, dy = body.y - cam_y;
@@ -578,7 +587,7 @@ auto ClientSession::draw_chat(std::vector<std::uint8_t>& framebuffer, bool left_
     // function's other rule (wrap_edit_box's language_id). d2d reads only
     // LNG\ENG's tables (gamedata_load.cpp), the language of id 0 (row 0,
     // which 0x525260 halts unless its id is 0), so it passes 0.
-    const auto lines = chat_typing->empty() ? std::vector<std::string>{ std::string{} }
+    const std::vector<std::string> lines = chat_typing->empty() ? std::vector<std::string>{ std::string{} }
         : d2d::font::wrap_edit_box(*chat_typing, kWidth - 0x109, [&](unsigned char code) {
               if (const auto* glyph = font.find(code)) return int(glyph->width);
               return 0;
@@ -712,7 +721,7 @@ auto ClientSession::event_text(const NetGame::Event& event) const -> std::string
         static constexpr std::array<std::uint16_t, 11> kParty{ 0x277a, 0x277b, 0xfba, 0xfbb, 0xfbc, 0xfbd, 0xfbe, 0xfbf, 0xfc0, 0x277c, 0x277d };
         if (event.sub < 1 || event.sub > 11 || who.empty()) return {};
         const auto line = text(kParty[std::size_t(event.sub - 1)]);
-        if (event.sub <= 2 || event.sub >= 10) return format(line, { who });   // "%s permits you to loot his corpse."
+        if (event.sub <= 2 || event.sub >= 10) return format(line, { std::move(who) });   // "%s permits you to loot his corpse."
         return event.sub == 8 ? line + who : who + line;      // "You are now allied with " / " has left your party."
     }
     case 8: return event.name + text(0xfcc);                   // " is busy"

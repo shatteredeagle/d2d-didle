@@ -149,6 +149,13 @@ struct Npc {
     // it, roll_chest): what its rounds (FUN_00585b90) roll on. Its room
     // (Level::rooms index, -1 none): a stand rolls on the room's seed.
     mutable d2d::rules::Rng seed;
+    // The client unit's independent animation seed (seed_client_units): its
+    // room's client seed stepped once, {low, 666}; {1, 666} with no room.
+    // One made by hand (tests) keeps its spot as the seed.
+    mutable d2d::rules::Rng client_seed;
+    mutable int client_mode = -1;
+    mutable std::uint16_t client_frame_delta = 0;
+    mutable bool client_seeded = false;
     int room = -1;
     bool preoperated = false;            // a PreOperate object that starts opened (ON)
     int light = 0;                       // a monster's light radius, subtiles (MonStats2 Light)
@@ -198,6 +205,7 @@ struct Level {
     struct Critter { int row = -1, percent = 0, amount = 0; };
     std::array<Critter, 4> critters{};
     int teleport = 1;                                  // Levels.txt Teleport: 0 no, 1 yes, 2 only in a clear line (FUN_0061db70 +4)
+    std::uint32_t lays = 0;                            // the times relevel laid its rooms again (World::reopen_doors)
     d2d::ds1::Map ds1;
     std::vector<d2d::dt1::Archive> dt1s;
     // Keyed by (style, seq, type) — one map covers floors, walls, trees,
@@ -390,6 +398,10 @@ struct Level {
     d2d::rules::LevelMon mon;
     std::vector<d2d::drlg::Outdoor::RoomSeed> rooms;
     std::vector<std::uint32_t> room1_seeds;            // by `rooms` index
+    // The client's room seeds (room1 +0x6c / +0x70), from room1_seeds (else the room's own seed):
+    // seed_client_units steps one for each unit it seeds there.
+    mutable std::vector<d2d::rules::Rng> client_rooms;
+    mutable std::vector<std::uint32_t> client_room_starts;   // the room1 seed each began at: relevel can lay a room anew
     // Rooms flagged 0x800000 as built: a hidden warp tile's (FUN_0066e360)
     // or a preset's with LvlPrest Populate 0 (FUN_00666680). FUN_0054ebc0
     // (FUN_0066bb20) populates none there. By `rooms` index.
@@ -825,18 +837,22 @@ struct GameData {
                          // what misscalc reads of them (FUN_0064b340, skill_text::miss_operand).
                          int param5 = 0; std::array<int, 5> clt_params{}; std::array<int, 3> clt_hit_pars{};
                          // SubLoop, SubStart, SubStop (+0x180..+0x182): made with create flag 8, its Range runs on by
-                         // (SubStop - SubStart) x [0xd] when SubLoop (FUN_0059fa30).
-                         int sub_loop = 0, sub_start = 0, sub_stop = 0;
+                         // (SubStop - SubStart) x [0xd] when SubLoop (FUN_0059fa30). LoopAnim (+0x137): the client's
+                         // SubStart..SubStop wrap needs it with SubLoop (FUN_004d30c0).
+                         int sub_loop = 0, sub_start = 0, sub_stop = 0, loop_anim = 0;
                          int damage_rate = 0;   // DamageRate (+0x19c, stat 327 damage_framerate on the missile): a burner's flat DR / MDR x it / 1024 (rules::frame_rate_flat)
                          int dmg_func = 0, dmg_par1 = 0, dmg_par2 = 0;   // pSrvDmgFunc (5: Blessed Hammer's bonus, FUN_005ad2f0), dParam1 (undead %) and dParam2 (demon %)
                          bool next_hit = false; int next_delay = 0;   // NextHit: its hit puts state 0x56 on the unit for NextDelay frames
                          bool last_collide = false;                   // LastCollide (+4 bit 0): it passes the unit it last struck by
                          // The one-unit-a-frame, skip-the-last-unit rule (FUN_005ae1f0, FUN_005a8730) for a srvdofunc 1 or 3 row (3: the standing
-                         // clouds, FUN_005ae480 -> FUN_005ae1f0; tools/emu/standing_rehit.py) with LastCollide and neither NextHit nor Pierce.
-                         // Pierce rows keep the struck list.
-                         bool last_unit_rule() const { return last_collide && !next_hit && !pierce && (srv_do == 1 || srv_do == 3); }
+                         // clouds, FUN_005ae480 -> FUN_005ae1f0; tools/emu/standing_rehit.py) with LastCollide and not NextHit, Pierce rows
+                         // too: FUN_005a8730 doesn't test the Pierce flag (+4 bit 2), and every Pierce row has LastCollide.
+                         bool last_unit_rule() const { return last_collide && !next_hit && (srv_do == 1 || srv_do == 3); }
                          std::string sub, sub2, hit_sub;
                          std::array<const MissileInfo*, 2> subs{}; const MissileInfo* hit_sub_info = nullptr;   // those rows, loaded
+                         // The client's: CltSubMissile1 (+0x1e) and InitSteps (+0x135), the row client do 8 lays
+                         // and from what age (FUN_004d38d0; game.exe's column table FUN_00661b20).
+                         std::string clt_sub; const MissileInfo* clt_sub_info = nullptr; int init_steps = 0;
                          // ExplosionMissile (+0x16): played where it hits a unit or a wall,
                          // and at its range's end too when AlwaysExplode (+0x18c) (FUN_004d2d70).
                          std::string explosion_name; const MissileInfo* explosion = nullptr; bool always_explode = false;
@@ -1070,6 +1086,11 @@ struct Spawning {
     struct LevelState {
         std::vector<d2d::rules::Spawn> spawns;             // every spawn so far, level-relative subtiles
         std::vector<bool> up;                              // by Level::rooms index: its room1 made (and populated)
+        // Which populated rooms currently have a server room1. FUN_0052d240
+        // may drop one without clearing `up`: returning rebuilds its tiles,
+        // but the stored units, rather than the preset population, come back.
+        std::vector<bool> live;
+        std::vector<std::uint8_t> idle_sweeps;              // FUN_0061a790's room1 +0xc, saturated for d2d
         std::vector<std::size_t> order;                    // Level::rooms indices as they came up
         std::vector<std::size_t> client_order;             // the same, each batch in made order (Level::drawn)
         // The level's object placement as it stands (objgroups.cpp): objrgn's
@@ -1105,6 +1126,7 @@ struct Spawning {
     // The game's quest words (World::game_bits, a d2d::rules::QuestBits), as
     // the town markers' inits read them (FUN_00544760).
     std::array<std::uint8_t, 96> game_quests{};
+    std::uint8_t room_sweep_frame = 0;                      // FUN_0052d870 calls FUN_0052d240 every 12th frame
     // a3q5's record 0x13, its data +0xc: Khalim's Will done by a player at the
     // join (word 0x12 bit 0, FUN_005bb480): the compelling orb comes up broken.
     bool orb_smashed = false;
@@ -1123,14 +1145,32 @@ Spawning start_spawning(const GameData& game_data, int difficulty);
 // level whose spawns grew, with its first new spawn's index.
 std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& game_data, Spawning& spawning, const Level& level,
                                                                  float x, float y, bool arrived);
+struct RoomPosition { const Level* level; float cell_x, cell_y; };
+// One FUN_0061a790 age step as FUN_0052d240 uses it. `up` deliberately is
+// not cleared: room2 keeps the populated bit while room1 is absent.
+inline bool age_live_room(Spawning::LevelState& state, std::size_t room, bool held) {
+    if (room >= state.live.size() || !state.live[room]) return false;
+    if (state.idle_sweeps.size() != state.live.size()) state.idle_sweeps.resize(state.live.size());
+    if (held) { state.idle_sweeps[room] = 0; return false; }
+    if (state.idle_sweeps[room] < UINT8_MAX) ++state.idle_sweeps[room];
+    if (state.idle_sweeps[room] <= 10) return false;
+    state.live[room] = false;
+    std::erase(state.order, room);
+    std::erase(state.client_order, room);
+    return true;
+}
+// FUN_0052d240: every twelfth server frame, age live room1s not held by a
+// player's depth-1 near set and release those older than ten sweeps. Returns
+// the rooms whose tiles were dropped; their population stays stored.
+std::vector<std::pair<const Level*, std::size_t>> sweep_idle_rooms(const GameData& game_data, Spawning& spawning,
+                                                                    std::span<const RoomPosition> players);
 // Where a missile in the room holding (x, y) cells can be: that room's rect,
 // then its near list's, act subtiles {x, y, w, h} (FUN_00463740 over room1
 // +0 / +0x24). Empty when no room holds it. With `spawning`, a near room
 // counts once it's come up (Spawning::LevelState::order): room1 +0 holds
 // null for one whose room1 isn't made, and FUN_00463740 skips it. A level
-// no rooms are kept for (no state): all count.
-// ponytail: the fight's, AI's and client's callers pass no spawning yet:
-// every near room counts as up there.
+// no rooms are kept for (no state): all count. The fight, the thinks and the
+// client pass the World's.
 std::vector<std::array<int, 4>> missile_rooms(const GameData& game_data, const Level& level, float x, float y, const Spawning* spawning = nullptr);
 // The automap's rooms (FUN_00459020): the one holding (x, y) cells and its
 // near list (FUN_00619790), itself included, in the list's order: each
@@ -1189,18 +1229,45 @@ int monster_mode(std::string_view token, int unknown = 14);
 // An object's frame rate in a mode (FUN_00624390, 0x624558): FrameDelta as
 // written with Sync, else less its 1/16 plus a roll under its 1/8 on the
 // unit's seed, kept within 0..0x7fff.
-// ponytail: one roll on a seed from the object's spot, the same each time the
-// mode comes (what's drawn and object_op_ticks agree); game.exe rolls at each mode
-// set on the client unit's seed ({its room's client seed step, 666},
-// FUN_00465fd0), whose room seed isn't kept.
 inline int object_frame_delta(int delta, bool sync, d2d::rules::Rng seed) {
     if (sync) return delta;
     return std::clamp(seed(delta >> 3) + delta - (delta >> 4), 0, 0x7fff);
 }
+// The same for a placed object: its client seed (its spot) steps once on
+// entering a mode, and the rate is kept until the mode changes.
 inline int object_frame_delta(const Npc& npc, std::size_t mode) {
-    const auto spot = std::uint32_t(npc.x * 5) << 16 | std::uint32_t(npc.y * 5);   // subtiles: never moves
-    return object_frame_delta(npc.frame_delta[mode], npc.sync, d2d::rules::Rng{ spot });
+    if (npc.sync) return npc.frame_delta[mode];
+    if (!npc.client_seeded) {
+        const auto spot = std::uint32_t(npc.x * 5) << 16 | std::uint32_t(npc.y * 5);   // subtiles: never moves
+        npc.client_seed = d2d::rules::Rng{ spot };
+        npc.client_seeded = true;
+    }
+    if (npc.client_mode != int(mode)) {
+        npc.client_mode = int(mode);
+        const int delta = npc.frame_delta[mode];
+        npc.client_frame_delta = std::uint16_t(std::clamp(npc.client_seed(delta >> 3) + delta - (delta >> 4), 0, 0x7fff));
+    }
+    return npc.client_frame_delta;
 }
+// The rate object_frame_delta(npc, mode) would give, without drawing: the
+// cached one while the unit is in that mode, else the roll its seed makes
+// next. A timing query (object_op_ticks) uses it so asking about a mode the
+// unit is not in neither changes the animation cache nor steps the seed.
+inline int object_frame_delta_peek(const Npc& npc, std::size_t mode) {
+    if (npc.sync) return npc.frame_delta[mode];
+    if (npc.client_seeded && npc.client_mode == int(mode)) return npc.client_frame_delta;
+    auto seed = npc.client_seeded ? npc.client_seed : d2d::rules::Rng{ std::uint32_t(npc.x * 5) << 16 | std::uint32_t(npc.y * 5) };
+    const int delta = npc.frame_delta[mode];
+    return std::clamp(seed(delta >> 3) + delta - (delta >> 4), 0, 0x7fff);
+}
+// A client unit's first seed (FUN_00465fd0 via FUN_00466730, 0x46606a..0x466093): {1, 666}, then, with
+// a room at its spot, that room's seed (+0x6c / +0x70) stepped once (FUN_00650e40) and its low word
+// as {low, 666}. `room` is a Level::rooms index, -1 none.
+d2d::rules::Rng client_unit_seed(const Level& level, int room);
+// Each object of the level without one its client seed (its room, else the room at its spot), in the
+// level's object order: as the level is built, then as each room's objects are made. A level with no
+// room list (a camp) leaves them be: object_frame_delta seeds each from its spot.
+void seed_client_units(Level& level);
 // The game's object seed: {the game seed's second step, 666}
 // (FUN_00546c60, objrgn.cpp; the first step made the monster regions).
 inline d2d::rules::Rng object_seed(std::uint32_t map_seed) {

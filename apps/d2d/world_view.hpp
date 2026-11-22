@@ -75,6 +75,8 @@ struct Unit {
     const Scene::MissileInfo* missile = nullptr;
     float rate = 1.f;                    // animation speed (attack speed, FHR, FBR)
     int missile_rate = 0;                // a missile's own, in 256ths of a frame a tick (unit +0x4c); 0: its AnimSpeed
+    int missile_z = 0;                   // ... and its motion z, pixels down the screen (View::Shot::motion_z)
+    std::uint32_t missile_dies = 0;      // ... and when its Range runs out (View::Shot::dies), 0 unknown
     bool hold = false;                   // plays once and stays on its last frame (an opened chest)
     std::uint8_t frames = 0, loop_from = 0;   // an object's FrameCnt / Start in its mode (Npc::frames), 0: the COF's length
     std::uint16_t frame_delta = 0;            // ... and its FrameDelta: 256 a frame a tick
@@ -130,8 +132,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
 // transparent so limbs compose cleanly over each other and over tiles.
 // Trans 1 / 2 are draw modes 3 / 4, which the software renderer blends
 // through the palette's PL2 tables (FUN_00511d70; D2WinPalette.cpp copies
-// them from PL2 +0x33500 additive and +0x43500 multiply).
-// ponytail: the same sums in RGB, not the tables' nearest palette colours.
+// them from PL2 +0x33500 additive and +0x43500 multiply): palette::blend.
 // `trans`: a missile's Missiles.txt Trans, its draw mode (0 opaque). True when a pixel landed on screen.
 bool blit_dcc_frame(std::vector<std::uint8_t>& framebuffer,
                     const d2d::dcc::Frame& frame,
@@ -197,7 +198,6 @@ void draw_composite(std::vector<std::uint8_t>& framebuffer, const Scene::PlayerA
 // colour (whatever Blended Shadows says, lighting.md). Each layer the COF
 // marks (FUN_004db090: its record's shadow byte) is drawn on its own
 // (FUN_00471620 -> FUN_004f6540), so where two overlap the ground darkens twice.
-// ponytail: the darkening in RGB, not the table's palette colour.
 void shadow_composite(std::vector<std::uint8_t>& framebuffer, const Scene::PlayerAnim& anim, int dir_want, std::uint32_t elapsed_ms,
                       int anchor_x, int anchor_y);
 

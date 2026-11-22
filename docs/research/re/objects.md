@@ -257,6 +257,14 @@ type 0 then 1 on its opener, in mode 0 only) and the exploding barrel
 (`FUN_00584330` → `FUN_00584240`: type 0 on every unit of the barrel's
 room within 3 subtiles, players not in mode 0x11 and monsters not in
 mode 0xc; other barrels (class 0xb, mode 0) under 3 go off in turn):
+the walk is that one room's list (room +0x74, next +0xe8: newest
+first), so a unit just over the room's edge isn't struck, the seed's
+draws go in that order, and a barrel met in it goes off there and then
+(its blast before the rest of the list's). d2d: `World::explode` by room
+stamp, life in 256ths, the other barrels last: objects keep no stamp.
+That differs from the newest-first walk when a barrel came into the room
+after a unit in it (an object group's barrel is made after the room's
+preset monsters, and anything that walks in later is newer still).
 
 - Nothing in town (`FUN_0061ab00`) or through a wall (`FUN_00622b50`,
   mask 0x804, each unit's own footprint lifted).
@@ -293,7 +301,7 @@ stock 1.14d:
 ```sh
 mkdir -p build/ai-object-blast
 uv run --no-sync --project tools/emu python tools/emu/ai_object_blast_damage.py --cpp > build/ai-object-blast/cases.cpp
-c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-object-blast/cases.cpp -o build/ai-object-blast/cases
+c++ -std=c++23 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-object-blast/cases.cpp build/components/rules/librules.a -o build/ai-object-blast/cases
 build/ai-object-blast/cases > build/ai-object-blast/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_object_blast_damage.py --cases build/ai-object-blast/cases.txt --exe "$GAME_EXE"
 ```
@@ -324,7 +332,7 @@ act's two marker levels at 0x6e1988: (2, 37), (41, 73), (76, 102),
 (104, 108), (109, 136). With `third = (|hi - lo| + 1) / 3`: under
 `lo + third` A, under `lo + 2 third` B, else C.
 
-In d2d: `components/rules/shrines.hpp`, `Town::operate`.
+In d2d: `components/rules/shrines.hpp`, `ClientSession::operate`.
 
 - Proven: the tables and branches above, read from the decompile. The
   opening (`open_container`) is emulator-checked; the traps aren't.
@@ -337,7 +345,7 @@ In d2d: `components/rules/shrines.hpp`, `Town::operate`.
   first inventory gem with a misc.txt BetterGem goes up one, else a
   chipped gem, `rand(6)`: gcw gcr gcg gcb gcy gcv), warping (20: see
   monsters.md), locked chests and keys, the empty quarter, and all eight
-  traps (`Town::spring_trap`; rules in shrines.hpp: `kTrapMissile`,
+  traps (`ClientSession::spring_trap`; rules in shrines.hpp: `kTrapMissile`,
   `kTrapLevel`, `kPoisonNova`, `trap_undead`). The trap monster isn't
   made: its one shot leaves the chest at once. A ring's missiles strike
   each foe once.
@@ -402,7 +410,7 @@ burst, and "everyone" means everyone within 30 cells.
   else's keeps it, as does a red portal (0x3c).
 
 d2d: `World::read_portal` / `open_portal_at` / `use_portal` (server.hpp),
-the View's `portals`, drawn and lit as object 59 (town.hpp `view_units`,
+the View's `portals`, drawn and lit as object 59 (session.hpp `view_units`,
 `frame_light`); the client names them -2000 - which for Interact.
 ponytail: the caster-side spot is the nearest free 0.6 cells south of the
 player, not game.exe's search; hover names are the destination level's
@@ -544,7 +552,14 @@ Findings along the way:
   own column, not a count of the layers present.
 - Blood Raven's and the flying scimitar's oninit MonEquip items
   (FUN_005d6b60, skills.md "Summons"): one own-seed roll a row, then two
-  game-seed steps for each item made (`FUN_00559ce0`).
+  game-seed steps for each item made (`FUN_00559ce0`). Made with the
+  monster (FUN_00573cb0, oninit), so every stat the items carry is the
+  unit's (FUN_00625480 sums the lists): resistances, max life and its
+  percent, the attack rating and its percent, elemental damage on each
+  blow, poison. A boss's life scaling (FUN_005a0d20, from hpmultiply and
+  the champion kinds) then reads the whole max life (FUN_00625d10), the
+  items' share in it, writes it back scaled as the base stat 7, and the
+  items' list still adds on top. d2d: `wear_gear_stats`, `boss_life_fine`.
 - A MonPlace champion (FUN_0054e1e0): the leader and its MonStats party
   (FUN_005b2830), one unused own roll (FUN_005a48c0 -> FUN_005a0c00),
   then own(3) + 1 more champions at radius 4, each with its own party.
@@ -653,8 +668,11 @@ counter; `World`'s operated objects go ON at the earlier applicable client
 counter or operate-function-specific server event (`object_op_ticks`, world/tick.cpp), with ON's footprint
 (one on a level with no player swaps its footprint at that time too: the
 server's event runs while its room is up, and d2d's rooms stay up); the drawn unit takes
-ON's selectable bit and light from its mode. Not ported: the rate's roll (no client unit seed), OrderFlag2
-and Parm7.
+ON's selectable bit and light from its mode. `Npc::client_seed` is separate
+from the server unit seed and advances once when the object's mode changes;
+the renderer and `object_op_ticks` cache and share that mode's roll. Its first
+seed is its room's client stream stepped once (`FUN_00465fd0`; units.md
+"Client unit initialization"). Not ported: OrderFlag2 and Parm7.
 
 23 object layers have a DCC shorter than their COF (the Tree of Inifuss:
 COF and AnimData 2 frames, DCC 1, FrameCnt0 1); FrameCnt keeps most of

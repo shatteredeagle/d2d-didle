@@ -78,7 +78,7 @@ We promise:
 | `tools/ghidra/import.sh` | Ghidra on their `game.exe` | `tools/ghidra/project/`, `docs/research/re/game-*.tsv` | nothing |
 | `tools/ghidra/decompile.sh` | `tools/gaps.py`, Ghidra on their `game.exe` | `build/gaps/`, `tools/ghidra/project/` | nothing |
 | `tools/emu`: `uv sync`, then `uv run` | Unicorn on their `game.exe` | `tools/emu/.venv`, `tools/emu/.cache` | PyPI, during `uv sync` |
-| The build (README "Build and run") | CMake, the compiler | `build/` | GitHub (CLI11, sentry-native, StormLib), deb.debian.org then ffmpeg.org (FFmpeg's source) |
+| The build (README "Build and run") | CMake, the compiler (through ccache when it's installed; `-DD2D_CCACHE=OFF` not) | `build/`, ccache's own cache | GitHub (CLI11, StormLib; sentry-native only with `-DD2D_SENTRY=ON`, a release), deb.debian.org then ffmpeg.org (FFmpeg's source) |
 | d2d and the launcher | the game | the settings and saves folder (apps/d2d/README.md) | only what they choose: `--join` to a LAN host, crash reports if they turn them on |
 
 ## 4. The work
@@ -252,6 +252,12 @@ The same bar for everyone, people and agents alike.
 - Code: C++ in `components/<name>` (engine and rules) and `apps/` (d2d, the
   launcher), with tests in `tests/`. No one- or two-letter names (clang-tidy
   checks). A known gap gets a `// ponytail:` note saying what's missing.
+- **Headers stay lean.** An edit to a header recompiles every file that
+  includes it; an edit to a .cpp, that file. A declaration's comment says
+  in a line or two what a caller needs; the research behind it (addresses,
+  tables, why) and its `// ponytail:` note go above the definition in the
+  .cpp. A function's body goes in the .cpp too, unless it is constexpr, a
+  template or one line.
 - **No counts by hand** in docs (notes left, rows open): name the command
   that prints them. A count from a tool's run keeps that run's date.
 - Research notes go in `docs/research/re/<subsystem>.md`: addresses,
@@ -274,7 +280,7 @@ The same bar for everyone, people and agents alike.
   check before each push (`python3 tools/pr_guard.py --sorted`).
 - **New code goes where its subsystem lives.** A subsystem split over
   several files has its own directory beside its header
-  (`components/game/fight/`, `components/game/world/`, `apps/d2d/town/`,
+  (`components/game/fight/`, `components/game/world/`, `apps/d2d/session/`,
   `apps/d2d/devctl/`, `tests/game/`, `tests/monsters/`). Add to the file that
   matches, or start a new one there; don't grow a file past about 1,500
   lines. A new test is a new `test_*.cpp` with a `// test-links:` line

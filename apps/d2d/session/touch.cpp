@@ -14,7 +14,14 @@
 #include "skillpad.hpp"
 #include "skilltree.hpp"
 #include "store.hpp"
+#include "touch_belt.hpp"
+#include "touch_binding.hpp"
+#include "touch_feedback.hpp"
+#include "touch_gestures.hpp"
+#include "touch_glyph.hpp"
+#include "touch_icon.hpp"
 #include "touch_input.hpp"
+#include "touch_potions.hpp"
 #include "use_item.hpp"
 
 #include <inventory.hpp>
@@ -25,9 +32,7 @@
 #include <dc6.hpp>
 #include <fight.hpp>
 #include <gamedata.hpp>
-#include <level_ids.hpp>
 #include <log.hpp>
-#include <monsters.hpp>
 #include <rules.hpp>
 #include <skills.hpp>
 
@@ -39,6 +44,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -49,6 +55,16 @@
 namespace d2d::client {
 
 namespace {
+
+template <typename Items>
+touch::PotionSummary potion_summary(const Items& items) {
+    std::vector<touch::PotionEntry> entries;
+    entries.reserve(items.size());
+    for (const auto& item : items)
+        entries.push_back({ item.code, item.location == d2d::d2s::item_location::kBelt ? touch::PotionPlace::Belt : touch::PotionPlace::Other, item.column });
+    return touch::summarize_touch_potions(entries);
+}
+
 
 /** True when the contextual interact chrome should accept touches and block field taps. */
 bool touch_interact_visible(const ClientSession::PadPick& pick) {
@@ -92,16 +108,15 @@ void ClientSession::touch_rebuild_bind_wheel() {
             if (skillpad::assignable_name(info.name) && skill_known(character.name, info.id))
                 wheel_ids.push_back(info.id);
     if (wheel_at < 0 || wheel_at >= int(wheel_ids.size())) wheel_at = 0;
-    touch_bind_wheel_at = wheel_at;
-    touch_bind_wheel_page = skillpad::wheel_page(int(wheel_ids.size()), touch_bind_wheel_at, skillpad::kWheelShown, 0).start;
-    touch_bind_hit = false;
+    touch_bind_wheel_page = 0; touch_bind_wheel_at = -1;
+    touch_bind_finger = -1; touch_bind_hit = false;
 }
 
 void ClientSession::touch_open_bind() {
     const bool page = touch_input.alternate;
     touch_bind = TouchBindPhase::PickSlot;
     touch_bind_slot = -1;
-    touch_bind_finger = -1;
+    touch_bind_finger = -1; touch_bind_hit = false;
     touch_input.clear();
     touch_input.alternate = page;
     touch_feedback = "Tap a skill button";
@@ -111,7 +126,7 @@ void ClientSession::touch_open_bind() {
 void ClientSession::touch_close_bind() {
     touch_bind = TouchBindPhase::Off;
     touch_bind_slot = -1;
-    touch_bind_finger = -1;
+    touch_bind_finger = -1; touch_bind_hit = false;
     touch_feedback.clear();
     save_touch_sheet(character.name);
 }
@@ -184,76 +199,6 @@ void ClientSession::save_touch_sheet(const std::string& name) const {
  * aim uses screen drag distance; self casts, eligible corpses and Teleport each apply their own
  * target policy.
  */
-touch::Target ClientSession::resolve_skill(PadPlayer& player_pad, int skill, float dx, float dy, bool manual, const UnitState* owner, std::string_view owner_name) const {
-    touch::Target target;
-    target.skill = skill;
-    if (skillpad::panel_index(skill) >= 0) { target.valid = true; return target; }
-    if (!scene || !skill_known(owner_name.empty() ? std::string_view(character.name) : owner_name, skill)) return target;
-    const auto* info = scene->skills.get(skill);
-    if (!info || info->passive) return target;
-    if (skillpad::portal_name(info->name)) {
-        target.valid = portal_tome(owner_name.empty() ? std::string_view(character.name) : owner_name) >= 0 && level && !d2d::rules::level_ids::is_town(level->id);
-        return target;
-    }
-    const auto& unit = owner ? *owner : view.player;
-    target.valid = true;
-    target.x = unit.x; target.y = unit.y;
-    if (info->aura || self_cast(*info) || info->srvdofunc == d2d::rules::ServerDoFunction::kNova) return target;
-    if (info->srvdofunc == d2d::rules::ServerDoFunction::kWarCry && !manual) return target;
-    const bool teleport = info->srvdofunc == d2d::rules::ServerDoFunction::kTeleport;
-    if (manual) {
-        // A drag is a screen direction and distance, never an enemy chase.
-        const float screen_x = std::clamp(dx * 2.f, -370.f, 370.f);
-        const float screen_y = std::clamp(dy * 2.f, -250.f, 210.f);
-        // Inverse isometric projection. Range grows with drag distance, and
-        // the preview stays in the visible viewport instead of off-screen.
-        target.x += screen_x / kIsoW + screen_y / kIsoH;
-        target.y += screen_y / kIsoH - screen_x / kIsoW;
-    } else {
-        target.x += player_pad.face_x * (teleport ? 6.f : 3.f);
-        target.y += player_pad.face_y * (teleport ? 6.f : 3.f);
-    }
-    if (info->target_corpse || info->srvdofunc == d2d::rules::ServerDoFunction::kCorpseExplosion) {
-        const float wanted_x = manual ? target.x : unit.x, wanted_y = manual ? target.y : unit.y;
-        float distance = manual ? 4.f : 12.f;
-        target.valid = false;
-        for (const auto& corpse : view.monsters)
-            if (corpse.usable_corpse()) {
-                const float apart = std::hypot(corpse.unit.x - wanted_x, corpse.unit.y - wanted_y);
-                if (apart < distance) {
-                    distance = apart; target.valid = true;
-                    target.x = corpse.unit.x; target.y = corpse.unit.y; target.unit = corpse.id;
-                }
-            }
-        return target;
-    }
-    if (teleport && level) {
-        // Preview the same room constraint and nearest free subtile the
-        // existing do-27 path uses (FUN_005ca360 / FUN_0064e7b0).
-        if (d2d::rules::level_ids::is_town(level->id) || level->teleport == 0) target.valid = false;
-        const int spot_x = int(std::floor(target.x * 5)), spot_y = int(std::floor(target.y * 5));
-        const auto rooms = missile_rooms(*scene, *level, unit.x, unit.y);
-        if (!std::ranges::any_of(rooms, [&](const auto& room) {
-            const int sub_x = spot_x + level->world_x * 5, sub_y = spot_y + level->world_y * 5;
-            return sub_x >= room[0] && sub_y >= room[1] && sub_x < room[0] + room[2] && sub_y < room[1] + room[3];
-        })) target.valid = false;
-        const auto spot = level->warp_spot(spot_x, spot_y);
-        if (!spot) target.valid = false;
-        else if (*spot != std::pair{ spot_x, spot_y }) {
-            target.x = (float(spot->first) + .5f) / 5; target.y = (float(spot->second) + .5f) / 5;
-        }
-        if (level->teleport == 2) {
-            const auto wall = [&](int at_x, int at_y) { return level->blocked((float(at_x) + .5f) / 5, (float(at_y) + .5f) / 5, 0x804); };
-            if (d2d::rules::sight_blocked(int(std::floor(unit.x * 5)), int(std::floor(unit.y * 5)), 2, spot_x, spot_y, 2, wall)) target.valid = false;
-        }
-    }
-    if (!manual && !teleport) {
-        const auto picked = pad_pick(player_pad, unit, false, pad_aim(skill, player_pad.move.aim || player_pad.move.active));
-        if (picked.kind == PadPick::kMonster) { target.x = picked.x; target.y = picked.y; target.unit = picked.id; }
-    }
-    target.left = skillpad::swings({ info->leftskill, !info->srvmissile.empty(), info->range });
-    return target;
-}
 
 /**
  * Dispatch a committed skill preview after rechecking availability and player state. Panel
@@ -281,7 +226,10 @@ void ClientSession::cast_resolved(PadPlayer& player_pad, const touch::Target& ta
         skillbar.choose(false, { choice.next, -1 });
         if (net_game) net_game->hand(choice.next, false);
         send(cmd::SelectSkill{ choice.next, false });
-    } else send(cmd::UseSkill{ target.skill, target.x, target.y, target.unit, target.left, -1 });
+    } else {
+        const auto cast = touch_stationary(target.skill) ? touch::caster_target(target.skill, view.player.x, view.player.y) : target;
+        send(cmd::UseSkill{ cast.skill, cast.x, cast.y, cast.unit, cast.left, -1, cast.unit < 0 });
+    }
 }
 
 /**
@@ -290,6 +238,7 @@ void ClientSession::cast_resolved(PadPlayer& player_pad, const touch::Target& ta
  */
 bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x, float y) {
     if (!touch_enabled) return false;
+    if (!touch_input.belt_expanded && touch_sheet.belt_index >= 0) touch_sheet = {};
     if (phase == touch::Phase::Down) ++touch_fingers;
     else if (phase == touch::Phase::Up || phase == touch::Phase::Cancel)
         touch_fingers = std::max(0, touch_fingers - 1);
@@ -305,6 +254,20 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
         }
     } release{ touch_input, finger, phase };
     const touch::Layout chrome = touch::layout_boxes();
+    const auto acknowledge = [&] {
+        if (phase != touch::Phase::Down) return;
+        const std::array boxes{ chrome.menu, chrome.skills_bar, chrome.stats, chrome.quest,
+            chrome.bind, chrome.done, chrome.map, chrome.page, chrome.belt_more };
+        for (std::size_t index = 0; index < boxes.size(); ++index)
+            if (boxes[index].contains(x, y)) {
+                touch_input.feedback.pulse(index + 7, touch::FeedbackKind::Accepted, now_ms);
+                break;
+            }
+    };
+    struct Acknowledge {
+        const decltype(acknowledge)& callback;
+        ~Acknowledge() { callback(); }
+    } acknowledge_on_exit{ acknowledge };
     if (pad_field()) touch_interact_pick = pad_pick(touch_player, view.player, true, {}, false);
     if (speech.npc >= 0 || npc_menu.npc >= 0) {
         if (phase == touch::Phase::Down && touch::touch_interface_visible(touch_enabled, last_device) && chrome.map.contains(x, y)) {
@@ -354,6 +317,13 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
         inv_open = false;
         return true;
     }
+    if (touch_bind == TouchBindPhase::Off && touch_assign == skillpad::kUnset
+        && phase == touch::Phase::Down && chrome.stats.contains(x, y)) {
+        touch_input.clear(); touch_sheet = {};
+        if (store.npc >= 0) send(cmd::CloseTrade{});
+        char_open = true; inv_open = tree_open = false;
+        return true;
+    }
     if (phase == touch::Phase::Down && chrome.done.contains(x, y)) {
         touch_input.clear(); touch_item_finger = -1; touch_ground_finger = -1;
         if (touch_bind != TouchBindPhase::Off) { touch_close_bind(); return true; }
@@ -366,51 +336,54 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
         return true;
     }
     if (touch_bind == TouchBindPhase::PickSkill) {
+        touch::BindingPicker touch_binding{ touch_bind_wheel_page, touch_bind_wheel_at, touch_bind_finger,
+            touch_bind_hit, std::hypot(touch_bind_origin_x, touch_bind_origin_y) <= skillpad::kBindWheelHub };
+        struct SaveBinding {
+            touch::BindingPicker& binding;
+            int& page;
+            int& selected;
+            std::int64_t& finger;
+            bool& hit;
+            ~SaveBinding() { page = binding.page; selected = binding.selected; finger = binding.finger; hit = binding.hit; }
+        } save_binding{ touch_binding, touch_bind_wheel_page, touch_bind_wheel_at, touch_bind_finger, touch_bind_hit };
         constexpr float wheel_cx = 380.f, wheel_cy = 270.f;
         const int count = int(wheel_ids.size());
         const auto track_wheel = [&](float point_x, float point_y) {
-            const auto pick = skillpad::bind_wheel_pick(point_x - wheel_cx, point_y - wheel_cy, count, touch_bind_wheel_at,
-                                                        touch_bind_wheel_page);
-            touch_bind_wheel_page = pick.page_start;
-            if (!pick.hit) return;
-            touch_bind_hit = true;
-            touch_bind_wheel_at = pick.index;
-            touch_bind_wheel_page = skillpad::wheel_page(count, touch_bind_wheel_at, skillpad::kWheelShown,
-                                                        touch_bind_wheel_page).start;
+            touch_binding.track(point_x - wheel_cx, point_y - wheel_cy, count);
         };
+        if (phase == touch::Phase::Down && touch::BindingPicker::pages(count) > 1
+            && (touch::kBindingPrevious.contains(x, y) || touch::kBindingNext.contains(x, y))) {
+            touch_binding.turn(count, touch::kBindingPrevious.contains(x, y) ? -1 : 1);
+            touch_feedback = "Tap or drag a skill; choose Prev/Next for more";
+            return true;
+        }
         if (phase == touch::Phase::Down) {
             const int slot = touch::bind_slot_at(chrome, x, y);
             if (slot >= 0) {
                 touch_bind_slot = slot;
-                touch_bind_finger = -1;
+                touch_binding = {};
                 touch_rebuild_bind_wheel();
                 touch_feedback = "Drag or tap a skill on the wheel";
                 return true;
             }
-            touch_bind_finger = finger;
-            touch_bind_origin_x = x - wheel_cx;
-            touch_bind_origin_y = y - wheel_cy;
+            touch_bind_origin_x = x - wheel_cx; touch_bind_origin_y = y - wheel_cy;
+            touch_binding.begin(finger, touch_bind_origin_x, touch_bind_origin_y);
             track_wheel(x, y);
             return true;
         }
-        if (finger == touch_bind_finger) {
+        if (finger == touch_binding.finger) {
+            if (phase == touch::Phase::Cancel) { touch_binding.clear_press(); return true; }
             if (phase == touch::Phase::Move) track_wheel(x, y);
             if (phase == touch::Phase::Up && touch_bind_slot >= 0) {
                 track_wheel(x, y);
-                if (touch_bind_hit && count > 0) {
-                    const int index = std::clamp(touch_bind_wheel_at, 0, count - 1);
+                if (touch_binding.hit && count > 0) {
+                    const int index = std::clamp(touch_binding.selected, 0, count - 1);
                     touch_apply_bind(touch_bind_slot, wheel_ids[std::size_t(index)]);
                     touch_bind = TouchBindPhase::PickSlot;
-                    touch_bind_finger = -1;
-                    touch_bind_hit = false;
+                    touch_binding.clear_press();
                     touch_feedback = "Tap another button, I/II, or Done";
-                } else if (!touch_bind_hit && count > skillpad::kWheelShown
-                           && std::hypot(x - wheel_cx, y - wheel_cy) <= skillpad::kBindWheelHub) {
-                    touch_bind_wheel_at = skillpad::next_page(touch_bind_wheel_at, count, 1);
-                    touch_bind_wheel_page = skillpad::wheel_page(count, touch_bind_wheel_at, skillpad::kWheelShown,
-                                                                touch_bind_wheel_page).start;
-                    touch_feedback = "Next skills";
                 }
+                touch_binding.clear_press();
             }
             return true;
         }
@@ -707,6 +680,24 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
         }
         return false; // other panels use their ordinary pointer input
     }
+    if (touch_input.potion_press.owns(finger) || (!touch_sheet.open && phase == touch::Phase::Down
+        && (chrome.healing.contains(x, y) || chrome.mana.contains(x, y)))) {
+        const auto pressed = touch_input.potion_press.event(finger, phase, x, y, chrome);
+        if (pressed != touch::PotionButton::None && !view.dead) {
+            const auto summary = potion_summary(character.items);
+            const bool healing = pressed == touch::PotionButton::Healing;
+            const auto slot = healing ? summary.strongest_healing_slot : summary.strongest_mana_slot;
+            if (slot) send(cmd::UseBelt{ *slot });
+            touch_input.feedback.pulse(healing ? 5 : 6,
+                slot ? touch::FeedbackKind::Accepted : touch::FeedbackKind::Rejected, now_ms);
+        }
+        return true;
+    }
+    if (!touch_sheet.open && phase == touch::Phase::Down && chrome.belt_more.contains(x, y)) {
+        const bool expand = !touch_input.belt_expanded;
+        touch_input.clear(); touch_input.belt_expanded = expand;
+        return true;
+    }
     const auto belt_potion = [&](std::string_view code) {
         return potion_code(code) || (scene && scene->rules.potions.contains(std::string(code)));
     };
@@ -730,7 +721,7 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
                 && d2d::rules::auto_belt(scene->rules, trial, carried.id, boxes)) moved.push_back(carried.id);
         for (const int id : moved) send(cmd::AutoBelt{ id });
     };
-    if (touch_sheet.open && touch_sheet.belt_index >= 0) {
+    if (touch_input.belt_expanded && touch_sheet.open && touch_sheet.belt_index >= 0) {
         if (phase == touch::Phase::Down) {
             if (chrome.belts[std::size_t(touch_sheet.belt_index)].contains(x, y)) {
                 send(cmd::UseBelt{ touch_sheet.belt_index });
@@ -761,7 +752,7 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
         }
         return phase != touch::Phase::Move;
     }
-    if (phase == touch::Phase::Down) {
+    if (touch_input.belt_expanded && phase == touch::Phase::Down) {
         for (int index = 0; index < 4; ++index)
             if (chrome.belts[std::size_t(index)].contains(x, y)) {
                 const d2d::d2s::Item* belt_item = nullptr;
@@ -792,7 +783,7 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
             else if (touch_interact_pick.kind == PadPick::kThing) send(cmd::Interact{ touch_interact_pick.id });
             return true;
         }
-        if (phase == touch::Phase::Down && !touch::chrome_hit(x, y, touch_interact_visible(touch_interact_pick), true)) {
+        if (phase == touch::Phase::Down && !touch::chrome_hit(x, y, touch_interact_visible(touch_interact_pick), true, touch_input.belt_expanded)) {
             touch_ground_finger = finger; touch_ground_x = x; touch_ground_y = y;
         } else if (finger == touch_ground_finger) {
             if (phase == touch::Phase::Move &&
@@ -809,55 +800,59 @@ bool ClientSession::touch_event(std::int64_t finger, touch::Phase phase, float x
         }
     }
     touch::Target target;
-    bool immediate = false;
+    bool stationary = false;
     if (phase == touch::Phase::Down) {
         const int slot = touch::bind_slot_at(chrome, x, y);
-        if (slot >= 0 && slot < touch::kSkillButtons) {
-            target = touch_previews[std::size_t(slot)];
-            const auto* info = scene ? scene->skills.get(target.skill) : nullptr;
-            immediate = info && (info->aura || self_cast(*info));
-        } else if (slot == touch::kAttackBind) {
-            target = resolve_skill(touch_player, touch_bound_skill(touch::kAttackBind));
-            const auto* info = scene ? scene->skills.get(target.skill) : nullptr;
-            immediate = info && (info->aura || self_cast(*info));
+        if (slot >= 0) {
+            target = resolve_skill(touch_player, touch_bound_skill(slot));
+            stationary = touch_stationary(target.skill);
         }
     }
     const auto aim_from_drag = [&] {
-        if (!touch_input.aiming) return;
+        if (!touch_input.owns_skill(finger)) return;
         touch_input.aim_x = x;
         touch_input.aim_y = y;
         const float dx = x - touch_input.origin_x, dy = y - touch_input.origin_y;
+        if (touch_skill_hold.finger == finger && touch::beyond_skill_aim(dx, dy)) {
+            touch_skill_hold.cancel();
+            touch_cancel_skill_chase();
+        }
+        if (touch_skill_hold.cancelled) { touch_input.preview.valid = false; return; }
         touch_input.dragged = touch_input.dragged || (!touch_input.stationary && std::hypot(dx, dy) > 10);
-        if (!touch_input.dragged) return;
-        touch_refresh_skill_aim();
+        if (touch_skill_hold.release_casts()) touch_refresh_skill_aim();
     };
-    if (phase != touch::Phase::Down) aim_from_drag();
+    if (phase == touch::Phase::Down && target.skill >= 0 && scene) {
+        const auto* info = scene->skills.get(target.skill);
+        if (info && info->srvdofunc == d2d::rules::ServerDoFunction::kTeleport) touch_teleport.clear();
+    }
+    if (phase == touch::Phase::Move || phase == touch::Phase::Up) aim_from_drag();
+    if (phase == touch::Phase::Up && touch_input.owns_skill(finger) && scene) {
+        const auto* info = scene->skills.get(touch_input.preview.skill);
+        if (info && info->srvdofunc == d2d::rules::ServerDoFunction::kTeleport) {
+            const float dx = touch_input.aim_x - touch_input.origin_x;
+            const float dy = touch_input.aim_y - touch_input.origin_y;
+            const auto current = resolve_skill(touch_player, touch_input.preview.skill, dx, dy, touch_input.dragged);
+            if ((touch_input.dragged || touch_teleport.shown) && !touch_teleport.matches(current))
+                touch_input.preview.valid = false;
+            else touch_input.preview = current;
+            touch_teleport.clear();
+        }
+    }
+    if (phase == touch::Phase::Cancel && touch_input.owns_skill(finger)) touch_teleport.clear();
+    auto input_phase = phase;
+    if ((phase == touch::Phase::Up || phase == touch::Phase::Cancel) && touch_skill_hold.finger == finger) {
+        if (touch_skill_hold.cancelled) input_phase = touch::Phase::Cancel;
+        else if (!touch_skill_hold.release_casts()) touch_input.consume_release();
+        touch_cancel_skill_chase();
+        touch_skill_hold.clear();
+    }
     release.armed = false;
-    touch_input.event(finger, phase, x, y, target, immediate, false, now_ms);
-    if (phase != touch::Phase::Up && phase != touch::Phase::Cancel) aim_from_drag();
+    touch_input.event(finger, input_phase, x, y, target, stationary, false, now_ms);
+    if (phase == touch::Phase::Down) touch_begin_skill_hold(finger);
     return true;
 }
 
-void ClientSession::touch_refresh_skill_aim() {
-    const float dx = touch_input.aim_x - touch_input.origin_x, dy = touch_input.aim_y - touch_input.origin_y;
-    const auto face = pad::world_step(dx, dy, kIsoW, kIsoH, 1.f);
-    touch_player.face_x = face.x;
-    touch_player.face_y = face.y;
-    touch_player.move.aim = true;
-    touch_player.move.aim_x = dx;
-    touch_player.move.aim_y = dy;
-    const int skill = touch_input.preview.skill;
-    if (!scene) {   // resolve_skill gives no target without one
-        touch_input.preview = resolve_skill(touch_player, skill, dx, dy, false);
-        return;
-    }
-    const auto* info = scene->skills.get(skill);
-    const bool directional = info && (info->srvdofunc == d2d::rules::ServerDoFunction::kTeleport
-                                      || info->srvdofunc == d2d::rules::ServerDoFunction::kWarCry);
-    const auto picked = pad_pick(touch_player, view.player, false, pad_aim(skill, true));
-    const bool manual = touch::swipe_aims(touch_input.dragged, directional, picked.kind == PadPick::kMonster);
-    touch_input.preview = resolve_skill(touch_player, skill, dx, dy, manual);
-}
+
 
 void ClientSession::drive_touch_hold(float seconds) {
     touch_hold_fraction = 0.f;
@@ -930,11 +925,23 @@ void ClientSession::drive_touch() {
         if (!tree_open) { touch_learn_skill = -1; touch_tree_tap_skill = -1; }
         touch_panel_state = panel_state;
     }
-    if (last_device != touch::LastDevice::Touch) return;
+    if (last_device != touch::LastDevice::Touch) {
+        touch_cancel_skill_chase(); touch_stop_skill_chase(false);
+        touch_skill_hold.clear(); touch_teleport.clear();
+        touch_input.clear();
+        if (touch_sheet.belt_index >= 0) touch_sheet = {};
+        return;
+    }
     if (!pad_field() || view.dead) {
+        touch_cancel_skill_chase();
+        if (!view.dead) touch_stop_skill_chase(false);
+        else touch_stop_chase = false;
+        touch_skill_hold.clear(); touch_teleport.clear();
         const Send stop = [this](const Command& command) { send(command); };
         pad_walk(touch_player, view.player, view.dead, false, stop);
-        touch_input.clear(); return;
+        touch_input.clear();
+        if (touch_sheet.belt_index >= 0) touch_sheet = {};
+        return;
     }
     if (touch_input.menu) { touch_input.clear(); inv_open = true; tree_open = false; return; }
     const Send out = [this](const Command& command) { send(command); };
@@ -946,27 +953,15 @@ void ClientSession::drive_touch() {
         touch_player.face_x = face.x; touch_player.face_y = face.y;
     }
     if (touch_input.run_toggle) send(cmd::Run{ !view.running });
-    if (touch_input.aiming && touch_input.dragged) touch_refresh_skill_aim();
+    if (touch_input.aiming && touch_skill_hold.release_casts()) touch_refresh_skill_aim();
+    if (!touch_input.owns_skill(touch_skill_hold.finger)) {
+        touch_cancel_skill_chase(); touch_skill_hold.clear();
+    }
+    touch_stop_skill_chase(touch_player.move.active);
     pad_walk(touch_player, view.player, false, true, out);
+    drive_touch_skill_hold();
     touch_attack_pick = pad_pick(touch_player, view.player, false);
     touch_interact_pick = pad_pick(touch_player, view.player, true, {}, false);
-    const int attack_skill = touch_bound_skill(touch::kAttackBind);
-    if (touch_input.attack_down && scene && attack_skill == 0) {
-        const auto* attack_info = scene->skills.get(0);
-        if (attack_info && !attack_info->passive && skill_known(character.name, 0)) {
-            const bool swing = skillpad::swings({ attack_info->leftskill, !attack_info->srvmissile.empty(), attack_info->range });
-            const bool moving = touch_player.move.aim || touch_player.move.active;
-            const PadPick pick = pad_pick(touch_player, view.player, false, pad_aim(0, moving));
-            if (pick.kind == PadPick::kMonster) {
-                touch_player.target = pick.id;
-                out(cmd::UseSkill{ 0, pick.x, pick.y, pick.id, swing, -1 });
-            } else {
-                touch_player.target = -1;
-                const UnitState& unit = view.player;
-                out(cmd::UseSkill{ 0, unit.x + touch_player.face_x * 3.f, unit.y + touch_player.face_y * 3.f, -1, swing, -1 });
-            }
-        }
-    }
     if (touch_input.belt >= 0) send(cmd::UseBelt{ touch_input.belt }); // belt_quick from the adapter; field tap uses the sheet
     for (const auto& target : touch_input.casts) cast_resolved(touch_player, target);
 
@@ -1007,6 +1002,15 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
                 }
     };
     const auto button = [&](touch::Box box, const std::string& text, bool active = false, bool round = false, bool gold = false, bool label = true) {
+        const std::array feedback_boxes{ chrome.skills[0], chrome.skills[1], chrome.skills[2], chrome.skills[3],
+            chrome.attack, chrome.healing, chrome.mana, chrome.menu, chrome.skills_bar, chrome.stats,
+            chrome.quest, chrome.bind, chrome.done, chrome.map, chrome.page, chrome.belt_more };
+        touch::FeedbackSample feedback;
+        for (std::size_t index = 0; index < feedback_boxes.size(); ++index)
+            if (feedback_boxes[index].x == box.x && feedback_boxes[index].y == box.y) {
+                feedback = touch_input.feedback.sample(index, now_ms);
+                break;
+            }
         for (int pixel_y = int(box.y); pixel_y < int(box.y + box.height); ++pixel_y)
             for (int pixel_x = int(box.x); pixel_x < int(box.x + box.width); ++pixel_x) {
                 if (pixel_x < 0 || pixel_x >= int(kScreenWidth) || pixel_y < 0 || pixel_y >= int(kScreenHeight)) continue;
@@ -1017,6 +1021,15 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
                 const bool edge = round ? ellipse > .92f && ellipse < 1.02f : pixel_x == int(box.x) || pixel_y == int(box.y) || pixel_x == int(box.x + box.width) - 1 || pixel_y == int(box.y + box.height) - 1;
                 if (edge) {
                     pixel[0] = gold ? 220 : 199; pixel[1] = gold ? 185 : 179; pixel[2] = gold ? 72 : 119;
+                    if (feedback.active) {
+                        const bool cancelled = feedback.kind == touch::FeedbackKind::Cancelled;
+                        const float red = cancelled ? 135.f : 255.f;
+                        const float green = cancelled ? 135.f : feedback.kind == touch::FeedbackKind::Rejected ? 70.f : 220.f;
+                        const float blue = cancelled ? 135.f : 100.f;
+                        pixel[0] = std::uint8_t(float(pixel[0]) * (1.f - feedback.strength) + red * feedback.strength);
+                        pixel[1] = std::uint8_t(float(pixel[1]) * (1.f - feedback.strength) + green * feedback.strength);
+                        pixel[2] = std::uint8_t(float(pixel[2]) * (1.f - feedback.strength) + blue * feedback.strength);
+                    }
                 } else if (!round || label || !text.empty()) {
                     // Round interior was 0.22; 15% of that darkness is ~0.88. Chip labels stay a bit stronger.
                     const float dim = round ? (label && !text.empty() ? .70f : .88f) : .5f;
@@ -1073,18 +1086,26 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
         const auto& art = icon_class >= 0 ? scene->skill_icons[std::size_t(icon_class)] : scene->generic_skill_icons;
         if (std::uint32_t(info->icon) >= art.frames_per_direction()) return;
         const auto& frame = art.frame(0, std::uint32_t(info->icon));
-        if (fill_button) {
-            blit_frame_scaled(box, frame, palette, touch::fit_icon_scale(box.width, box.height, float(frame.width), float(frame.height), 0.10f));
-            return;
-        }
-        const auto origin = touch::centred_blit_origin(box, float(frame.width), float(frame.height));
-        blit_sprite(framebuffer, frame, palette, int(origin.first), int(origin.second));
+        const float rim = fill_button ? 6.f : std::max(3.f, std::min(box.width, box.height) * .5f - touch::kSkillRing + 3.f);
+        touch::draw_circular_icon(framebuffer, int(kScreenWidth), int(kScreenHeight), box.x, box.y, box.width, box.height,
+                                  frame.pixels, int(frame.width), int(frame.height),
+                                  [&](std::uint8_t index) { return palette[index]; }, rim);
+    };
+    const auto glyph_button = [&](touch::Box box, touch::Glyph glyph, const std::string& caption, bool active = false, bool notify = false) {
+        button(box, "", active, true);
+        touch::draw_glyph(framebuffer, int(kScreenWidth), int(kScreenHeight), box.x, box.y,
+                          box.width, box.height, glyph, active);
+        if (notify) font.draw_tinted(framebuffer, kScreenWidth, kScreenHeight, palette, int(box.x + box.width - 12), int(box.y + 4), "!", 255, 220, 100);
+        font.draw_tinted(framebuffer, kScreenWidth, kScreenHeight, palette,
+                         int(box.x + (box.width - float(font.measure(caption))) * .5f), int(box.y + box.height * .72f),
+                         caption, active ? 255 : 199, active ? 220 : 179, 119);
     };
     const auto draw_left_chips = [&] {
-        button(chrome.menu, "Inv", false, true);
-        button(chrome.skills_bar, "Skl", false, true);
-        button(chrome.quest, quest_log.open ? "Q*" : "Quest", false, true);
-        button(chrome.bind, touch_bind != TouchBindPhase::Off ? "Done" : "Bind", touch_bind != TouchBindPhase::Off, true);
+        glyph_button(chrome.menu, touch::Glyph::Inventory, "Inv", inv_open);
+        glyph_button(chrome.skills_bar, touch::Glyph::Skills, "Skl", tree_open, character.stats.get(d2d::d2s::kSkillPts) > 0);
+        glyph_button(chrome.stats, touch::Glyph::Character, "Stats", char_open, character.stats.get(d2d::d2s::kStatPts) > 0);
+        glyph_button(chrome.quest, touch::Glyph::Quest, "Quest", quest_log.open, quest_log.touch_notice.active());
+        glyph_button(chrome.bind, touch::Glyph::Bind, touch_bind != TouchBindPhase::Off ? "Done" : "Bind", touch_bind != TouchBindPhase::Off);
     };
     const auto draw_sheet = [&] {
         if (!touch_sheet.open) return;
@@ -1095,11 +1116,13 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
         button(touch_sheet.confirm, touch_sheet.identifying_target ? "Identify" : "Confirm", touch_sheet.confirming);
         button(touch_sheet.cancel, "Cancel");
     };
-    button(chrome.done, touch_bind != TouchBindPhase::Off || touch_assign != skillpad::kUnset || skillbar.picking == 3 ? "Done"
-                      : pad_field() ? "..." : "Back", false, false);
+    glyph_button(chrome.done, pad_field() && touch_bind == TouchBindPhase::Off && touch_assign == skillpad::kUnset
+                              && skillbar.picking != 3 ? touch::Glyph::More : touch::Glyph::Back,
+                 touch_bind != TouchBindPhase::Off || touch_assign != skillpad::kUnset || skillbar.picking == 3 ? "Done"
+                      : pad_field() ? "..." : "Back");
     if (touch_bind != TouchBindPhase::Off) {
         draw_left_chips();
-        button(chrome.map, automap.open ? "M*" : "Map", false, true);
+        glyph_button(chrome.map, touch::Glyph::Map, "Map", automap.open);
         const auto bound = touch_sheets.find(sheet_key(character.name));
         for (int index = 0; index < 4; ++index) {
             const touch::Box& skill_box = chrome.skills[std::size_t(index)];
@@ -1124,18 +1147,25 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
         }
         if (touch_bind == TouchBindPhase::PickSkill && !wheel_ids.empty()) {
             constexpr float wheel_cx = 380.f, wheel_cy = 270.f;
-            const skillpad::WheelPage page = skillpad::wheel_page(int(wheel_ids.size()), touch_bind_wheel_at,
-                                                                 skillpad::kWheelShown, touch_bind_wheel_page);
+            const touch::BindingPicker touch_binding{ touch_bind_wheel_page, touch_bind_wheel_at };
+            const auto page = touch_binding.visible(int(wheel_ids.size()));
             for (int slot = 0; slot < page.shown; ++slot) {
                 const int index = std::clamp(page.start + slot, 0, int(wheel_ids.size()) - 1);
                 const float angle = skillpad::wedge_center(slot, page.shown);
                 const int icon_x = int(wheel_cx + std::cos(angle) * skillpad::kBindWheelRx);
                 const int icon_y = int(wheel_cy + std::sin(angle) * skillpad::kBindWheelRy);
                 const int id = wheel_ids[std::size_t(index)];
-                if (index == touch_bind_wheel_at) ring(float(icon_x), float(icon_y), 22.f, false);
+                if (index == touch_binding.selected) ring(float(icon_x), float(icon_y), 22.f, false);
                 blit_skill_icon(id, icon_x - 12, icon_y - 12);
             }
             ring(wheel_cx, wheel_cy, 18.f, true);
+            const int pages = touch::BindingPicker::pages(int(wheel_ids.size()));
+            if (pages > 1) {
+                button(touch::kBindingPrevious, "Prev", false, true);
+                button(touch::kBindingNext, "Next", false, true);
+            }
+            const std::string page_label = std::to_string(touch_binding.page + 1) + "/" + std::to_string(pages);
+            font.draw(framebuffer, kScreenWidth, kScreenHeight, palette, 322 - font.measure(page_label) / 2, 474, page_label);
         }
         button(chrome.page, touch_input.alternate ? "II" : "I", false, true);
         font.draw(framebuffer, kScreenWidth, kScreenHeight, palette, 280, 90, touch_feedback);
@@ -1171,7 +1201,7 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
     }
     if (tree_open) {
         draw_left_chips();
-        button(chrome.map, automap.open ? "M*" : "Map", false, true);
+        glyph_button(chrome.map, touch::Glyph::Map, "Map", automap.open);
         font.draw(framebuffer, kScreenWidth, kScreenHeight, palette, 12, 118, "Skills . Done closes");
         if (touch_learn_skill >= 0) {
             button(touch::kTreeLearnConfirm, "Confirm");
@@ -1188,7 +1218,7 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
         font.draw(framebuffer, kScreenWidth, kScreenHeight, palette, 300, 75,
             identify_with >= 0 ? "Tap an unidentified item . Back cancels" : touch_item_hint);
         draw_left_chips();
-        button(chrome.map, automap.open ? "M*" : "Map", false, true);
+        glyph_button(chrome.map, touch::Glyph::Map, "Map", automap.open);
         draw_sheet();
         if (touch_hold_fraction > 0.f && touch_item_finger != -1)
             ring(touch_item_x, touch_item_y, 22.f + 18.f * touch_hold_fraction, false);
@@ -1275,11 +1305,11 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
     }
     if (!touch_shows_field_controls()) {
         draw_left_chips();
-        button(chrome.map, automap.open ? "M*" : "Map", false, true);
+        glyph_button(chrome.map, touch::Glyph::Map, "Map", automap.open);
         return;
     }
     draw_left_chips();
-    button(chrome.map, automap.open ? "M*" : "Map", false, true);
+    glyph_button(chrome.map, touch::Glyph::Map, "Map", automap.open);
     const touch::Box& move_pad = chrome.move_visual;
     const float stick_x = move_pad.x + move_pad.width * .5f;
     const float stick_y = move_pad.y + move_pad.height * .55f;
@@ -1287,7 +1317,29 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
     ring(stick_x, stick_y, touch::kStickOuter, true);
     ring(stick_x, stick_y, touch::kStickInner, true);
     ring(stick_x + touch_input.move_x * 32, stick_y + touch_input.move_y * 32, 16);
-    for (int index = 0; index < 4; ++index) {
+    const auto potions = potion_summary(character.items);
+    const auto potion_button = [&](touch::Box box, std::optional<int> slot, int count, const char* caption) {
+        button(box, slot ? "" : caption, false, true, slot.has_value());
+        if (slot) for (const auto& item : character.items) {
+            if (item.location != d2d::d2s::item_location::kBelt || item.column != *slot) continue;
+            if (const auto* sprite = scene->item_sprite(item); sprite && sprite->frames_per_direction() > 0) {
+                const auto& frame = sprite->frame(0, 0);
+                blit_frame_scaled(box, frame, scene->item_pal(item, palette),
+                    touch::fit_icon_scale(box.width, box.height, float(frame.width), float(frame.height), .18f));
+            }
+            break;
+        }
+        const auto text = std::to_string(count);
+        font.draw_tinted(framebuffer, kScreenWidth, kScreenHeight, palette,
+            int(box.x + box.width - float(font.measure(text)) - 6.f), int(box.y + box.height - 18.f), text, 255, 220, 100);
+    };
+    potion_button(chrome.healing, potions.strongest_healing_slot, potions.healing, "HP");
+    potion_button(chrome.mana, potions.strongest_mana_slot, potions.mana, "MP");
+    glyph_button(chrome.belt_more, touch::Glyph::Belt, touch_input.belt_expanded ? "Close" : "Belt", touch_input.belt_expanded);
+    touch::BeltStock belt_stock;
+    for (const auto& item : character.items)
+        if (item.location == d2d::d2s::item_location::kBelt) belt_stock.add(item.column);
+    if (touch_input.belt_expanded) for (int index = 0; index < 4; ++index) {
         const touch::Box belt = chrome.belts[std::size_t(index)];
         const d2d::d2s::Item* belt_item = nullptr;
         for (const auto& item : character.items)
@@ -1307,6 +1359,17 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
                     blit_sprite(framebuffer, frame, item_pal, int(origin.first), int(origin.second));
                 }
             }
+        }
+        const int stock = belt_stock.count(std::size_t(index));
+        if (stock > 0) {
+            const std::string label = std::to_string(stock);
+            const int label_x = int(belt.x + belt.width) - font.measure(label) - 8;
+            const int label_y = int(belt.y + belt.height) - 20;
+            for (int pixel_y = label_y - 2; pixel_y < label_y + 16; ++pixel_y)
+                for (int pixel_x = label_x - 3; pixel_x < int(belt.x + belt.width) - 5; ++pixel_x)
+                    if (pixel_x >= 0 && pixel_y >= 0 && pixel_x < int(kScreenWidth) && pixel_y < int(kScreenHeight))
+                        darken(pixel_x, pixel_y, 180);
+            font.draw_tinted(framebuffer, kScreenWidth, kScreenHeight, palette, label_x, label_y, label, 255, 220, 100);
         }
     }
     const touch::Box attack_box = chrome.attack;
@@ -1328,6 +1391,8 @@ void ClientSession::draw_touch(std::vector<std::uint8_t>& framebuffer) {
         halo(skill_cx, skill_cy, skill_box.width * .46f, 10);
         ring(skill_cx, skill_cy, touch::kSkillRing, true);
         const bool has_icon = info && info->icon >= 0;
+        if (has_icon && touch_input.feedback.sample(std::size_t(index), now_ms).active)
+            button(skill_box, "", false, true, false, false);
         if (!has_icon) {
             const std::string skill_label = info ? (info->name.size() > 6 ? info->name.substr(0, 5) + "." : info->name) :
                                                   target.skill < -2 ? std::string(skillpad::action_label(target.skill, false)) : "-";

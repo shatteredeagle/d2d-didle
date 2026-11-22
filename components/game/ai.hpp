@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -79,6 +80,12 @@ struct UnitState {
     std::uint32_t mode_ms = 0;        // when the current mode (walk/idle) started
     std::uint32_t stuck_since = 0;    // ms the merc last got blocked, 0 = moving
     float goal_x = 0, goal_y = 0;     // where the route was planned to
+    // Its place in its room's unit list (room +0x74, next +0xe8): FUN_0064c2c0 puts a
+    // unit at the head as it's made or comes into a room, so each room's list
+    // runs by room_stamp, highest first (Fight::restamp; rules::room_order).
+    int room_seen = -2;
+    const Level* room_level = nullptr;        // the level room_seen is a room of: crossing to another restamps
+    std::uint32_t room_stamp = 0;
     int budget = 0;                   // a monster walk's re-path budget, points (path +0x94)
     int path_points = 0;              // points the route had when made
     std::uint16_t path_word = 0;      // path +0x54: the door bit (0x800) its steps met since its path was made (path_frame)
@@ -132,8 +139,7 @@ struct Crowd {
 // A town NPC's first think, 2 frames after `now_ms`: game.exe files it as
 // the NPC's room comes into play (its first client, FUN_0053a8e0, or made
 // in one already in play, FUN_00554850) through FUN_00573780: mode NU,
-// event 2 at frame + 2 (0x5737c0). World files the states its rooms grow
-// in a frame; npc_patrol files the rest the first time it meets them.
+// event 2 at frame + 2 (0x5737c0).
 void file_first_think(UnitState& state, std::uint32_t now_ms);
 
 // Town NPCs with the Npc AI think (rules::npc_think on their unit seed)
@@ -261,6 +267,7 @@ struct Monster {
     int super = -1;                           // SuperUniques row
     int name_seed = 0;                        // a boss's name seed (make_boss: the 0xac packet's, unit data +0x14)
     std::array<int, 6> boss_res{};            // what its mods add to its resistances (ResDm..ResPo)
+    std::array<int, 6> gear_res{};            // what its MonEquip gear adds to them (stats 36, 37, 39, 41, 43, 45: wear_gear_stats)
     std::array<int, 6> res_cut{};             // what its curse, cry and the auras on it add to them (Fight::target_of): the hover's immunity lines
     int boss_speed = 0;                       // + speed % (fast, champion)
     Npc npc;
@@ -274,6 +281,7 @@ struct Monster {
     int max_life_frac = 0;                    // the same deficit from stats.hit_points for a boss's max life
     int life_frac = 0;                        // 256ths of a point already taken off hit_points (life = hit_points x 256 - life_frac)
     int leader = -1;                          // index of its group's leader
+    bool leader_lost = false;                 // a minion's AI control +0xc cleared (rules::leader_follow): it no longer walks back
     // The Monster::id it's attached to as a minion (AI control +0x28's owner, FUN_0058f0d0): a Bone
     // Prison's later bones the first's (FUN_005b31b0); -1 none. `owner_born`: that owner's index in the
     // frame's born list, made the same frame (World ids come as they're added).
@@ -377,7 +385,13 @@ struct Monster {
     // damage % and speed %, the share of its melee damage it takes back
     // (Iron Maiden), Terror's state (0x38) on it.
     int dmg_pct = 0, speed_pct = 0, reflect_pct = 0;
-    int anim_pct = 0;                         // attackrate / other_animrate (stats 68 / 69): its modes play faster
+    int anim_pct = 0;                         // other_animrate (stat 69) from its states and the auras on it: its other modes play faster
+    int attack_pct = 0;                       // attackrate (stat 68) from them: its attack modes (Decrepify's -50 alone, Bloodlust's)
+    // State 0x18 (slowed) from a Clay Golem it struck (put_slow): -velocitypercent
+    // and -attackrate / other_animrate until then.
+    int slow_speed = 0, slow_rate = 0;
+    std::uint32_t slow_until = 0;
+    int walk_pct = kMonsterVelocityPct;       // its walk % this frame (stat 0x43 + FRW, at least 25; monster_update): its moving modes' rate
     bool afraid = false;
     // Converted from a higher level (state 0x6d): its own level and life
     // (stats 0xb0 / 0xb1), put back as Conversion ends (FUN_005d01a0).
@@ -537,7 +551,7 @@ struct Monster {
         const auto& type_info = game_data.monsters.types[std::size_t(type)];
         const auto& per_difficulty = type_info.diff[std::size_t(difficulty)];
         auto res = per_difficulty.res;
-        for (std::size_t i = 0; i < 6; ++i) res[i] += boss_res[i];
+        for (std::size_t i = 0; i < 6; ++i) res[i] += boss_res[i] + gear_res[i];
         d2d::rules::Target built{ hit_points, stats.hit_points, stats.armor_class, stats.level, type_info.can_block ? per_difficulty.to_block : 0, res, per_difficulty.drain,
                                   crush_divisor(game_data), type_info.undead, type_info.demon, life_fine(),
                                   game_data.life_steal_divisor[std::size_t(difficulty)], game_data.mana_steal_divisor[std::size_t(difficulty)] };
@@ -546,29 +560,32 @@ struct Monster {
     }
     // Crushing Blow's life divisor on it (FUN_005bffc0): 10 for a hireling
     // (FUN_0063ee90's classes 0x10f, 0x152, 0x167, 0x230, 0x231); else 4, 8
-    // for a MonStats boss (+0xc & 0x40, FUN_0063e9f0) or a unique (data
-    // +0x16 & 2, FUN_005a0180), raised by its monster_playercount share
-    // (FUN_005738f0: 0 for one player, +50 % each after).
+    // for a MonStats boss (+0xc & 0x40, FUN_0063e9f0) or a superunique (data
+    // +0x16 & 2, FUN_005a0180: only the superunique branches of the creators
+    // set the bit; a unique has 1 | 8, a champion 1 | 4 | 8), raised by its
+    // monster_playercount share (FUN_005738f0: 0 for one player, +50 % each after).
     [[nodiscard]] int crush_divisor(const GameData& game_data) const {
         if (type == 0x10f || type == 0x152 || type == 0x167 || type == 0x230 || type == 0x231) return 10;
         const auto& type_info = game_data.monsters.types[std::size_t(type)];
-        const bool unique = boss == d2d::rules::Boss::unique || boss == d2d::rules::Boss::superunique;
-        const int divisor = type_info.boss_column || unique ? 8 : 4;
+        const bool superunique = boss == d2d::rules::Boss::superunique;
+        const int divisor = type_info.boss_column || superunique ? 8 : 4;
         return divisor + divisor * d2d::rules::player_life_pct(std::max(players, 1)) / 100;
     }
 };
 
 // A monster's mode rate over its AnimData speed, % more (FUN_00623f50,
 // 0x623f50): its attack modes (A1, A2: 0x6e8b90 / 0x6e8cd0 mark them so
-// for every monster, FUN_00621580) at 100 + anim_pct (attackrate from
+// for every monster, FUN_00621580) at 100 + attack_pct (attackrate from
 // auras) + its MonProp IAS, clamped 15..175; its cast mode (SC,
 // FUN_006216e0) at 100 + its FCR, at most 175, no attackrate /
 // other_animrate; IAS and FCR each 120 x v / (120 + v) (FUN_00621740's
 // table at 0x6e8e24). S1..S4 and SQ (a skill's sequence) are attack modes
 // too while the monster's current skill has UseAttackRate (FUN_00621580:
-// the mode row's +8, Skills record byte +6 & 8; `skill_attack_rate`). A
-// moving mode (WL, RN: FUN_006214a0), GH and DD keep their own; any other
-// at 100 + anim_pct (other_animrate), clamped 15..175.
+// the mode row's +8, Skills record byte +6 & 8; `skill_attack_rate`), unless
+// they're moving ones (S1..S4 below class 0x19a: own_rate_mode). Any
+// other at 100 + anim_pct (other_animrate), clamped 15..175. The modes whose
+// rate isn't a % of their AnimData speed (moving ones, GH, BL, KB, DT, DD)
+// take the GameData overload below (mode_rate).
 // A get-hit's length in ms: rules::get_hit_ticks on the mode's AnimData
 // record (frames and speed, the COF's for a mode animdata lacks) and the
 // unit's FHR, a tick 40 ms.
@@ -579,16 +596,25 @@ inline std::uint32_t get_hit_ms(const GameData::AnimTiming& timing, int fhr) {
 
 inline int anim_rate_pct(const Monster& monster, std::string_view mode, bool skill_attack_rate = false) {
     const bool skill_mode = mode == "S1" || mode == "S2" || mode == "S3" || mode == "S4" || mode == "SQ";
-    if (mode == "A1" || mode == "A2" || (skill_attack_rate && skill_mode)) return std::clamp(100 + monster.anim_pct + monster.aura_rate + d2d::rules::effective_speed(monster.props.ias), 15, 175) - 100;
+    if (mode == "A1" || mode == "A2" || (skill_attack_rate && skill_mode)) return std::clamp(100 + monster.attack_pct + monster.aura_rate + d2d::rules::effective_speed(monster.props.ias), 15, 175) - 100;
     if (mode == "SC") return std::min(100 + d2d::rules::effective_speed(monster.props.fcr), 175) - 100;
-    if (mode == "WL" || mode == "RN" || mode == "GH" || mode == "DD") return monster.anim_pct;
     return std::clamp(100 + monster.anim_pct, 15, 175) - 100;
 }
-// The same with the monster's current skill (monster.skill: the one its mode plays) read for its UseAttackRate.
-inline int anim_rate_pct(const GameData& game_data, const Monster& monster, std::string_view mode) {
-    const auto* skill = game_data.skills.get(monster.skill);
-    return anim_rate_pct(monster, mode, skill && skill->use_attack_rate);
-}
+// Its rate in a mode, the speed word FUN_00623f50 stores (rules::monster_mode_rate) on the mode's AnimData
+// speed: its walk % (walk_pct), MonStats row (the walk / run base, npc, under 0x19a), current skill's
+// UseAttackRate, MonProp IAS / FCR / FHR, attack_pct (+ aura_rate) and anim_pct. d2d's monsters have no
+// FBR or state 0x65.
+int mode_rate(const GameData& game_data, const Monster& monster, std::string_view mode);
+// Whether a mode's rate in game.exe is other than a % of its AnimData speed: a moving one (FUN_006214a0:
+// WL, RN; S1..S4 for a class under 0x19a that isn't a MonStats npc), KB, BL, DT, DD.
+bool own_rate_mode(const GameData& game_data, const Monster& monster, std::string_view mode);
+// Its chill's stats (FUN_0057af80: state 0xb with velocitypercent, attackrate and other_animrate each at this,
+// 0x57b0a0..0x57b0bf): its MonStats row's coldeffect on its difficulty (0x57afe2); 0 is no chill.
+int chill_pct(const GameData& game_data, const Monster& monster);
+// The same with the monster's current skill (monster.skill: the one its mode plays) read for its UseAttackRate;
+// an own_rate_mode as mode_rate over its AnimData speed, rounded up so it stays above -100 (GH keeps
+// get_hit_ms / get_hit_rate).
+int anim_rate_pct(const GameData& game_data, const Monster& monster, std::string_view mode);
 
 // Whoever the monsters are after (the player, the merc), and what they
 // did to it this frame. The player comes first and its pets after it, as in
@@ -606,9 +632,10 @@ struct Foe {
     int stun_ticks = 0;                       // stunned this frame (a monster's Smite), ticks
     std::optional<std::pair<float, float>> knocked_from;   // knocked back this frame by a unit there (result flag 8: Smite)
     bool blocked = false;                     // blocked a hit this frame
-    // Who struck at it in melee this frame (Shiver Armor) and, of those, whose blow did damage (Frozen
-    // Armor: the event's +8 over 0), by Monster::id: monsters born this frame may move the vector.
-    std::vector<int> melee_by, damaged_by;
+    // Who struck at it in melee this frame (Shiver Armor), of those whose blow landed (damagedinmelee,
+    // FUN_0057c6c0 0x57c7a5: result flag 1 (& 1); Clay Golem's slow) and whose did damage (Frozen Armor: the
+    // event's +8 over 0), by Monster::id: monsters born this frame may move the vector.
+    std::vector<int> melee_by, landed_by, damaged_by;
     std::vector<int> fired_by;                // the owners of the ReturnFire missiles that reached it this frame (Chilling Armor)
     std::vector<int> shot_by;                 // the owners of the monster missiles that hit it this frame (their MonProp events)
     std::vector<int> crushed;                 // Crushing Blows this frame, each its life divisor (MonProp crush, FUN_005bffc0)
@@ -641,6 +668,7 @@ struct Foe {
     // the Succubi's Skill3) take any non-player alike.
     int max_life = 0, max_mana = 0;
     const Monster* of = nullptr;              // a monster in the fight (Confuse, Attract: monsters fight monsters)
+    std::uint32_t room_stamp = 0;             // its unit's (UnitState::room_stamp): its place in its room's list
     bool a3q5_done = false;                   // a player, or its pet, with quest 0x15 bit 0 (the zealots spare it)
     int blessed = 0;                          // the wisps' dance's magic find (stat 0x50) put on it this frame
     d2d::rules::DiabloPick pick;              // what Diablo's target score reads off it (FUN_005e8530)
@@ -658,6 +686,7 @@ struct Foe {
                                        fighter.absorb_pct[type], fighter.absorb_flat[type], taken.element_took[type] };
             blow.mdr = fighter.mdr;
             blow.sum = taken.sum;
+            blow.striker = striker;
             blows.push_back(blow);
         }
         damage += taken.damage; frac += taken.frac; physical += taken.physical; elemental += taken.elemental;
@@ -805,6 +834,8 @@ struct Missile {
     int prog_sound_phase = -1;                // last animation phase that played Missiles.txt ProgSound
     bool launched = false, follow = true;
     std::vector<std::array<int, 4>> rooms;
+    d2d::rules::Rng client_seed;              // the client unit's (FUN_00465fd0, client_unit_seed), once client_seeded
+    bool client_seeded = false;
 };
 // pSrvDmgFunc 3 (FUN_005ad220): result flag 0x4000, a soft hit, when one step
 // of the missile's own seed (+0x20: low * 0x6ac690c5 + high) has its low 7
@@ -876,7 +907,15 @@ bool missile_fly(const Level& level, Missile& missile, Reach&& reach) {
         }
     }
     const auto inside = [](const std::array<int, 4>& rect, int x, int y) { return x >= rect[0] && y >= rect[1] && x < rect[0] + rect[2] && y < rect[1] + rect[3]; };
-    const auto reached = [&](int x, int y) { return missile.rooms.empty() || std::ranges::any_of(missile.rooms, [&](const auto& rect) { return inside(rect, x, y); }); };
+    // FUN_00463740 reads the room's near list as it is now: a room come up since the list
+    // was taken holds its room1, so a miss asks the list again, round its own room.
+    const auto reached = [&](int x, int y) {
+        const auto in_list = [&] { return std::ranges::any_of(missile.rooms, [&](const auto& rect) { return inside(rect, x, y); }); };
+        if (missile.rooms.empty() || in_list()) return true;
+        const auto& own = missile.rooms.front();
+        missile.rooms = reach((float(own[0] + own[2] / 2 - origin_x) + 0.5f) / 5, (float(own[1] + own[3] / 2 - origin_y) + 0.5f) / 5);
+        return missile.rooms.empty() || in_list();
+    };
     bool flying = missile.flight.step([&](int x, int y) {
         return !reached(x, y) || level.blocked((float(x - origin_x) + 0.5f) / 5, (float(y - origin_y) + 0.5f) / 5, 0x04);
     });
@@ -1008,8 +1047,11 @@ inline d2d::rules::MonStats monster_shot_stats(const GameData::MissileInfo& info
     // cold's length): FUN_0064a930 adds the owner's to the record in 256ths (EBX 8 at
     // 0x64becf) only when SrcDamage isn't 0, then FUN_0064aa60 scales the record by
     // SrcDamage / 128, the length too; so an A1, A2 or S1 shot alike. Kept in whole points.
-    // ponytail: a cast takes its skill's SrcDam there (FUN_0064b860's other branch,
-    // skill +0x1a5); d2d drops them, as monster_shot_phys drops the owner's physical.
+    // A MissC shot takes this plain branch too: FUN_0064b860's other one is for a row with a Skill
+    // (+0x194), and the only MissC rows in 1.14d, the Wills o' the Wisp's willowisplightningbolt /
+    // willowisplightningbolt2, have none (SrcDamage 128; MonStats / Missiles read in tools/emu).
+    // ponytail: whether the Wisp's cast carries its enchants and physical (FUN_0064a930 by SrcDamage;
+    // the owner's stats 21 / 22 as its SC mode set them, FUN_005a4f50) isn't traced; d2d drops both.
     if (cast || src_damage == 0) stats.enchants = {};
     for (auto& enchant : stats.enchants)
         if (enchant) *enchant = { enchant->first * src_damage / 128, enchant->second * src_damage / 128 };
@@ -1064,13 +1106,17 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
         // third frame of its age an "ancient death cloud" (`sub`, flags 0x21)
         // from a subtile -1..0 off it each way, sent at that start's -10..9
         // off (x the first draw, y the second), the start x then y by the
-        // third and fourth's bit 0: four steps of the missile's seed (+0x20).
-        // ponytail: the update's rng, not the missile's seed: the client unit's
-        // first seed (FUN_004cd540 -> FUN_00466730) isn't traced.
+        // third and fourth's bit 0: four steps of the missile's client seed
+        // (+0x20: client_unit_seed at its spot, made as the client first runs it).
         if (missile.info && missile.info->clt_do == 55 && missile.sub && missile.frame != frame && (int(now_ms - missile.born) / 40) % 3 == 0) {
             missile.frame = frame;
-            const int off_x = int(rng.next() % 20) - 10, off_y = int(rng.next() % 20) - 10;
-            const float from_x = std::floor(missile.x * 5) + float(rng.next() & 1) - 1, from_y = std::floor(missile.y * 5) + float(rng.next() & 1) - 1;
+            if (!missile.client_seeded) {
+                missile.client_seed = client_unit_seed(level, room_of(level, missile.x, missile.y));
+                missile.client_seeded = true;
+            }
+            auto& seed = missile.client_seed;
+            const int off_x = int(seed.next() % 20) - 10, off_y = int(seed.next() % 20) - 10;
+            const float from_x = std::floor(missile.x * 5) + float(seed.next() & 1) - 1, from_y = std::floor(missile.y * 5) + float(seed.next() & 1) - 1;
             Missile cloud = missile_from(missile, *missile.sub, (from_x + 0.5f) / 5, (from_y + 0.5f) / 5, 0, 0, now_ms);
             cloud.visual_only = true;
             cloud.to = std::pair{ (from_x + float(off_x) + 0.5f) / 5, (from_y + float(off_y) + 0.5f) / 5 };
@@ -1159,6 +1205,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                 foe.damage += dealt; foe.elemental += dealt; foe.frac += burn & 255;
                 d2d::rules::StruckBlow blow{ dealt, 0, true, 0, dealt, false, burn & 255 };   // its own record (absorbed alone), no get-hit
                 blow.landed = false;
+                blow.striker = missile.owner;
                 foe.blows.push_back(blow);
                 if (missile.owner >= 0) foe.striker_id = missile.owner;
                 // Flag 1: FUN_0057cee0 puts its hit class on the unit (+0xb0), the last record's.
@@ -1269,17 +1316,26 @@ void make_boss(const GameData& game_data, Monster& monster, d2d::rules::Boss kin
 // mode's blow as FUN_0057b420 reads it, its defence (stat 31).
 [[nodiscard]] d2d::rules::GearSum spawn_gear(const GameData& game_data, std::span<const d2d::rules::SpawnGear> gear, int difficulty);
 void wear_gear(d2d::rules::MonStats& stats, const d2d::rules::GearSum& gear);
+// The rest of its gear's stats, after a boss's mods (its life scaling read the
+// gear's life too, make_boss; the items' list adds on top): see ai.cpp.
+void wear_gear_stats(Monster& monster, const d2d::rules::GearSum& gear);
+[[nodiscard]] int gear_life_fine(const d2d::rules::GearSum& gear, int base_fine);
+// A boss's base life (256ths) after FUN_005a0d20 for each of `pcts` (hpmultiply, the champion
+// kind; 0: that mod isn't there, no call): each reads the whole max life, its gear's included.
+[[nodiscard]] int boss_life_fine(int life, std::initializer_list<int> pcts, const d2d::rules::GearSum* gear);
 // MonUMod poison hit's init (FUN_005a1e00): its own poison stats.
 void poison_hit(const GameData& game_data, Monster& monster, int difficulty, bool unique);
 // Whether a skill may put the monster on a special think (FUN_0056e2f0 ->
 // FUN_005dd480; FUN_00623470, FUN_005b0da0): not state 0x36, MonStats2 mWL, not MonStats
-// boss, SwitchAI, targetable (unit +0xc4 & 4) or dead, not a unique or
+// boss, SwitchAI, targetable (unit +0xc4 & 4) or dead, not a champion, unique or
 // superunique (monster data +0x16 & 0xa), not an imp (BaseId 0x1ec) riding
 // (state 0x8f). State 0x36 (uninterruptable, FUN_005544b0) comes on with a
 // skill's start: Whirlwind (FUN_005d8f50), Leap (FUN_005d9d50), Leap Attack
 // (FUN_005da540), Nest (FUN_005cbd10) and Jump (FUN_005cb730, no monster's),
 // each clearing it at its end (Monster::uninterruptable).
 bool swaps_ai(const GameData& game_data, const Monster& monster);
+// The AI search's pick for `monster` among `foes` (FUN_005dd7f0, ai.cpp): its index, or -1.
+int search_foe(const GameData& game_data, const Level& level, Monster& monster, std::span<Foe> foes, const Crowd& crowd);
 // The Cursed umod's hit hook (FUN_005a2530), on a melee or missile hit that
 // lands: a unique's or superunique's 3 in 4 on its own seed (a draw's low 2
 // bits), Amplify Damage (skill 66) at level mlvl / 5 + 1 on every foe within
@@ -1315,6 +1371,11 @@ void ai_toggle(const GameData& game_data, Monster& monster, int special);
 // its state's node (FUN_0056e970); and a state's end (fight/).
 bool put_state(const GameData& game_data, Monster& monster, Monster::SkillState next, std::uint32_t now_ms);
 void end_state(const GameData& game_data, Monster& monster, Monster::SkillState& slot);
+// State 0x18 (slowed) put by an item_slow event (FUN_005c6760) for
+// rules::kClaySlowFrames: none on a MonStats npc or a MonStats2 row without
+// isAtt (FUN_0056e970 0x56e9cc..0x56ea08); one already on (skill 0, level 1)
+// only runs longer, its velocity cut kept, its rates set anew (0x56ea87).
+void put_slow(const GameData& game_data, Monster& monster, int slow, std::uint32_t now_ms);
 
 // A plain monster of MonStats row `type` at (x, y) cells: its components
 // and stats rolled (a boss's by make_boss instead: `stats` false), for
@@ -1359,7 +1420,11 @@ int mode_end_event(const GameData& game_data, const Monster& monster, std::strin
 // True when this killed it.
 // `hit_class` and `marked` (an element or a doubled hit) are the blow's, for
 // its get-hit (rules::get_hit); a source without them (thorns, a blast) is class 0.
-bool hurt(const GameData& game_data, Monster& monster, int damage, std::uint32_t now_ms, int fraction = 0, int hit_class = 0, bool marked = false);
+// `crush` (256ths) is a Crushing Blow's share of the damage: the life it takes
+// is not in the record's total (+0x4c), which is the get-hit's size (FUN_0057cb00).
+bool hurt(const GameData& game_data, Monster& monster, int damage, std::uint32_t now_ms, int fraction = 0, int hit_class = 0, bool marked = false, int crush = 0);
+// A landed player blow on a monster (Fight::land): Bone Armor's pool takes the physical, then `hurt`, the crush kept out of the get-hit's size.
+bool blow_hurt(const GameData& game_data, Monster& monster, const d2d::rules::Blow& blow, std::uint32_t now_ms);
 // Life back (FUN_0057a980): `points` whole points, capped at max life; a heal
 // the cap cuts leaves it at full life, no 256ths taken off.
 void heal(Monster& monster, int points);
@@ -1404,10 +1469,11 @@ void attack_starts(const GameData& game_data, Monster& monster, std::string_view
 // `open_door`: its door at a think (OpenDoor). `players_counted`: the
 // game's player count (Fight::game_players: every level's, or the /players
 // count), for what it makes in play; 0 counts the players in `foes`.
+// `spawning`: every level's rooms come up (missile_rooms' near rooms).
 bool monster_update(const GameData& game_data, const Level& level, Monster& monster, std::span<Foe> foes, d2d::rules::Rng& rng,
                     std::uint32_t now_ms, float elapsed, const Crowd& crowd, std::vector<Missile>& missiles, std::span<Monster> pack = {},
                     std::vector<Monster>* born = nullptr, AreaSeen* seen = nullptr, const OpenDoor* open_door = nullptr,
-                    Spawning::LevelState* rooms_in_play = nullptr, int players_counted = 0);
+                    Spawning::LevelState* rooms_in_play = nullptr, int players_counted = 0, const Spawning* spawning = nullptr);
 
 // FUN_005b2f20 -> FUN_005b2a00 for a monster made in play: rings of 3
 // subtiles out to 3 x radius round (x, y) (radius -1: the spot alone), each

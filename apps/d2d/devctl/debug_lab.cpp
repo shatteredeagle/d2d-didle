@@ -239,7 +239,7 @@ void DebugVerbs::add_lab() {
             else return std::string("err unknown token ") + args[next] + "\n";
         }
         auto& fight = world.fight;
-        if (!session.level || fight.mon_level != session.level) return std::string("err no monster level here (the field only, not session)\n");
+        if (!session.level || fight.mon_level != session.level) return std::string("err no monster level here (the field only, not town)\n");
         if (kind == d2d::rules::Boss::champion && mods.empty()) mods = { d2d::rules::umod::champion };
         const int difficulty = session.hero.character.header.active_difficulty();
         std::string ids;

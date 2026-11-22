@@ -5,6 +5,8 @@
 #pragma once
 
 #include "merc.hpp"
+#include "montypes.hpp"
+#include "uniques.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,7 +19,8 @@
 namespace d2d::rules {
 
 // What the think sees, as MercView (subtiles). `cur`: the owner's path +0x10
-// (where it's at on its path), `end` its end (+0x18). `arrive`: where the
+// (its target, SP1: FUN_00648a00 / 10), `end` +0x18 (the target the path was
+// last worked out to, SP3, written by FUN_00649970: FUN_00648a20 / 30). `arrive`: where the
 // owner last arrived through a warp or teleport (player data +0x148,
 // FUN_00554ea0). `pets`: how many pets the owner has (FUN_00574f40);
 // `crowd`: how many of them, the merc too, stand within 2 of this one
@@ -257,9 +260,54 @@ PetAct necropet_think(const PetView& view, Rng& seed, AreaAt&& area_at, TryMove&
 
 // A player's run (FUN_00620e80, on RN): velocitypercent + RunVelocity x 100
 // / WalkVelocity - 100 over its WalkVelocity; 0 without a walk.
-inline int run_percent(int walk_velocity, int run_velocity) {
-    return walk_velocity > 0 ? run_velocity * 100 / walk_velocity - 100 : 0;
+int run_percent(int walk_velocity, int run_velocity);
+
+// Blood Golem's life steal (domeleedamage, aura event func 23, FUN_005c6530):
+// FUN_0057c6c0 raises it on the golem as its melee hit lands (0x57c7e3),
+// before the struck unit's life goes down. Only off an evil unit
+// (FUN_006259b0 0). The hit's physical (+8, 256ths) becomes MulDiv(it,
+// Drain, 100) on a monster whose Drain at the difficulty isn't 100 (none at
+// 0), held to the struck unit's life (stat 6); the life = MulDiv(that,
+// steal %, 100) (FUN_00483360), the % dm(Param1, Param2) at the skill's level
+// (FUN_00645b70: none at 0). The owner takes Param3 % of it first
+// (FUN_004efc50), the golem the rest, the owner what the golem has no room
+// for; each heal stops at the unit's max (FUN_005c5f10). 256ths.
+struct GolemSteal { int owner_life = 0, golem_life = 0; };
+int heal_to_max(int& life, int max_life, int amount);
+GolemSteal blood_golem_steal(bool monster, int drain, bool evil, int phys_fine, int target_life, int steal_pct, int owner_pct,
+                             bool owner, GolemSteal lives, int owner_max, int golem_max);
+
+// Clay Golem's slow on a monster whose melee blow lands on it (aura event 27,
+// FUN_005c6760): the slow (velocity and attack rates cut, state 0x18 for
+// kClaySlowFrames), 0 for none. `special`: a champion, unique or superunique.
+inline constexpr int kClaySlowFrames = 0x2ee;
+[[nodiscard]] int clay_slow(int slow, int unit_type, bool special) noexcept;
+
+// item_slow's slow on the unit its wearer's hit lands on (event 19,
+// FUN_005c0310): the same state as clay_slow's, its own holds.
+[[nodiscard]] int item_slow(int slow, int unit_type, bool special, bool boss, bool hireling, bool superunique) noexcept;
+
+// Iron Golem's target (its srvstfunc 20, FUN_005c32a0): an item (unit type 4)
+// on the ground (mode 3) of a metal base (Items bitfield1 & 2, FUN_00629cc0),
+// identified (item flags & 0x10, FUN_006280a0) and that nothing holds
+// (FUN_00625820). Else no golem.
+[[nodiscard]] constexpr bool iron_golem_takes(int type, int mode, int bitfield1, std::uint32_t flags, bool held) noexcept {
+    return type == 4 && mode == 3 && (bitfield1 & 2) != 0 && (flags & 0x10) != 0 && !held;
 }
+
+// A corpse as the corpse tests read it: `flags` the monster data's +0x16, `targetable` unit flag +0xc4 & 4, `dying` +0xc6 & 1.
+struct CorpseState {
+    int mode = 0, flags = 0;
+    bool targetable = false, dying = false, hidden = false, uninterruptable = false, attached = false, town = false;
+};
+// The corpse tests of Raise Skeleton / Skeletal Mage (srvstfunc 15), Corpse / Poison Explosion (17) and Revive (21).
+[[nodiscard]] bool raise_takes(const MonType& type, const CorpseState& corpse);
+[[nodiscard]] bool blast_takes(const MonType& type, const CorpseState& corpse);
+[[nodiscard]] bool revive_takes(const MonType& type, const CorpseState& corpse);
+// FUN_005dd480 (through FUN_0056e2f0): whether a skill may swap the unit's think; Revive's test runs it too.
+[[nodiscard]] bool ai_swappable(const MonType& type, const CorpseState& unit);
+// Monster data +0x16's bits 2 and 8 for a boss kind: a champion's 0xd, a unique's 9, a superunique's 0xb.
+[[nodiscard]] int monster_data_flags(Boss boss);
 
 // The pet AIs whose thinks are traced (tools/emu/pet_ais.py) and that d2d
 // summons: rules::PetBrain runs them (NecroPet has necropet_think).
@@ -267,19 +315,8 @@ inline int run_percent(int walk_velocity, int run_velocity) {
 // bonewallmaker missiles from the first piece's subtile P, each carrying count = calc2 / 2 and the piece's id: with dx, dy the
 // caster less P (dx 1 when both are 0), one toward (P.x - dy, P.y + dx), the other toward (P.x + dy, P.y - dx).
 struct BoneWallMakers { int count = 0; std::array<std::pair<int, int>, 2> aims{}; };
-inline BoneWallMakers bone_wall_makers(int caster_x, int caster_y, int piece_x, int piece_y, int calc2, bool town) {
-    const int count = calc2 / 2;
-    if (town || count <= 1) return {};
-    int across = caster_x - piece_x;
-    const int down = caster_y - piece_y;
-    if (across == 0 && down == 0) across = 1;
-    return { count, { std::pair{ piece_x - down, piece_y + across }, std::pair{ piece_x + down, piece_y - across } } };
-}
-inline bool traced_pet_ai(std::string_view ai_name) {
-    static constexpr std::array<std::string_view, 11> kTraced{ "Hydra", "AssassinSentry", "DeathSentry", "Raven", "DruidWolf", "Totem", "Vines", "CycleOfLife", "DruidBear",
-                                                               "ShadowWarrior", "ShadowMaster" };
-    return std::ranges::contains(kTraced, ai_name);
-}
+BoneWallMakers bone_wall_makers(int caster_x, int caster_y, int piece_x, int piece_y, int calc2, bool town);
+bool traced_pet_ai(std::string_view ai_name);
 
 // What the other pets' thinks read (tools/emu/pet_ais.py feeds game.exe the
 // same): the pet's class (MonStats hcIdx), its owner (or none) and its mode,

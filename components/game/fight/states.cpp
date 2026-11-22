@@ -13,6 +13,7 @@
 #include <d2s_items.hpp>
 #include <missiles.hpp>
 #include <monsters.hpp>
+#include <pets.hpp>
 #include <rules.hpp>
 #include <skills.hpp>
 #include <sound_ids.hpp>
@@ -88,6 +89,15 @@ bool put_state(const GameData& game_data, Monster& monster, Monster::SkillState 
     end_state(game_data, monster, slot);
     slot = next;
     return true;
+}
+
+void put_slow(const GameData& game_data, Monster& monster, int slow, std::uint32_t now_ms) {
+    if (monster.type < 0 || std::size_t(monster.type) >= game_data.monsters.types.size()) return;
+    const auto row = std::size_t(monster.type);
+    if ((row < game_data.mon_is_npc.size() && game_data.mon_is_npc[row]) || !game_data.monsters.types[row].is_att) return;
+    if (now_ms >= monster.slow_until) monster.slow_speed = slow;
+    monster.slow_rate = slow;
+    monster.slow_until = now_ms + std::uint32_t(d2d::rules::kClaySlowFrames) * 40;
 }
 
 auto Fight::skill_element(d2d::rules::Fighter& fighter, const d2d::rules::Skill& skill) -> void {
@@ -315,11 +325,16 @@ auto Fight::merc_buff_events(Foe& foe, std::uint32_t now_ms) -> void {
     }
 
 auto Fight::buff_tick(std::uint32_t now_ms) -> void {
-        if (const auto* blaze = state_of("blaze"); blaze && actor->player.walking && now_ms / 40 != actor->blaze_frame) {
-            actor->blaze_frame = now_ms / 40;
+        // FUN_005c9d90: under state blaze, its srvmissilea at the player's subtile, only on a frame its
+        // path entered a new one (FUN_006505c0: path +0x34 & 8).
+        const int at_x = int(std::floor(actor->player.x * 5)), at_y = int(std::floor(actor->player.y * 5));
+        const bool new_subtile = std::pair{ at_x, at_y } != actor->blaze_subtile;
+        actor->blaze_subtile = { at_x, at_y };
+        if (const auto* blaze = state_of("blaze"); blaze && actor->player.walking && new_subtile) {
             const auto* skill = game_data->skills.get(blaze->skill);
             if (const auto found = game_data->missiles.find(skill->srvmissilea); found != game_data->missiles.end())
-                launch(found->second, *skill, blaze->level, actor->player.x, actor->player.y, 0, 0, found->second.range + found->second.lev_range * blaze->level, now_ms);
+                launch(found->second, *skill, blaze->level, (float(at_x) + 0.5f) / 5, (float(at_y) + 0.5f) / 5, 0, 0,
+                       found->second.range + found->second.lev_range * blaze->level, now_ms);
         }
         // Armageddon / Hurricane (do 124, FUN_005c8190: the state and its
         // timer event, FUN_005417d0(5, ...) at Param4 frames, FUN_004efc80
@@ -377,9 +392,16 @@ auto Fight::buff_tick(std::uint32_t now_ms) -> void {
         }
     }
 
+// Aurastats damagepercent (25) and velocitypercent (67) go on its
+// damage and pace; Iron Maiden returns calc1 % of its melee damage
+// (event domeleedamage), Terror sends it running, Dim Vision and
+// Cloak of Shadows blind it, Confuse and Attract make it neutral
+// (align 1) for as long: it then fights other monsters, by the target
+// kind 3 / 2 its cast set (FUN_005c3de0, FUN_005c3b90; ai.cpp's
+// FUN_005dd610).
 auto Fight::monster_states(std::uint32_t now_ms) -> void {
         for (auto& monster : monsters) {
-            monster.dmg_pct = monster.speed_pct = monster.reflect_pct = monster.anim_pct = 0;
+            monster.dmg_pct = monster.speed_pct = monster.reflect_pct = monster.anim_pct = monster.attack_pct = 0;
             monster.align = 0;                                // Confuse's / Attract's end (FUN_005c3db0 / 0x5c3b00), or another curse in its place
             monster.afraid = false;
             std::vector<Monster::SkillState*> effects{ &monster.curse, &monster.frenzy, &monster.self_state };
@@ -392,8 +414,10 @@ auto Fight::monster_states(std::uint32_t now_ms) -> void {
                 for (std::size_t aura_stat = 0; aura_stat < skill->aurastat.size(); ++aura_stat) {
                     if (skill->aurastat[aura_stat] == 25) monster.dmg_pct += calc(*skill, skill->aura_calc[aura_stat], effect->level);
                     if (skill->aurastat[aura_stat] == 67) monster.speed_pct += calc(*skill, skill->aura_calc[aura_stat], effect->level);
-                    if (skill->aurastat[aura_stat] == 68 || skill->aurastat[aura_stat] == 69)   // attackrate, other_animrate: the same rate (MonFrenzy)
-                        monster.anim_pct = std::max(monster.anim_pct, calc(*skill, skill->aura_calc[aura_stat], effect->level));
+                    // attackrate and other_animrate: each the sum of its lists (FUN_00625480; objects.md), stat 68 the
+                    // attack modes', 69 the others' (FUN_00623f50 0x624200 / 0x624334): Decrepify's -50 is 68's alone.
+                    if (skill->aurastat[aura_stat] == 68) monster.attack_pct += calc(*skill, skill->aura_calc[aura_stat], effect->level);
+                    if (skill->aurastat[aura_stat] == 69) monster.anim_pct += calc(*skill, skill->aura_calc[aura_stat], effect->level);
                 }
                 const auto& targets = skill->auratarget;
                 if (targets == "ironmaiden") monster.reflect_pct += calc(*skill, skill->calc[0], effect->level);
@@ -402,17 +426,28 @@ auto Fight::monster_states(std::uint32_t now_ms) -> void {
                 if (targets == "confuse" || targets == "attract") monster.align = 1;
             }
             std::erase_if(monster.states, [](const Monster::SkillState& held) { return held.skill < 0; });   // ended (end_state)
+            // The chill's (state 0xb, FUN_0057af80): attackrate and other_animrate at its coldeffect, as its
+            // velocitypercent (the walk %, monster_update).
+            if (now_ms < monster.chill_until) {
+                monster.attack_pct += chill_pct(*game_data, monster);
+                monster.anim_pct += chill_pct(*game_data, monster);
+            }
+            // State 0x18 (put_slow): its own list's velocitypercent, attackrate and other_animrate.
+            if (now_ms < monster.slow_until) {
+                monster.speed_pct -= monster.slow_speed;
+                monster.anim_pct -= monster.slow_rate;
+                monster.attack_pct -= monster.slow_rate;
+            }
             // The enemy auras over it (the player's, the merc's): Holy Freeze's
-            // velocitypercent and attackrate / other_animrate (one rate), -dm34.
+            // velocitypercent, attackrate and other_animrate, -dm34 each.
             if (monster.alive())
                 for (const auto& aura : enemy_auras(monster)) {
-                    int rate = 0;
                     for (std::size_t aura_stat = 0; aura_stat < aura.skill->aurastat.size(); ++aura_stat) {
                         const int value = d2d::rules::eval_calc(game_data->skills, aura.skill->aura_calc[aura_stat], aura.env, aura.skill->id, aura.level);
                         if (aura.skill->aurastat[aura_stat] == 67) monster.speed_pct += value;
-                        if (aura.skill->aurastat[aura_stat] == 68 || aura.skill->aurastat[aura_stat] == 69) rate = value;
+                        if (aura.skill->aurastat[aura_stat] == 68) monster.attack_pct += value;
+                        if (aura.skill->aurastat[aura_stat] == 69) monster.anim_pct += value;
                     }
-                    monster.anim_pct += rate;
                 }
             // The chill's end (LAB_0057ad80) takes shatter (107) off only while
             // it lives (FUN_005541b0, 0x57ada5): one that died chilled keeps it.

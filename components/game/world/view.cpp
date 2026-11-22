@@ -24,7 +24,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -127,15 +126,26 @@ auto World::view() const -> View {
         view.ghost = actor->ghost;
         view.all_dead = shared_screen() && !anyone_alive();
         if (level == fight.mon_level) {
-            // What's near the player (D2 sends the units of the rooms round
-            // each player). ponytail: a radius of 28 cells, not rooms; waits for
-            // networking (what a client is sent).
+            // The client's rooms: the near list of the player's room (unit
+            // +0x1b4, d2d_act5_rooms_near). As the player changes rooms,
+            // FUN_00537b50 sends the units of each room new to it
+            // (FUN_0053a8e0: 0x07, then FUN_00571f90 per unit in its list) and
+            // hides each room that left it (FUN_0053a9b0), so a client has a
+            // monster exactly while it stands in one of those rooms. A level
+            // with no rooms (a test's) shows them all.
+            const auto client_rooms = near_rooms(*game_data, *level, actor->player.x, actor->player.y);
+            const auto in_client_rooms = [&](const Monster& monster) {
+                if (level->rooms.empty()) return true;
+                const int room = room_of(*level, monster.unit.x, monster.unit.y);
+                return room >= 0 && std::ranges::contains(client_rooms, std::pair<const Level*, int>{ level, room });
+            };
             for (const auto& monster : fight.monsters)
-                if (!monster.gone && std::abs(monster.unit.x - actor->player.x) < 28 && std::abs(monster.unit.y - actor->player.y) < 28) {
+                if (!monster.gone && in_client_rooms(monster)) {
                     view.monsters.push_back(monster);
                     view.monsters.back().npc.colour = monster_colour(monster);
                 }
-            for (const auto& missile : fight.missiles) if (missile.info) view.missiles.push_back({ missile.info, missile.x, missile.y, missile.dir, missile.born, missile.sound, missile.anim_rate });
+            for (const auto& missile : fight.missiles)
+                if (missile.info) view.missiles.push_back({ missile.info, missile.x, missile.y, missile.dir, missile.born, missile.sound, missile.anim_rate, 0, missile.dies });
         }
         if (actor->attack_mon >= 0 && std::size_t(actor->attack_mon) < fight.monsters.size()) view.attack = fight.monsters[std::size_t(actor->attack_mon)].id;
         view.attack_skill = actor->attack_skill;
@@ -170,6 +180,7 @@ auto World::view() const -> View {
         if (now < actor->boost.until) { view.boost = actor->boost.stats; view.boost_code = shrine_code(actor->boost.shrine); }
         view.aura = actor->aura;
         view.gold_lost = int(actor->gold_lost);
+        view.hand_status = actor->hand_status;
         for (const auto& state : actor->self_states) view.buffs.push_back(state.skill);
         view.day = day;
         view.den_cleared = den.state >= 4;
@@ -217,7 +228,7 @@ auto World::save_header() -> d2d::d2s::Header {
         if (header.right_skill == std::uint32_t(kResurrectSkill)) header.right_skill = actor->right_before;   // co-op's only: never in a save
         if (header.right_swap == std::uint32_t(kResurrectSkill)) header.right_swap = 0;
         header.level = std::uint8_t(std::clamp<std::int64_t>(actor->character.stats.get(d2d::d2s::kLevel), 1, 99));
-        header.last_played = std::uint32_t(std::time(nullptr));
+        header.last_played = std::uint32_t(std::uint64_t(std::time(nullptr)) & 0xffffffffu);   // the save's 32 bits
         header.map_id = game_data->map_seed;
         if (actor->character.appearance)   // the save's tints leave states out (FUN_0062c100's state loop sets no tint byte)
             header.set_look(game_data->item_pieces.empty() || game_data->comp.empty() ? *actor->character.appearance : game_data->look_of(actor->character.items));

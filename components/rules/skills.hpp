@@ -53,167 +53,7 @@ struct CalcNames {
 // Compiles one calc cell the way game.exe's FUN_006c1ae0 does (skills.md
 // "The calc-text compiler"): a shunting-yard over FUN_006c11c0's tokens.
 // - Whitespace and '"' are skipped; a character it doesn't know (or `=`,
-//   `!` alone) ends the expression there.
-// - A name is looked up by its first four characters among the operands
-//   (FUN_006119f0), so Bone Wall's calc2 "par34" reads par3; an unknown
-//   name is 0. Directly inside skill() / sklvl() a name (quoted or not)
-//   is first a skill, inside stat() a stat (then `base` 1, `mod` 2, else
-//   0), as constants; `.name` is the same lookup but always a constant,
-//   and an unknown one ends the expression.
-// - Precedence is the in-stack table at 0x6fc874 against the incoming
-//   op's byte: comparisons all one level, then + -, * /, ^ (power), unary
-//   minus, then `?`, which only an operator after its third operand pops:
-//   `lvl < 4 ? 1 : 2` is lvl < (4 ? 1 : 2); `:` does nothing; `,` only
-//   flushes. `-` is unary unless an operand or a function's "(" came
-//   last, where a "," or "?" doesn't count.
-// - At the end, a "(" still open stops the program there (the VM ends on
-//   its mark byte), so "1+(2" is 2; a function left open drops the rest.
-// - Too few operands for an op, a ")" with no "(", or more than 64
-//   pending ops: game.exe stores no calc (0xffffffff); here an empty
-//   calc, which evaluates to 0, and `error` says why.
-// Constant folding (literal-only text runs through the VM once) isn't
-// done: it doesn't change a value. Checked against game.exe's own
-// compiler in tools/emu on every Skills.txt / SkillDesc.txt calc and 4000
-// random strings (skills.md).
-// - Inside miss() (FUN_006119f0 function 4) a name is first a Missiles.txt
-//   row, as a constant, else a misscalc.txt operand by its first four.
-inline Calc compile_calc(std::string_view src, const CalcNames& names, std::string* error = nullptr) {
-    Calc out;
-    struct Pending { std::uint8_t kind; int value; };      // kind: 1 a function's "(" (value its tag), 2 a "(", else a Calc::Op
-    std::vector<Pending> pending;
-    int depth = 0;                                         // values on the VM stack so far
-    bool operand_last = false, failed = false;
-    auto fail = [&](std::string why) { if (!failed && error) *error = std::move(why); failed = true; };
-    auto lower = [](std::string_view text) { std::string folded(text); for (auto& letter : folded) letter = char(std::tolower((unsigned char)letter)); return folded; };
-    auto find_name = [&](const std::unordered_map<std::string, int>& table, std::string_view name) {
-        if (const auto found = table.find(std::string(name)); found != table.end()) return found->second;
-        for (const auto& [key, id] : table) if (lower(key) == lower(name)) return id;
-        return -1;
-    };
-    auto arity = [](const Pending& entry) { return entry.kind == 1 ? (entry.value == kCalcSkillLevel ? 3 : 2) : entry.kind == Calc::Neg ? 1 : entry.kind == Calc::Cond ? 3 : 2; };
-    auto emit_pending = [&](const Pending& entry, bool write = true) {
-        if (depth < arity(entry)) { fail("an operator is missing an operand"); return; }
-        depth += 1 - arity(entry);
-        if (write) out.code.push_back(entry.kind == 1 ? Calc::Ins{ Calc::Call, entry.value } : Calc::Ins{ Calc::Op(entry.kind) });
-    };
-    auto value = [&](Calc::Op opcode, int operand) { out.code.push_back({ opcode, operand }); ++depth; operand_last = true; };
-    // FUN_006c18a0: pop while the top's in-stack precedence (0x6fc874) is
-    // at least the incoming op's byte, then push it (not "," or ":").
-    auto push_op = [&](std::uint8_t incoming) {
-        static constexpr std::array<std::uint8_t, 13> kStackPrecedence{ 15, 15, 15, 15, 15, 15, 17, 17, 19, 19, 20, 21, 22 };
-        while (!failed && !pending.empty() && pending.back().kind >= Calc::Lt && kStackPrecedence[pending.back().kind - Calc::Lt] >= incoming) {
-            emit_pending(pending.back());
-            pending.pop_back();
-        }
-        if (incoming >= Calc::Lt && incoming <= Calc::Cond) {
-            if (pending.size() >= 64) fail("too many pending operators");
-            pending.push_back({ incoming, 0 });
-        }
-    };
-    // FUN_006119f0: {id, is a constant} or {-1, _} when unknown, by the
-    // function whose "(" is on top of the pending stack.
-    auto lookup = [&](std::string_view name) -> std::pair<int, bool> {
-        const int function = !pending.empty() && pending.back().kind == 1 ? pending.back().value : -1;
-        if (function == kCalcSkill || function == kCalcSkillLevel) {
-            if (const int skill = find_name(names.skills, name); skill >= 0) return { skill, true };
-        } else if (function == kCalcMissile) {
-            if (const int missile = find_name(names.missiles, name); missile >= 0) return { missile, true };
-            const auto key = name.substr(0, 4);
-            for (std::size_t code = 0; code < names.miss_operands.size(); ++code) if (!key.empty() && names.miss_operands[code] == key) return { int(code), false };
-            return { -1, false };
-        } else if (function == kCalcStat) {
-            if (const int stat = find_name(names.stats, name); stat >= 0) return { stat, true };
-            return { lower(name) == "base" ? 1 : lower(name) == "mod" ? 2 : 0, false };
-        }
-        const auto key = name.substr(0, 4);
-        for (std::size_t code = 0; code < names.operands.size(); ++code) if (!key.empty() && names.operands[code] == key) return { int(code), false };
-        return { -1, false };
-    };
-    auto is_name_char = [](char letter) { return std::isalnum((unsigned char)letter) != 0; };
-    std::size_t offset = 0;
-    while (!failed) {
-        while (offset < src.size() && (std::isspace((unsigned char)src[offset]) || src[offset] == '"')) ++offset;
-        if (offset >= src.size()) break;
-        const char letter = src[offset];
-        const char next = offset + 1 < src.size() ? src[offset + 1] : '\0';
-        if (std::isdigit((unsigned char)letter)) {
-            std::uint32_t number = 0;
-            while (offset < src.size() && std::isdigit((unsigned char)src[offset])) number = number * 10 + std::uint32_t(src[offset++] - '0');
-            value(Calc::Const, int(number));
-        } else if (letter == '\'') {
-            const auto end_quote = std::min(src.find('\'', offset + 1), src.size());
-            const auto [id, constant] = lookup(src.substr(offset + 1, end_quote - offset - 1));
-            offset = std::min(end_quote + 1, src.size());
-            value(id < 0 || constant ? Calc::Const : Calc::Operand, std::max(id, 0));
-        } else if (letter == '.') {
-            std::size_t end = offset + 2;
-            while (end < src.size() && is_name_char(src[end])) ++end;
-            const int id = next == '\0' ? -1 : lookup(src.substr(offset + 1, std::min(end, src.size()) - offset - 1)).first;
-            if (id < 0) break;
-            offset = end;
-            value(Calc::Const, id);
-        } else if (std::isalpha((unsigned char)letter)) {
-            std::size_t end = offset;
-            while (end < src.size() && is_name_char(src[end])) ++end;
-            const auto name = src.substr(offset, end - offset);
-            offset = end;
-            std::size_t paren = end;
-            while (paren < src.size() && std::isspace((unsigned char)src[paren])) ++paren;
-            static constexpr std::array<std::string_view, 7> kFunctions{ "min", "max", "rand", "skill", "miss", "stat", "sklvl" };   // LAB_00611930
-            const auto function = std::ranges::find(kFunctions, lower(name));
-            if (paren < src.size() && src[paren] == '(' && function != kFunctions.end()) {
-                if (pending.size() >= 64) fail("too many pending operators");
-                pending.push_back({ 1, int(function - kFunctions.begin()) });
-                offset = paren + 1;
-                operand_last = true;
-            } else {
-                const auto [id, constant] = lookup(name);
-                value(id < 0 || constant ? Calc::Const : Calc::Operand, std::max(id, 0));
-            }
-        } else {
-            ++offset;
-            const bool two = next == '=';
-            switch (letter) {
-                case '(': if (pending.size() >= 64) fail("too many pending operators"); pending.push_back({ 2, 0 }); break;
-                case ')':
-                    while (!failed && !pending.empty() && pending.back().kind != 2 && pending.back().kind != 1) { emit_pending(pending.back()); pending.pop_back(); }
-                    if (pending.empty()) { fail("a ) with no ("); break; }
-                    if (pending.back().kind == 1) emit_pending(pending.back());
-                    pending.pop_back();
-                    break;
-                case ',': push_op(3); break;
-                case '?': push_op(Calc::Cond); break;
-                case ':': break;
-                case '+': push_op(Calc::Add); operand_last = false; break;
-                case '-': push_op(operand_last ? Calc::Sub : Calc::Neg); operand_last = false; break;
-                case '*': push_op(Calc::Mul); operand_last = false; break;
-                case '/': push_op(Calc::Div); operand_last = false; break;
-                case '^': push_op(Calc::Pow); operand_last = false; break;
-                case '<': push_op(two ? Calc::Le : Calc::Lt); offset += two; operand_last = false; break;
-                case '>': push_op(two ? Calc::Ge : Calc::Gt); offset += two; operand_last = false; break;
-                case '=': case '!':
-                    if (!two) { offset = src.size(); break; }
-                    push_op(letter == '=' ? Calc::Eq : Calc::Ne); ++offset; operand_last = false; break;
-                default: offset = src.size(); break;
-            }
-        }
-    }
-    // The end: pop down to a function left open. A "(" still open is
-    // written as its mark byte, where the VM stops (so "1+(2" is 2), but
-    // counts as a value for the ops under it, which are still checked.
-    bool open_paren = false;
-    while (!failed && !pending.empty() && pending.back().kind != 1) {
-        if (pending.back().kind == 2) { open_paren = true; ++depth; }
-        else emit_pending(pending.back(), !open_paren);
-        pending.pop_back();
-    }
-    if (!failed && out.code.empty()) {
-        if (open_paren) out.code.push_back({ Calc::Const, 0 });   // the VM's empty stack
-        else fail("nothing to compute");
-    }
-    if (failed) out.code.clear();
-    return out;
-}
+Calc compile_calc(std::string_view src, const CalcNames& names, std::string* error = nullptr);
 
 // ---- skill functions
 
@@ -232,7 +72,10 @@ enum class ServerStartFunction : int {
     kLightningStrike = 10,
     kCheckMana = 11,               // FUN_005c8fa0: Inferno, Arctic Blast
     kThunderStorm = 13,
+    kRaiseSkeleton = 15,           // LAB_005c3070: a corpse rules::raise_takes passes
     kPoisonDagger = 16,            // FUN_005c30a0
+    kCorpseBlast = 17,             // LAB_005c31c0: Corpse / Poison Explosion, a corpse rules::blast_takes passes
+    kRevive = 21,                  // LAB_005c3350: a corpse rules::revive_takes passes
     kChargeUp = 23,                // the Assassin's charge-ups (FUN_005d3490 hits)
     kDragonTalon = 24,             // FUN_005d5970: calc1 kicks
     kDragonClaw = 25,
@@ -387,6 +230,7 @@ enum class ServerDoFunction : int {
     kSiegeBeastStomp = 134,        // FUN_005d2320: needs a srvmissilea, row 301 has none: nothing
     kMinionSpawner = 135,          // FUN_005d2490: what its start picked (FUN_0056e620), made through FUN_005b2f20
     kDeathMaul = 136,              // FUN_005d25b0: srvmissilea at the target's spot, its range by the distance
+    kFenrisRage = 137,             // FUN_005d26f0: a corpse used up, the aurastate on the caster
     kBaalColdMissiles = 139,       // FUN_005d2940: srvmissilea (a maker) at the target's spot
     kBaalTentacle = 140,           // FUN_005d2c20: 2 + rand(3) + difficulty tentacles about the target
     kBaalCorpseExplode = 141,      // FUN_005d2e80: the corpses about the caster spent (baal_corpse_spent)
@@ -414,10 +258,7 @@ inline constexpr std::array<std::pair<int, int>, 64> kReleaseRing{{
 // plus 1 on every missile. FUN_005d4870 stores it only when the missile row is 0x238.
 inline constexpr int kReleaseHopSkill = 0x118;
 inline constexpr int kReleaseHopMissile = 0x238;
-inline int release_ring_hops(int param2, int missile_id, bool second_scan) {
-    if (second_scan && missile_id != kReleaseHopMissile) return 0;
-    return param2 + 1;
-}
+int release_ring_hops(int param2, int missile_id, bool second_scan);
 // `step` is prgcalc, or aurarange when that is 0. A step under 1 would not advance.
 template <class Visit>
 void visit_release_ring(int step, Visit&& visit) {
@@ -473,6 +314,7 @@ struct Skill {
     bool st_success_only = false, st_sound_delay = false, weapon_sound = false;
     bool interrupt = false;                // Skills.txt `interrupt` (the row's flags byte +7 against the mask at 0x6ce284): 0, a hit never puts the user in a get-hit (FUN_0057eec0)
     int srcdam_raw = 0;                    // SrcDam as written: a missile's weapon share (FUN_0064b860), 0 none
+    int weapsel = 0;                       // +0x168: which hand's weapon a two-handed class swings (FUN_00535bc0)
     std::string srvmissile;                // +0x46: the Missiles.txt row the skill fires
     std::string srvmissilea;               // +0x48: the row its srvdofunc fires (FUN_005d3cf0)
     int perdelay = 0;                      // an aura's pulse, ticks
@@ -508,6 +350,10 @@ struct Skill {
     Calc auralen, aurarange;               // auralencalc (+0x60, ticks), aurarangecalc (+0x64, subtiles)
     std::uint32_t aura_filter = 0;         // aurafilter (+0x50): the units an aura takes (aura_filter.hpp)
     std::string aurastate, auratarget;     // aurastate (+0x80), auratargetstate (+0x82): States.txt names
+    // auraevent1..3 (Events.txt names) and auraeventfunc1..3: the unit events FUN_0056e740 hooks onto the summon
+    // or the state's wearer, each with its function, slot n of the table at 0x7325b0 (23: Blood Golem's life steal).
+    std::array<std::string, 3> aura_event;
+    std::array<int, 3> aura_event_func{};
     std::string srvoverlay;                // srvoverlay (+0x4e): an Overlay.txt name, played once on its unit (FUN_00621e40)
     // castoverlay (+0x106) and ItemCastOverlay (+0x124, cast from an item): Overlay.txt names the
     // client's skill start (FUN_004c6140) plays once on its caster (rules::cast_overlay_starts).
@@ -561,14 +407,9 @@ inline constexpr bool client_start_succeeds(int clt_st_func, const ClientStartCo
 }
 
 // Charge's FUN_005cf6b0 reads stat 0x43 after RN's FUN_00620e80 has added
-// RunVelocity * 100 / WalkVelocity - 100 and chill has added -50. It floors
-// that whole stat at 50, adds Param1, then uses FUN_00483360 MulDiv on the
-// class's 8.8 RunVelocity. The result is the path velocity in 8.8 units.
-inline int charge_velocity(int walk_velocity, int run_velocity, int velocity_percent, bool chilled, int param1) {
-    const int run_bonus = walk_velocity > 0 ? run_velocity * 100 / walk_velocity - 100 : 0;
-    const int velocity = std::max(100 + velocity_percent + run_bonus + (chilled ? -50 : 0), 50);
-    return mul_div(run_velocity << 8, velocity + param1, 100);
-}
+// RunVelocity * 100 / WalkVelocity - 100 and chill has added -50. The
+// result is the path velocity in 8.8 units.
+int charge_velocity(int walk_velocity, int run_velocity, int velocity_percent, bool chilled, int param1);
 
 struct SkillTables {
     std::vector<Skill> rows;               // by Id
@@ -586,43 +427,21 @@ struct SkillTables {
 
 // The *Lev1..5 brackets (FUN_00644b70): Lev1 for each level 2..8, Lev2
 // 9..16, Lev3 17..22, Lev4 23..28, Lev5 from 29.
-inline int level_bonus(const std::array<int, 5>& lev, int lvl) {
-    if (lvl < 2) return 0;
-    if (lvl > 28) return (lvl - 28) * lev[4] + (lev[3] + lev[2]) * 6 + lev[1] * 8 + lev[0] * 7;
-    if (lvl > 22) return (lvl - 22) * lev[3] + lev[2] * 6 + lev[1] * 8 + lev[0] * 7;
-    if (lvl > 16) return (lvl - 16) * lev[2] + lev[1] * 8 + lev[0] * 7;
-    if (lvl > 8) return (lvl - 8) * lev[1] + lev[0] * 7;
-    return (lvl - 1) * lev[0];
-}
+int level_bonus(const std::array<int, 5>& lev, int lvl);
 // ln (FUN_004e6ca0): a + b x (lvl - 1). dm (FUN_00645b20): a + (b - a) x
 // (110 x lvl / (lvl + 6)) / 100, at most b.
 inline int calc_ln(int base, int per_level, int lvl) { return lvl > 0 ? base + per_level * (lvl - 1) : 0; }
-inline int calc_dm(int base, int per_level, int lvl) {
-    if (lvl < 1) return 0;
-    return std::min((110 * lvl / (lvl + 6)) * (per_level - base) / 100 + base, per_level);
-}
+int calc_dm(int base, int per_level, int lvl);
 // What a cast must have in mana, in 256ths (FUN_0056c160, the check):
 // (mana + lvlmana x (lvl - 1)) << manashift. No minmana floor here.
-inline int mana_formula(const Skill& skill, int lvl) {
-    if (lvl < 1) return 0;
-    return (skill.mana + skill.lvlmana * (lvl - 1)) << (skill.manashift & 31);
-}
+int mana_formula(const Skill& skill, int lvl);
 // The cost shown for a skill, and the most a payment takes: the formula, at
 // least minmana points (FUN_0056bfe0).
-inline int mana_cost(const Skill& skill, int lvl) {
-    if (lvl < 1) return 0;
-    return std::max(mana_formula(skill, lvl), skill.minmana * 256);
-}
+int mana_cost(const Skill& skill, int lvl);
 // What the payment takes off `mana` (FUN_0056bfe0): nothing for a row with
 // no mana and no lvlmana, nothing when the mana is short of mana_cost (the
-// cast has happened by then), else mana_cost. A unit in state 0x72 pays
-// through FUN_005d2b60 instead (Fight::blood_pay); srvdofunc 116 passes the
-// check at once (not modelled).
-inline int mana_paid(const Skill& skill, int lvl, std::int64_t mana) {
-    if (skill.mana == 0 && skill.lvlmana == 0) return 0;
-    const int cost = mana_cost(skill, lvl);
-    return mana < cost ? 0 : cost;
-}
+// cast has happened by then), else mana_cost.
+int mana_paid(const Skill& skill, int lvl, std::int64_t mana);
 
 // What calcs may ask of the unit using the skill.
 struct CalcEnv {
@@ -639,79 +458,44 @@ struct CalcEnv {
     std::function<int(int skill, int missile, int code, int lvl)> missile;
 };
 
-inline int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& env, int skill, int lvl, int depth = 0);
+int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& env, int skill, int lvl, int depth = 0);
 
 // Elemental damage in 256ths (FUN_00644d50 / FUN_00644e40): (EMin + brackets)
 // << HitShift, plus EDmgSymPerCalc percent of that (MulDiv); with `mastery`
 // (the flag), plus the element's mastery % of the sum (FUN_00644c90: fire
-// 329, lightning 330, cold 331, poison 332; env.stat). The min takes its
-// synergy only above one point or with an EMinLev1 (FUN_00644d50 at
-// 0x644db3; the max always): a lightning skill's 1-x stays 1 whatever its
-// synergies.
-inline int elem_damage(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, bool max, int depth = 0,
-                       bool mastery = false) {
-    if (lvl < 1) return 0;
-    int damage = ((max ? skill.emax : skill.emin) + level_bonus(max ? skill.emax_lev : skill.emin_lev, lvl)) << (skill.hitshift & 31);
-    if (!skill.edmg_sym.empty() && (max || damage > 0x100 || skill.emin_lev[0] != 0))
-        damage += mul_div(damage, eval_calc(skill_tables, skill.edmg_sym, env, skill.id, lvl, depth + 1), 100);
-    if (mastery && env.stat && skill.etype >= 0 && skill.etype <= 3) damage += mul_div(damage, env.stat(d2d::d2s::kPassiveFireMastery + skill.etype), 100);
-    return damage;
-}
+// 329, lightning 330, cold 331, poison 332; env.stat).
+int elem_damage(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, bool max, int depth = 0,
+                bool mastery = false);
 // Elemental length in ticks (FUN_00644f20): ELen + ELevLen1..3 over levels
 // 2..8, 9..16, 17 up, plus ELenSymPerCalc percent.
-inline int length_bonus(const std::array<int, 3>& lengths, int lvl) {
-    return lvl < 2 ? 0 : lvl < 9 ? (lvl - 1) * lengths[0] : lvl < 17 ? (lvl - 8) * lengths[1] + lengths[0] * 7
-                      : (lvl - 16) * lengths[2] + lengths[1] * 8 + lengths[0] * 7;
-}
-inline int elem_length(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth = 0) {
-    if (lvl < 1) return 0;
-    int length = skill.elen + length_bonus(skill.elen_lev, lvl);
-    if (!skill.elen_sym.empty()) length += length * eval_calc(skill_tables, skill.elen_sym, env, skill.id, lvl, depth + 1) / 100;
-    return length;
-}
+int length_bonus(const std::array<int, 3>& lengths, int lvl);
+int elem_length(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth = 0);
 // The skill's own physical damage in 256ths (FUN_00647bc0 without the
 // weapon share): (MinDam + brackets) plus DmgSymPerCalc percent, << HitShift.
-inline int skill_phys(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, bool max, int depth = 0) {
-    if (lvl < 1) return 0;
-    int damage = (max ? skill.maxdam : skill.mindam) + level_bonus(max ? skill.maxdam_lev : skill.mindam_lev, lvl);
-    if (!skill.dmg_sym.empty()) damage += damage * eval_calc(skill_tables, skill.dmg_sym, env, skill.id, lvl, depth + 1) / 100;
-    return damage << (skill.hitshift & 31);
-}
+int skill_phys(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, bool max, int depth = 0);
 
 // What a skill's missile carries (FUN_0064b860, the missile's Skill set):
 // combat.hpp's MissileDamage.
 // A row with no Skill carries its own element at the missile's level
 // (FUN_0064b100 / 0064b1d0 / 0064b2a0): (EMin + MinELev brackets) <<
 // HitShift, the same for the max, ELen + ELevLen brackets.
-inline MissileDamage row_damage(int etype, int emin, int emax, const std::array<int, 5>& emin_lev,
-                                const std::array<int, 5>& emax_lev, int hitshift, int elen,
-                                const std::array<int, 3>& elen_lev, int lvl) {
-    MissileDamage damage;
-    if (etype < 0 || lvl < 1) return damage;
-    damage.etype = etype;
-    damage.elo = (emin + level_bonus(emin_lev, lvl)) << (hitshift & 31);
-    damage.ehi = std::max((emax + level_bonus(emax_lev, lvl)) << (hitshift & 31), damage.elo);
-    damage.elen = elen + length_bonus(elen_lev, lvl);
-    return damage;
-}
-inline MissileDamage missile_damage(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl) {
-    MissileDamage damage;
-    damage.phys_lo = skill_phys(skill_tables, skill, env, lvl, false);
-    damage.phys_hi = std::max(skill_phys(skill_tables, skill, env, lvl, true), damage.phys_lo);
-    damage.etype = skill.etype;
-    if (skill.etype >= 0) {
-        damage.elo = elem_damage(skill_tables, skill, env, lvl, false, 0, true);
-        damage.ehi = std::max(elem_damage(skill_tables, skill, env, lvl, true, 0, true), damage.elo);
-        damage.elen = elem_length(skill_tables, skill, env, lvl);
-    }
-    damage.srcdam = skill.srcdam_raw;
-    return damage;
-}
+MissileDamage row_damage(int etype, int emin, int emax, const std::array<int, 5>& emin_lev,
+                         const std::array<int, 5>& emax_lev, int hitshift, int elen,
+                         const std::array<int, 3>& elen_lev, int lvl);
+MissileDamage missile_damage(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
 // Attack rating bonus % (FUN_006449f0): ToHitCalc, else ToHit + LevToHit x (lvl - 1).
-inline int skill_tohit(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth = 0) {
-    if (lvl < 1) return 0;
-    if (!skill.tohit_calc.empty()) return eval_calc(skill_tables, skill.tohit_calc, env, skill.id, lvl, depth + 1);
-    return skill.tohit + skill.levtohit * (lvl - 1);
+int skill_tohit(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth = 0);
+
+// An aura's next pulse (FUN_0056cda0 / FUN_0056ce70 arming unit event 8 /
+// 9, FUN_0056cd50 for the states a pulse puts): perdelay's calc at the
+// skill's level, under 6 taken as 5, and the first game frame (+0xa8) after
+// `frame` that is 1 more than a multiple of it. Event 8's handler
+// (FUN_0056fcb0, table 0x6e2490) casts the aura and arms the next, so every
+// aura of one perdelay pulses on the same frames; its start (FUN_0056fc50)
+// casts at once.
+[[nodiscard]] constexpr int aura_next_frame(int frame, int perdelay) {
+    const int period = perdelay < 6 ? 5 : perdelay;
+    return (frame - 1 + period) / period * period + 1;
 }
 
 // The char panel's attack block for the left / right skill (FUN_004ed570,
@@ -732,9 +516,10 @@ inline int skill_tohit(const SkillTables& skill_tables, const Skill& skill, cons
 //   damage, descdam 8 (FUN_004eb290, Inferno): EMin / EMax with mastery x
 //     ddam calc1 x 25 / ddam calc2 >> 8, a calc of 0 taken as 1; EType's
 //     colour, no weapon.
-//   attack rating, descatt 1 / 5 (FUN_004e9040): (dex - 7) x 5 + ToHitFactor
-//     + 19, x (1 + (119 + the skill's ToHit) %); descatt 2 (FUN_004e8ec0)
-//     adds the weapon mastery (342) to the %. No floor at 1.
+//   attack rating, descatt 1 (0x4e9000) and 2 (FUN_004e8ec0): (dex - 7) x 5
+//     + ToHitFactor + 19, x (1 + (119 + the weapon mastery (342) + the
+//     skill's ToHit) %), 0 for a throwing potion; descatt 5 (FUN_004e9040)
+//     the base with the weapon's stats off and no mastery. No floor at 1.
 //   A state on the unit turns the weapon damage blue / red (damblue /
 //     damred: FUN_004e86f0, then again after the elements in FUN_004e89a0)
 //     and the attack rating (attblue / attred, FUN_004e9040 / FUN_004e8ec0);
@@ -744,9 +529,41 @@ inline int skill_tohit(const SkillTables& skill_tables, const Skill& skill, cons
 //     caller that omits it still fills the line. The server's status is
 //     FUN_00647960 (Fight::skill_status). FUN_004d9fc0 may turn a 0 into 8
 //     for the client player's own cast delay, and both still draw.
-// ponytail: descdam 2..4, 6, 10..23 and descatt 3 / 4 (kicks, throws,
-// dual wield: the second value, FUN_004e93a0) show no line; stat 325 and
-// barehanded strength % (FUN_004e86f0) are left out.
+//   damage, descdam 12 (FUN_004eb830, Blessed Hammer): the skill's element
+//     (FUN_004e72d0) and its colour, then + that x the Concentration share
+//     % in an expansion game, x damagepercent (25, at least -90) in a classic.
+//   damage, descdam 11 (FUN_004eb640, Vengeance): 5's weapon share, then
+//     calc1..3 % (each with its element's mastery) of stats 21 / 22.
+//   damage, descdam 10 (FUN_004eb460, Smite): the shield's, Holy Shield's
+//     own on top while it's on, x (Param3 + Param4 per level + its
+//     Str / DexBonus + damagepercent) %; none with no shield.
+//   damage, descdam 17 (FUN_004ebd50, Charged / Lightning Strike): 7's
+//     weapon part over the element (FUN_004e72d0); either alone when the
+//     other is 0-0, else both.
+//   damage, descdam 6 (FUN_004e9d20, Exploding Arrow): the weapon's SrcDam
+//     share over the skill's own with the unit's own damage of its element.
+//   damage, descdam 21 (FUN_004ea790, Lightning Bolt): stats 159 / 160 x
+//     the weapon's %s and the throw mastery, the gear's damage of the skill's
+//     element, x SrcDam / 128, then the element; descdam 22 (FUN_004eaaa0,
+//     the javelins): FUN_004ea4a0's throw with the gear's elements, x SrcDam
+//     / 128, over the element.
+//   damage, descdam 19 (FUN_004ea310, Double Swing, Frenzy) and 1 / 20 for
+//     a Barbarian or an Assassin: FUN_004e99f0 by hand, the wielded weapon's
+//     over the other's (each 7's weapon part on that hand alone, x SrcDam /
+//     128 + the element); descdam 13 (FUN_004eb240, Double Throw) the same
+//     with each hand's throw at calc1 %. Elsewhere 19 is the weapon part.
+//   damage, descdam 2 (FUN_004ea450, Kick): MinDam << (HitShift - 8) + the
+//     unit's own stat 137, both ends; 3 (FUN_004ea990, Throw): the throw x
+//     SrcDam / 128 + the element; 4 (FUN_004eaa30, Left Hand Throw): the
+//     other hand's throw, none without one.
+//   attack rating, descatt 2 for a Barbarian or an Assassin (FUN_004e9510
+//     -> FUN_004e93a0): the wielded weapon's over the other's, each alone;
+//     a throwing potion's 0; descatt 3 (FUN_004e9160, Throw): its % is the
+//     throw mastery's to-hit, not the melee one; descatt 4 (FUN_004e95c0,
+//     Left Hand Throw): the other hand's alone, 0 without.
+//   damage, descdam 18 (FUN_004ec040, Royal Strike): 7's (FUN_004ea010).
+// ponytail: descdam 14..16, 23 (Druid / Assassin skills, LoD) show no line;
+// stat 325 (an Assassin's progressive to-hit) is left out.
 // The char panel's state colour bits (States.txt's flags, FUN_00618100:
 // bit n's states listed at data tables +0xcc + 4n, read by FUN_0063a130):
 // armblue 0x13 / armred 0x19, rfblue 0x14 / rfred 0x1a, rcblue 0x15 /
@@ -759,127 +576,42 @@ struct AttackLine {
     int skill = -1;
     bool damage = false;
     int min = 0, max = 0, damage_colour = 0;
+    // Two values (FUN_004e9870): min / max / damage_colour the upper one, these the lower.
+    bool two = false;
+    int min2 = 0, max2 = 0, colour2 = 0;
     int attack_rating = 0, ar_colour = 0;
+    int attack_rating2 = 0, ar_colour2 = 0;   // the other hand's: two ratings drawn when it isn't 0
 };
-inline AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl,
-                              const Fighter& fighter, int mastery_tohit, std::uint8_t blue = 0, std::uint8_t red = 0,
-                              int usable = 0) {
-    AttackLine line;
-    line.skill = skill.id;
-    if (usable != 0 && usable != 1 && usable != 6 && usable != 8) return line;   // FUN_004d9fc0
-    constexpr int kElemColour[5] = { 1, 9, 3, 2, 3 };    // Fighter::elem order: fire, lightning, cold, poison, magic
-    const auto calc_of = [&](const Calc& calc) { return calc.empty() ? 0 : eval_calc(skill_tables, calc, env, skill.id, lvl); };
-    const auto weapon = [&](int pct, int flat) {
-        const int total = std::max(fighter.phys_pct + pct, -90);
-        line.min = int((std::int64_t(fighter.phys_lo) * (100 + total) / 100) >> 8) + flat;
-        line.max = int((std::int64_t(fighter.phys_hi) * (100 + total) / 100) >> 8) + flat;
-        for (std::size_t elem : { 0u, 1u, 2u, 4u, 3u }) {
-            const auto& [low, high] = fighter.elem[elem];
-            line.min += std::min(low, high); line.max += high;
-            if (low != 0 || high != 0) line.damage_colour = kElemColour[elem];
-        }
-        if (line.max > 0) { line.min = std::max(line.min, 1); line.max = std::max(line.max, line.min + 1); }
-    };
-    const auto state_colour = [&](PanelColour bit, int colour) { return (red & bit) ? 1 : (blue & bit) ? 3 : colour; };
-    const int etype_colour = skill.etype >= 0 && skill.etype < 5 ? kElemColour[skill.etype] : 0;   // FUN_004e6fb0
-    // FUN_004e9660: SrcDam / 128 of the weapon's damage joins the line; the
-    // weapon's elements colour it, then damblue / damred (FUN_004e89a0's end).
-    const auto weapon_share = [&] {
-        if (skill.srcdam_raw == 0) return;
-        const int base_min = line.min, base_max = line.max;
-        weapon(0, 0);
-        line.min = base_min + line.min * skill.srcdam_raw / 128; line.max = base_max + line.max * skill.srcdam_raw / 128;
-        line.damage_colour = state_colour(kPanelDamage, line.damage_colour);
-    };
-    const auto own_damage = [&](int poison_len) {
-        line.min += skill_phys(skill_tables, skill, env, lvl, false) >> 8;
-        line.max += skill_phys(skill_tables, skill, env, lvl, true) >> 8;
-        line.min += elem_damage(skill_tables, skill, env, lvl, false, 0, true) * poison_len >> 8;
-        line.max += elem_damage(skill_tables, skill, env, lvl, true, 0, true) * poison_len >> 8;
-    };
-    if (skill.descdam == 1 || skill.descdam == 7) {
-        line.damage = true;
-        weapon(calc_of(skill.ddam_calc1), calc_of(skill.ddam_calc2));
-        line.damage_colour = state_colour(kPanelDamage, line.damage_colour);
-        own_damage(1);
-    } else if (skill.descdam == 5 || skill.descdam == 24) {   // FUN_004ead60, FUN_004eae70: the same sum in another order
-        line.damage = true;
-        line.damage_colour = etype_colour;
-        weapon_share();
-        own_damage(skill.etype == 3 ? elem_length(skill_tables, skill, env, lvl) : 1);   // poison x ELen (FUN_00644f20), 0 too
-    } else if (skill.descdam == 9) {                          // FUN_004eb390 (Blaze, Fire Wall, Firestorm)
-        line.damage = true;
-        const int shift = skill.hitshift & 31;
-        line.min = ((skill.mindam << shift) + elem_damage(skill_tables, skill, env, lvl, false, 0, true)) * 75 >> 8;
-        line.max = ((skill.maxdam << shift) + elem_damage(skill_tables, skill, env, lvl, true, 0, true)) * 75 >> 8;
-        line.damage_colour = etype_colour;
-        weapon_share();
-    } else if (skill.descdam == 8) {                          // FUN_004eb290 (Inferno, Arctic Blast, Inferno Sentry)
-        line.damage = true;
-        const int scale = calc_of(skill.ddam_calc1), over = calc_of(skill.ddam_calc2);
-        const int times = scale != 0 ? scale : 1, per = over != 0 ? over : 1;
-        line.min = elem_damage(skill_tables, skill, env, lvl, false, 0, true) * times * 25 / per >> 8;
-        line.max = elem_damage(skill_tables, skill, env, lvl, true, 0, true) * times * 25 / per >> 8;
-        line.damage_colour = etype_colour;
-    }
-    if (skill.descatt == 1 || skill.descatt == 2 || skill.descatt == 5) {
-        const int pct = fighter.ar_pct - (skill.descatt == 2 ? 0 : mastery_tohit) + skill_tohit(skill_tables, skill, env, lvl);
-        line.attack_rating = int(std::int64_t(fighter.ar_base) * pct / 100 + fighter.ar_base);
-        line.ar_colour = state_colour(kPanelAttack, line.ar_colour);
-    }
-    return line;
-}
+// What the handlers read off the unit beside its Fighter.
+struct PanelUnit {
+    bool expansion = true;       // the game's (FUN_0044dcc0)
+    int concentration = 0;       // Concentration's share of Blessed Hammer, % (FUN_006461d0, aura_influence)
+    int str = 0, dex = 0;        // stats 0 / 2
+    int holy_shield = 0;         // Holy Shield's level while its state is on, else 0
+    // The shield in hand (FUN_0063c8f0, ItemTypes shld): Armor.txt mindam / maxdam, StrBonus / DexBonus.
+    struct Shield { bool held = false; int min = 0, max = 0, str_bonus = 0, dex_bonus = 0; } shield;
+    // The wielded weapon when it is throwable (FUN_0063bef0, FUN_0062ba80): its Str / DexBonus, whether
+    // it is a throwing potion (tpot), and the throw mastery's damage % on it (state throwingmastery,
+    // FUN_00645830), 0 without.
+    // `tohit`: its throw mastery's to-hit % (345) the same way.
+    struct Thrown { bool held = false, potion = false; int str_bonus = 0, dex_bonus = 0, mastery = 0, tohit = 0; } thrown;
+    // Two hands (FUN_004e93a0): only a Barbarian or an Assassin (FUN_006235a0) has them; `both_hands`
+    // when each holds a usable item that is no throwing potion. Then `main_hand` is the wielded weapon
+    // alone (FUN_004e9300) and `off_hand` the other hand's weapon alone (FUN_004e9260), each
+    // fighter with the other weapon's stats off; a hand without one is null.
+    struct Hand { const Fighter* fighter = nullptr; Thrown thrown; };
+    bool dual_class = false, both_hands = false;
+    Hand main_hand, off_hand;
+    int base_kick = 0;           // the unit's own stat 137 (FUN_00625500, not its items'); none on a d2d player
+    bool armed = true;           // a weapon wielded (FUN_0063bef0); without one FUN_004e86f0 adds the strength to the %
+};
+AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl,
+                       const Fighter& fighter, int mastery_tohit, std::uint8_t blue = 0, std::uint8_t red = 0,
+                       int usable = 0, const PanelUnit& unit = {});
 
 // One operand (FUN_00646460, codes in skillcalc.txt order).
 // The missile operands (m1en.., 26..37, 43..48) go to env.desc_missile.
-// skpt (+0x170, the skill points calc) reads 0: no 1.14d calc (Skills.txt,
-// Missiles.txt) names it.
-inline int calc_operand(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int code, int depth) {
-    const auto& params = skill.par;
-    switch (code) {
-        case 0: return calc_ln(params[0], params[1], lvl);  case 1: return calc_dm(params[0], params[1], lvl);
-        case 2: return calc_ln(params[2], params[3], lvl);  case 3: return calc_dm(params[2], params[3], lvl);
-        case 4: return calc_ln(params[4], params[5], lvl);  case 5: return calc_dm(params[4], params[5], lvl);
-        case 6: return calc_ln(params[6], params[7], lvl);  case 7: return calc_dm(params[6], params[7], lvl);
-        case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: return params[std::size_t(code - 8)];
-        case 16: return lvl;
-        case 17: return elem_damage(skill_tables, skill, env, lvl, false, depth) >> 8;          // edmn
-        case 18: return elem_damage(skill_tables, skill, env, lvl, true, depth) >> 8;           // edmx
-        case 19: return elem_length(skill_tables, skill, env, lvl, depth);                      // edln
-        case 20: return skill_tohit(skill_tables, skill, env, lvl, depth);                      // toht
-        case 21: return mana_cost(skill, lvl) >> 8;                                  // mana
-        case 22: return lvl < 1 ? 0 : (((skill.mana + skill.lvlmana * (lvl - 1)) * 25 / 2) << (skill.manashift & 31)) >> 8;   // mps
-        case 23: case 24: case 25: {                                             // math / madm / macr
-            for (std::size_t k = 0; k < 5; ++k) {
-                const int stat = skill.passive_stat[k], want = 0x156 + (code - 23);
-                if (stat == want || stat == want + 3) return eval_calc(skill_tables, skill.passive_calc[k], env, skill.id, lvl, depth + 1);
-            }
-            return 0;
-        }
-        case 26: case 27: case 28: case 29: case 30: case 31: case 32: case 33: case 34: case 35: case 36: case 37:
-        case 43: case 44: case 45: case 46: case 47: case 48:
-            return env.desc_missile ? env.desc_missile(skill, code, lvl) : 0;
-        case 49: return elem_damage(skill_tables, skill, env, lvl, false, depth, true) >> 8;    // enma (FUN_00644d50 flag 1)
-        case 50: return elem_damage(skill_tables, skill, env, lvl, true, depth, true) >> 8;     // exma
-        case 51: return elem_length(skill_tables, skill, env, lvl, depth);                      // edma (FUN_00644f20 flag 1)
-        case 52: return elem_damage(skill_tables, skill, env, lvl, false, depth, true);         // enms
-        case 53: return elem_damage(skill_tables, skill, env, lvl, true, depth, true);          // exms
-        case 38: return elem_damage(skill_tables, skill, env, lvl, false, depth);               // edns
-        case 39: return elem_damage(skill_tables, skill, env, lvl, true, depth);                // edxs
-        case 40: return env.clvl;                                                // ulvl
-        case 41: return env.base_level ? env.base_level(skill.id) : lvl;             // blvl
-        case 42: return lvl < 1 ? 0 : (skill.mana + skill.lvlmana * (lvl - 1)) << (skill.manashift & 31);   // usmc
-        case 54: return eval_calc(skill_tables, skill.auralen, env, skill.id, lvl, depth + 1);      // len
-        case 59: return eval_calc(skill_tables, skill.aurarange, env, skill.id, lvl, depth + 1);    // rng
-        case 71: return eval_calc(skill_tables, skill.petmax, env, skill.id, lvl, depth + 1);       // pets
-        case 55: case 56: case 57: case 58: return eval_calc(skill_tables, skill.calc[std::size_t(code - 55)], env, skill.id, lvl, depth + 1);
-        case 60: case 61: case 62: case 63: case 64: case 65:
-            return eval_calc(skill_tables, skill.aura_calc[std::size_t(code - 60)], env, skill.id, lvl, depth + 1);
-        case 66: case 67: case 68: case 69: case 70:
-            return eval_calc(skill_tables, skill.passive_calc[std::size_t(code - 66)], env, skill.id, lvl, depth + 1);
-        default: return 0;
-    }
-}
+int calc_operand(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int code, int depth);
 
 // ---- passives
 
@@ -894,23 +626,7 @@ struct PassiveStat { int stat = -1, value = 0; std::string itype; };
 // Paladin's auras — theirs sit in the passivestate while the aura is off
 // (the state at +0x80 holds FUN_00646d60 off) and in the aura's own state
 // while it's on (FUN_005cf3a0 fills it from +0x98), so they're always on.
-inline std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env) {
-    std::vector<PassiveStat> out;
-    for (const auto& skill : skill_tables.rows) {
-        if (skill.id < 0 || skill.passive_stat[0] < 0 || !env.level) continue;
-        // A summoner's passive stats are its pet's (FUN_005c4470 puts
-        // them on the pet: Raise Skeleton's maxhp from Skeleton Mastery,
-        // the golems' speed, the spirits' resists), not the player's.
-        // FUN_00646f20 skips them too: it takes only a skill with a
-        // passivestate (+0x94 > 0), and none of these 17 or Revive has one.
-        if (!skill.summon.empty() || skill.srvdofunc == ServerDoFunction::kRevive) continue;
-        const int lvl = env.level(skill.id);
-        if (lvl < 1) continue;
-        for (std::size_t k = 0; k < 5 && skill.passive_stat[k] >= 0; ++k)
-            out.push_back({ skill.passive_stat[k], eval_calc(skill_tables, skill.passive_calc[k], env, skill.id, lvl, 0), skill.passive_itype });
-    }
-    return out;
-}
+std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env);
 
 // ---- a summon's stats (FUN_005c4470: every summoning skill runs it on its pet)
 
@@ -925,41 +641,18 @@ inline int summon_level(int clvl, int forced, int bonus) { return forced > 0 ? f
 // level through the owner's calcs (Skeleton Mastery, Golem Mastery and the
 // golems' synergies come in that way), summed by stat id.
 struct SummonStats { std::map<int, int> passive, aura; };
-inline SummonStats summon_stats(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl) {
-    SummonStats out;
-    for (std::size_t k = 0; k < 5; ++k)
-        if (skill.passive_stat[k] >= 0) out.passive[skill.passive_stat[k]] += eval_calc(skill_tables, skill.passive_calc[k], env, skill.id, lvl);
-    for (std::size_t k = 0; k < 6; ++k)
-        if (skill.aurastat[k] >= 0) out.aura[skill.aurastat[k]] += eval_calc(skill_tables, skill.aura_calc[k], env, skill.id, lvl);
-    return out;
-}
+SummonStats summon_stats(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
 
 // Its max life in 256ths (0x5c4752..0x5c4821): the max with its passives in
 // (FUN_00625d10) and calc1 % (`pct`) of it, set as stats 7 and 6; the percent
 // is MulDiv (FUN_00483360) inlined, so its 32-bit product wraps as rules::mul_div
-// says (bugs.md 122), and so does the sum.
-inline int summon_life(int max_fine, int pct) {
-    return int(std::uint32_t(max_fine) + std::uint32_t(mul_div(max_fine, pct, 100)));
-}
+// says (bugs.md 123), and so does the sum.
+int summon_life(int max_fine, int pct);
 
 // Its skills (FUN_0056deb0): sumskill k at sumsk calc k, the ones at level 1
 // or more, in order, as (skill id, level). A name is looked up as written,
 // then ignoring case.
-inline std::vector<std::pair<int, int>> summon_skill_levels(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl) {
-    std::vector<std::pair<int, int>> out;
-    const auto named = [&](const std::string& name) -> const Skill* {
-        if (name.empty()) return nullptr;
-        if (const auto found = skill_tables.by_name.find(name); found != skill_tables.by_name.end()) return skill_tables.get(found->second);
-        for (const auto& [skill_name, id] : skill_tables.by_name)
-            if (std::ranges::equal(skill_name, name, [](char left, char right) { return std::tolower(std::uint8_t(left)) == std::tolower(std::uint8_t(right)); }))
-                return skill_tables.get(id);
-        return nullptr;
-    };
-    for (std::size_t k = 0; k < 5; ++k)
-        if (const auto* given = named(skill.sumskill[k]))
-            if (const int given_level = eval_calc(skill_tables, skill.sumsk_calc[k], env, skill.id, lvl); given_level >= 1) out.emplace_back(given->id, given_level);
-    return out;
-}
+std::vector<std::pair<int, int>> summon_skill_levels(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
 
 // Summon Resist on a raised skeleton or mage or a golem (FUN_005c40d0, after
 // its stats; Raise's do 0x5c4c97, the golems' FUN_005c50c0, not Revive's): the
@@ -968,92 +661,18 @@ inline std::vector<std::pair<int, int>> summon_skill_levels(const SkillTables& s
 // that element (stats 0x8e, 0x90, 0x94) is above 0, and as poison resist;
 // nothing when it's 0. As (stat id, value), in the order game.exe adds them.
 inline constexpr int kPassiveSummonResist = 0x15d;
-inline std::vector<std::pair<int, int>> summon_resist(int value, int absorb_fire, int absorb_light, int absorb_cold) {
-    std::vector<std::pair<int, int>> out;
-    if (value == 0) return out;
-    if (absorb_fire <= 0) out.emplace_back(d2d::d2s::kFireResist, value);
-    if (absorb_light <= 0) out.emplace_back(d2d::d2s::kLightningResist, value);
-    if (absorb_cold <= 0) out.emplace_back(d2d::d2s::kColdResist, value);
-    out.emplace_back(d2d::d2s::kPoisonResist, value);
-    return out;
-}
+std::vector<std::pair<int, int>> summon_resist(int value, int absorb_fire, int absorb_light, int absorb_cold);
 
 // Runs a calc for `skill` at `lvl` (the stack machine; divide by zero
 // gives 0, as FUN_006c0bc0's op 0x13).
-inline int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& env, int skill, int lvl, int depth) {
-    const Skill* skill_row = skill_tables.get(skill);
-    if (calc.empty() || !skill_row || depth > 8) return 0;
-    std::vector<int> stack;
-    stack.reserve(calc.code.size());
-    auto pop = [&] { if (stack.empty()) return 0; const int value = stack.back(); stack.pop_back(); return value; };
-    for (const auto& instruction : calc.code) {
-        switch (instruction.opcode) {
-            case Calc::Const: stack.push_back(instruction.operand1); break;
-            case Calc::Operand: stack.push_back(calc_operand(skill_tables, *skill_row, env, lvl, instruction.operand1, depth)); break;
-            case Calc::Call: {                         // the function table at 0x745774
-                const int third = instruction.operand1 == kCalcSkillLevel ? pop() : 0;
-                const int right = pop(), left = pop();
-                switch (instruction.operand1) {
-                    case kCalcMin: stack.push_back(std::min(left, right)); break;
-                    case kCalcMax: stack.push_back(std::max(left, right)); break;
-                    case kCalcRand: stack.push_back(env.rng ? env.rng->range(left, right) : left); break;
-                    case kCalcSkill: {                 // skill(id, operand): that skill's operand at the unit's level in it
-                        const Skill* other = skill_tables.get(left);
-                        const int level = right == 41 ? (env.base_level ? env.base_level(left) : 0) : env.level ? env.level(left) : 0;
-                        stack.push_back(other && right != 41 ? calc_operand(skill_tables, *other, env, level, right, depth + 1) : level);
-                        break;
-                    }
-                    case kCalcStat: stack.push_back(env.stat ? env.stat(left) : 0); break;
-                    case kCalcMissile: stack.push_back(env.missile ? env.missile(skill, left, right, lvl) : 0); break;
-                    case kCalcSkillLevel: {            // sklvl(id, at, operand), FUN_00646c60: that skill's operand at this one's `at`
-                        const Skill* other = skill_tables.get(left);
-                        const int level = calc_operand(skill_tables, *skill_row, env, lvl, right, depth + 1);
-                        stack.push_back(other ? calc_operand(skill_tables, *other, env, level, third, depth + 1) : 0);
-                        break;
-                    }
-                    default: stack.push_back(0); break;
-                }
-                break;
-            }
-            case Calc::Neg: stack.push_back(int(0u - std::uint32_t(pop()))); break;
-            case Calc::Cond: { const int if_false = pop(), if_true = pop(), condition = pop(); stack.push_back(condition ? if_true : if_false); break; }
-            default: {
-                const int right = pop(), left = pop();
-                const auto left_bits = std::uint32_t(left), right_bits = std::uint32_t(right);
-                switch (instruction.opcode) {
-                    case Calc::Add: stack.push_back(int(left_bits + right_bits)); break;
-                    case Calc::Sub: stack.push_back(int(left_bits - right_bits)); break;
-                    case Calc::Mul: stack.push_back(int(left_bits * right_bits)); break;
-                    case Calc::Div: stack.push_back(right ? left / right : 0); break;
-                    case Calc::Pow: {                  // 1 for a power below 1, else repeated multiplies
-                        std::uint32_t power = 1;
-                        for (int step = 0; step < right; ++step) power *= left_bits;
-                        stack.push_back(int(power));
-                        break;
-                    }
-                    case Calc::Lt: stack.push_back(left < right); break;
-                    case Calc::Gt: stack.push_back(left > right); break;
-                    case Calc::Le: stack.push_back(left <= right); break;
-                    case Calc::Ge: stack.push_back(left >= right); break;
-                    case Calc::Eq: stack.push_back(left == right); break;
-                    case Calc::Ne: stack.push_back(left != right); break;
-                    default: stack.push_back(0); break;
-                }
-            }
-        }
-    }
-    return stack.empty() ? 0 : stack.back();
-}
+int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& env, int skill, int lvl, int depth);
 
 // ---- Whirlwind
 
 // Frames between Whirlwind's hits (FUN_005d9320) by the weapon's attack
 // length in frames (FUN_0062a710): under 12 → 4, 15 → 6, 18 → 8, 20 → 10,
 // 23 → 12, then 14, and 16 past 25; 10 bare-handed.
-inline int whirlwind_gap(int attack_frames) {
-    const int frames = attack_frames;
-    return frames < 12 ? 4 : frames < 15 ? 6 : frames < 18 ? 8 : frames < 20 ? 10 : frames < 23 ? 12 : frames > 25 ? 16 : 14;
-}
+int whirlwind_gap(int attack_frames);
 
 // ---- charge-ups (Assassin martial arts)
 
@@ -1075,32 +694,7 @@ inline int whirlwind_gap(int attack_frames) {
 // and Fists of Fire's par4) is the finisher's to-hit % (FUN_0056f070
 // hands stat 0x145 to FUN_0057ec10).
 struct ChargeBonus { int ar_pct = 0, ed_pct = 0, life_steal = 0, mana_steal = 0, etype = -1, elem_lo = 0, elem_hi = 0, elem_len = 0, freeze_len = 0, conv_pct = 0; };
-inline ChargeBonus charge_bonus(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int charges) {
-    ChargeBonus bonus;
-    if (lvl < 1 || charges < 1) return bonus;
-    charges = std::min(charges, 3);
-    for (std::size_t k = 0; k < skill.aurastat.size(); ++k)
-        if (skill.aurastat[k] == 325) bonus.ar_pct += eval_calc(skill_tables, skill.aura_calc[k], env, skill.id, lvl) * charges;
-    switch (skill.prgdam) {
-        case 1: bonus.ed_pct = eval_calc(skill_tables, skill.calc[0], env, skill.id, lvl) * charges; break;
-        case 2: {
-            const int steal = calc_ln(skill.par[0], skill.par[1], lvl) * (charges == 3 ? 2 : 1);
-            bonus.life_steal = steal;
-            bonus.mana_steal = charges >= 2 ? steal : 0;
-            break;
-        }
-        case 4:
-            bonus.etype = skill.etype;
-            bonus.elem_lo = elem_damage(skill_tables, skill, env, lvl, false) >> 8;
-            bonus.elem_hi = elem_damage(skill_tables, skill, env, lvl, true) >> 8;
-            bonus.elem_len = elem_length(skill_tables, skill, env, lvl);
-            if (skill.etype == 2 && charges == 3 && skill.par[4] != 0) bonus.freeze_len = bonus.elem_len / skill.par[4];
-            bonus.conv_pct = std::max(eval_calc(skill_tables, skill.calc[0], env, skill.id, lvl), 0);
-            break;
-        default: break;
-    }
-    return bonus;
-}
+ChargeBonus charge_bonus(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int charges);
 
 // ---- a character's skill levels
 
@@ -1111,36 +705,12 @@ inline ChargeBonus charge_bonus(const SkillTables& skill_tables, const Skill& sk
 // page - 1) and 97 oskill at most 3, another class's 97 in full; 126
 // +elemental skills (param = game.exe's EType: 1 fire, 2 lightning, 3
 // magic, 4 cold, 5 poison) and 107 +single skill (param = skill id).
-// Its other two terms: the skill record's +0x2c, which only the client fills
-// (the bonus the server sends: FUN_004c6140 / FUN_004d88a0 -> FUN_00647aa0),
-// and FUN_00644150's 2 under state 0x86 (the skill shrine), which d2d adds
-// as stat 127 (World's fight.skill_level, the client's skillbar.extra).
-inline int item_skill_bonus(const Skill& skill, int cls, std::span<const d2d::d2s::ItemProp> props) {
-    static constexpr std::array<int, 5> kGameEType{ 1, 2, 4, 5, 3 };   // d2d's fire, lightning, cold, poison, magic
-    const bool own = !skill.cls.empty() && skill.cls == kClassCode[std::size_t(cls)];
-    const int etype = skill.etype >= 0 && skill.etype < 5 ? kGameEType[std::size_t(skill.etype)] : 0;
-    int bonus = 0, oskill = 0;
-    for (const auto& prop : props) {
-        switch (prop.stat) {
-            case 127: bonus += prop.value; break;
-            case 83: if (own && prop.param == cls) bonus += prop.value; break;
-            case 188: if (own && skill.page > 0 && prop.param == cls * 8 + skill.page - 1) bonus += prop.value; break;
-            case 97: if (prop.param == skill.id) oskill += prop.value; break;
-            case 126: if (etype != 0 && prop.param == etype) bonus += prop.value; break;
-            case 107: if (prop.param == skill.id) bonus += prop.value; break;
-            default: break;
-        }
-    }
-    return bonus + (own ? std::min(oskill, 3) : oskill);
-}
+int item_skill_bonus(const Skill& skill, int cls, std::span<const d2d::d2s::ItemProp> props);
 
 // Whether worn items give the character a skill it has no points in
 // (FUN_0055b800, ItemMode.cpp: stat 97 for any skill, 107 for its own
 // class's adds the skill at 0 points).
-inline bool item_grants_skill(const Skill& skill, int cls, std::span<const d2d::d2s::ItemProp> props) {
-    const bool own = !skill.cls.empty() && skill.cls == kClassCode[std::size_t(cls)];
-    return std::ranges::any_of(props, [&](const d2d::d2s::ItemProp& prop) { return prop.param == skill.id && prop.value > 0 && (prop.stat == 97 || (prop.stat == 107 && own)); });
-}
+bool item_grants_skill(const Skill& skill, int cls, std::span<const d2d::d2s::ItemProp> props);
 
 // A monster's random curse (FUN_005ce2b0, do MonCurseCast): seed % 5 picks
 // 0x6e3228's skill (Amplify Damage, Weaken, Life Tap, Decrepify, Lower
@@ -1150,13 +720,6 @@ inline bool item_grants_skill(const Skill& skill, int cls, std::span<const d2d::
 // 3 only aura events (Iron Maiden's, Life Tap's), 4 Decrepify's list, its
 // velocity and attack rate the picked row's Param7 (+0x160; Lower Resist's 0).
 inline constexpr std::array<int, 5> kMonsterCurses{ 66, 72, 82, 87, 91 };
-inline std::vector<std::pair<int, int>> monster_curse_stats(int pick, int param7) {
-    switch (pick) {
-        case 0: return { { 36, -100 } };
-        case 1: return { { 25, -50 } };
-        case 4: return { { 67, param7 }, { 25, -50 }, { 36, -50 }, { 68, param7 } };
-        default: return {};
-    }
-}
+std::vector<std::pair<int, int>> monster_curse_stats(int pick, int param7);
 
 }  // namespace d2d::rules

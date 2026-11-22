@@ -67,6 +67,54 @@ auto World::spill_belt(std::uint32_t now_ms) -> void {
         for (auto& item : dropped) loot.place(std::move(item), actor->player.x, actor->player.y, now_ms);
     }
 
+// FUN_0055c5c0, each hand in turn: the left skill by the wielded weapon, the
+// right by the other hand's (FUN_0055c470: slot 5's when the wielded is slot
+// 4's, else slot 4's; a weapon, ItemTypes weap). A hand holding a throwing
+// weapon that isn't a melee one (ItemTypes thro, not mele: a throwing potion)
+// takes Throw (skill 2, FUN_005701b0) unless its skill is already a throw
+// (FUN_0055c560: itypea1 a thro, range rng, usable), keeping the old one
+// (FUN_00622f10 / FUN_00622ea0). A hand skill then refused (FUN_00647960
+// status 2 or 7) takes the kept one back when that one isn't refused
+// (FUN_0055c4f0). d2d's hand skills are ids: the kept entry's owner item
+// (+0x7c / +0x78) is the charged entry the cast reads (Fight::ask).
+auto World::hand_skills(std::uint32_t now_ms) -> void {
+        constexpr int kThrow = 2;
+        const auto& tables = game_data->rules;
+        auto& items = actor->character.items;
+        auto& header = actor->character.header;
+        const auto* wielded = d2d::rules::wielded_weapon(tables, items);
+        const d2d::d2s::Item* other = nullptr;
+        if (wielded) {
+            const int slot = wielded->slot == d2d::d2s::body_location::kRightArm ? d2d::d2s::body_location::kLeftArm : d2d::d2s::body_location::kRightArm;
+            if (const int index = d2d::rules::hand_index(items, slot); index >= 0 && d2d::rules::weapon_item(tables, items[std::size_t(index)])) other = &items[std::size_t(index)];
+        }
+        const auto refused = [&](std::uint32_t id) { const int status = fight.skill_status(int(id), now_ms); return status == 2 || status == 7; };
+        const auto potion = [&](const d2d::d2s::Item* item) {
+            const auto* info = item ? d2d::rules::info_of(tables, *item) : nullptr;
+            return info && d2d::rules::type_is(tables, info->type, "thro") && !d2d::rules::type_is(tables, info->type, "mele");
+        };
+        const auto a_throw = [&](std::uint32_t id) {
+            const auto* skill = game_data->skills.get(int(id));
+            return skill && !skill->itypea1.empty() && d2d::rules::type_is(tables, skill->itypea1, "thro") && skill->range == "rng" && !refused(id);
+        };
+        const auto hand = [&](const d2d::d2s::Item* item, std::uint32_t& skill, std::uint32_t& kept, bool left) {
+            if (potion(item) && !a_throw(skill)) {
+                kept = skill;
+                skill = kThrow;
+                if (!left) right_skill_set(*actor, kThrow);
+            }
+            if (refused(skill) && kept != skill && game_data->skills.get(int(kept)) && !refused(kept)) {
+                skill = kept;
+                if (!left) right_skill_set(*actor, int(kept));
+            }
+        };
+        if (!wielded) return;
+        hand(wielded, header.left_skill, actor->kept_left, true);
+        hand(other, header.right_skill, actor->kept_right, false);
+        const auto* right = game_data->skills.get(int(header.right_skill));
+        actor->aura = right && right->aura ? int(header.right_skill) : 0;
+    }
+
 auto World::deal(const Command& command, std::uint32_t now_ms) -> bool {
         const auto& item_rules = game_data->rules;
         const int clvl = int(actor->character.stats.get(d2d::d2s::kLevel));
@@ -132,7 +180,9 @@ auto World::deal(const Command& command, std::uint32_t now_ms) -> bool {
             if (actor->store.npc < 0) return true;
             actor->store.reduced = reduced_prices();
             if (repair->item < 0) {
+                const bool any_broken = std::ranges::any_of(actor->character.items, [&](const auto& item) { return d2d::rules::repair_all_takes(item_rules, item) && d2d::rules::broken(item); });
                 const auto mended = d2d::rules::store_repair_all(item_rules, actor->store, actor->character.items, actor->character.stats);
+                if (mended && *mended > 0 && any_broken) hand_skills(now_ms);   // FUN_0055f900 -> FUN_0055c5c0
                 if (!mended) actor->events.push_back(ev::TradeResult{ d2d::rules::Trade::no_gold });
                 else if (*mended > 0) cues.cue(d2d::rules::sound_ids::kCursorRepairItem, now_ms, actor->player.x, actor->player.y);
                 return true;
@@ -143,6 +193,7 @@ auto World::deal(const Command& command, std::uint32_t now_ms) -> bool {
             if (d2d::rules::store_repair(item_rules, actor->store, *found, actor->character.stats)) {
                 cues.cue(d2d::rules::sound_ids::kCursorRepairItem, now_ms, actor->player.x, actor->player.y);
                 if (was_broken) d2d::rules::wield_enters(item_rules, actor->character.items, *found);   // FUN_0055f900 -> FUN_0063d1d0
+                if (was_broken) hand_skills(now_ms);                                                     // FUN_0055f900 -> FUN_0055c5c0
             }
             return true;
         }
@@ -412,6 +463,9 @@ auto World::deal(const Command& command, std::uint32_t now_ms) -> bool {
  * rules. A fresh move to the exact current position explicitly stops walking without choosing a new
  * facing.
  */
+// game.exe's dispatcher (FUN_0054d750) gates most packets on
+// FUN_0057eec0(1, 0, 0): state 0x36, or mode 0 / 0x11; walking passes
+// (network.md).
 auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
         if (const auto* say = std::get_if<cmd::Say>(&command)) {   // typed chat: to everyone in the game
             if (!say->text.empty()) announce({ ev::Message::chat, actor->character.name, say->text.substr(0, 255) });
@@ -518,7 +572,7 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             if (!cain.ordered) cain.stone_order(fight.spawning.quests.low, fight.spawning.quests.high);
             ev::StoneOrder stones;
             std::ranges::transform(cain.order, stones.order.begin(), [](int stone) { return stone - d2d::rules::object_ids::kStoneAlpha; });
-            actor->events.push_back(stones);
+            actor->events.push_back(std::move(stones));
             return;
         }
         if (const auto* use = std::get_if<cmd::UseItem>(&command)) {
@@ -806,7 +860,12 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
         // weapon's goes as its missile (cast_missile). Only with no unit named: the client's null target
         // (the ground, shift); a held click on a converted monster walks (cursor-units.md). A shift-click's
         // monster beside the player (Skills.txt SearchEnemyXY, FUN_00467660) comes named: the client picks it.
-        // ponytail: another melee skill at a spot (Bash with shift) isn't swung: its start isn't traced.
+        // Another melee skill at a spot isn't swung: FUN_0056f640 refuses a skill whose start returns 0, and
+        // starts 32 (FUN_005d7ea0: Bash, Stun, Concentrate, Conversion), 35 (FUN_005cfe10: Vengeance), 39
+        // (FUN_005d97f0: Berserk) and 29 (FUN_005ce790: Sacrifice) return 0 with no target (FUN_00553540).
+        // Zeal's start (37, FUN_005daf40) takes a foe in reach instead (FUN_0056bd10, flags 0x20003, the last
+        // id -1: the lowest), and with none returns 0 too: zeal_spot.
+        // ponytail: a skill with no start (Frenzy, Smite: srvstfunc 0) is started and swung at nothing; not here.
         const auto attack_spot = [&] {
             const auto* attack = game_data->skills.get(0);
             actor->interact_npc = actor->pick_item = -1;
@@ -822,6 +881,18 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             actor->player.dir = direction16(use_skill.x - actor->player.x, use_skill.y - actor->player.y);
             (void)fight.start_swing(now_ms);
         };
+        const auto zeal_spot = [&] {
+            actor->interact_npc = actor->pick_item = -1;
+            actor->player.walking = false;
+            actor->attack_mon = -1;
+            if (actor->pmode >= 0 || fight.dead()) return;
+            fight.other_target();                                                    // faces it, -1 with none in reach
+            if (actor->attack_mon < 0) return;
+            actor->attack_skill = use_skill.skill;
+            actor->attack_charge = entry;
+            if (!fight.start_swing(now_ms)) actor->attack_mon = -1;
+        };
+        const bool zeal = skill && skill->srvstfunc == ServerStartFunction::kRepeatedHit;
         if (skill && !skill->in_town && !in_moor) {
             if (fight.sound_rng(2)) class_cue("not_in_town_1", now_ms);
             else class_cue("not_in_town_2", now_ms);
@@ -850,15 +921,18 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             if (fight.cast_summon(use_skill.skill, use_skill.x, use_skill.y, now_ms)) actor->player.walking = false;
         } else if (skill && !live && use_skill.skill == 0 && use_skill.unit < 0) {
             attack_spot();
+        } else if (zeal && !live && use_skill.unit < 0) {
+            zeal_spot();
         } else if (live && use_skill.stand && skill && !fight.missile_skill(*skill) && !fight.spot_skill(*skill) && !moving_skill(*skill)
                    && std::hypot(target->unit.x - actor->player.x, target->unit.y - actor->player.y) > kMeleeReach) {
             // Shift held and the unit out of reach: a melee skill (FUN_00645460 1, h2h or a melee weapon's
             // both) swings where the player stands, at the click (FUN_00461c70: flag 0x20 -> FUN_00461700(0)),
             // and nothing walks; without shift FUN_00481030 walks to it. Attack's swing is attack_spot;
-            // another skill's isn't swung (the ponytail above), but an earlier walk stops all the same,
+            // another skill's isn't swung (its start refuses, above), but an earlier walk stops all the same,
             // and a queued pickup or interaction goes with it, as attack_spot's does (the skill takes their place).
             actor->attack_mon = -1;
             if (use_skill.skill == 0) attack_spot();
+            else if (zeal) zeal_spot();
             else {
                 actor->interact_npc = actor->pick_item = -1;
                 actor->player.walking = false;

@@ -42,7 +42,7 @@ Without `--lab-verbs` only the read-only `debug` sub-verbs answer: `players leve
 | `cursor off` / `cursor on`  | `ok`                   | Leaves the pointer sprite (and the item in hand, and the identify pointer) out of the drawn frame, or draws it again (default). Draw only: the mouse position, the held item, clicks and the game state are untouched. For a viewer that streams a bot's frames. Test: `tests/cursor_verb_d2d.py`. |
 | `info`                      | `w=… h=… frame=…\nok`  | Framebuffer dimensions + current frame counter.           |
 | `quit`                      | `ok`                   | Main loop exits after this pump completes.                |
-| `click <x> <y> [down\|up]`  | `ok`                   | Pushes real SDL motion + left down/up at window coords; handled next frame. `down` or `up` pushes only that one, to hold a press across frames. |
+| `click <x> <y> [down\|up]`  | `ok`                   | Pushes real SDL motion + left down/up at window coords; the motion and down are handled next frame, the up the frame after (a press ends a frame's poll, #545). `down` or `up` pushes only that one, to hold a press across frames. |
 | `rclick <x> <y> [down\|up]` | `ok`                   | Same with the right button (opens the Horadric Cube item). |
 | `pad [n] axis <stick> <v>` | `ok`                   | Virtual pad n (0..3, default 0): a stick axis (`leftx`, `lefty`, `rightx`, `righty`) at -1..1. |
 | `pad <n> plug [deck]` / `pad <n> unplug` | `ok`     | Plug virtual pad n in (`deck`: with the Steam Deck's own controls' ids, 0x28de / 0x1205) or pull it out (co-op seats). |
@@ -110,7 +110,7 @@ Without `--lab-verbs` only the read-only `debug` sub-verbs answer: `players leve
 | `debug netsend <hex…>`     | `ok` | A joined game: sends the bytes to the host as one C->S packet (live checks). |
 | `debug tomb`               | `ok <level>` | The true Tal Rasha's Tomb of this map seed (`roll_act2_tombs`). |
 | `debug tradestate <n>`      | `ok` | A joined game: sets the trade's state (0 none, 1 asked, 2 asked of us, 3 open, 5 they accepted, 7 we did) to look at its box or window; the host isn't told. |
-| `debug operate <i> [n]`     | `ok life=… mana=… boost=<row>` | Operate shrine / chest i (town.hpp operate) without walking to it; `n` plays that Shrines.txt row / chest trap type instead. |
+| `debug operate <i> [n]`     | `ok life=… mana=… boost=<row>` | Operate shrine / chest i (session.hpp operate) without walking to it; `n` plays that Shrines.txt row / chest trap type instead. |
 | `debug enter <i>`           | `ok` / `err no such warp` | Stand by warp i as if it was clicked; the next frame takes it (`debug level` shows where). |
 | `key <name>`                | `ok`                   | Pushes SDL key down+up by SDL key name (`Left`, `Home`, `Escape`, `Return`). |
 | `text <words>`              | `ok`                   | Pushes the words as typed text (SDL text input), e.g. into the chat box. |
@@ -153,9 +153,10 @@ EOF
 
 ## Testing Sentry crash reporting
 
-For an intentional end-to-end crash test, start d2d with crash reporting
-enabled, set `SENTRY_DSN` to the project's DSN, and explicitly enable the
-crash-test command:
+For an intentional end-to-end crash test, build with crash reports
+(`cmake -DD2D_SENTRY=ON`: a development build leaves them out), start d2d
+with crash reporting enabled, set `SENTRY_DSN` to the project's DSN, and
+explicitly enable the crash-test command:
 
 ```
 SENTRY_DSN='https://<public-key>@<sentry-host>/<project-id>' \

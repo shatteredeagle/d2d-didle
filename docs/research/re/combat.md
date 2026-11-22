@@ -2,7 +2,7 @@
 
 Our port: `components/rules/monsters.hpp` (`Fighter`, `make_fighter`,
 `player_blow`, `monster_blow`, `attack_ticks`, `open_wounds_per_sec`),
-applied in `apps/d2d/town.hpp` (`land`, `strike`, `monster_dots`,
+applied in `apps/d2d/session.hpp` (`land`, `strike`, `monster_dots`,
 `apply_regen`) and `components/game/ai.hpp` (`monster_update`, `missiles_update`).
 Tests: `tests/monsters/test_monsters.cpp`.
 
@@ -53,8 +53,13 @@ would kill can be survived because the heal comes first. `rules::absorbed_fine`,
 `StruckBlow::Part::took`; used by `monster_blow`, the armors' recompute (`elemental_fine`) and
 `Fight::hurt_side`. Oracle: `tools/emu/gear_absorb.py` (the player's life after one to three blows,
 FUN_0057c6c0 run for real) against `test_gear_absorb --life`. game.exe's functions test no unit
-type, so a mercenary's absorb gear would act the same; d2d's merc takes none (merc.cpp: the absorb
-without its heal-back on the merc's life would be half the rule). Not modelled: the ignore-resistances record (flags 0x100 / 0x200 / 0x400 by
+type (FUN_0057c6c0's own type-1 test is a MonStats flag of the class row, 0x57c76a, which the
+hirelings' rows pass), so a mercenary whose stats carry absorb takes it the same:
+`tools/emu/merc_absorb.py` runs FUN_0057c6c0 on a unit of type 1 of a hireling's MonStats class
+(every table loaded) and its lives are the player's byte for byte (300 cases). That a hireling's
+worn items put the stats on its stat list is inferred (as its gear resistances), not run.
+`Fight::merc_fighter` reads the stats from the merc's worn gear and
+`Fight::hurt_side` gives the merc the heal-back on its life (`test_merc_absorb --life`). Not modelled: the ignore-resistances record (flags 0x100 / 0x200 / 0x400 by
 attacker kind, 0x57c309..0x57c371), state 0x5c (death_delay) on the heal, a magic field's magic
 resistance (stat 37, decomp37 T3), absorb on the burn and blast paths (ai.hpp `burn`, objects.cpp)
 and on a missile's own element roll.
@@ -119,7 +124,7 @@ the game pointer. Client units use +0x80 differently (a sound time: the
 Neutral timer and the Gibbet's call frame, unit-sounds.md "Monsters" and
 "Objects"), so `structs.tsv`'s `unit 0x80 neutral_time` row (and 0x7c / 0x84)
 describes the client layout, not this one; the table has no server/client
-column yet, and its `components/game/ai.hpp:187` citation no longer shows
+column yet, and its `components/game/ai.hpp:186` citation no longer shows
 those names.
 Re-check: `python3 tools/ghidra/fn.py 00554010 0057c420 00558200`.
 
@@ -475,7 +480,13 @@ and the merc's struck frame). Its oracle, `tools/emu/hit_rule.py`, runs
 game.exe's `FUN_0057cee0` on each record (`FUN_0057ce30`, `FUN_0057cb00` and
 the seed's `FUN_00472210` inside it) against `test_combat --get-hit`, the
 decision and the unit's seed after each frame: no difference on 100,000
-cases each for seeds 1 and 7. An armor's pool
+cases each for seeds 1 and 7. A Crushing Blow's life is not in the record's total: `FUN_0057c6c0`
+reads the total (+0x4c, summed by `FUN_0057c1e0` before the strike events,
+`FUN_005bffc0` among them) at 0x57c852 and takes it off the life the crush
+left, so the get-hit's size is the blow without the crush. d2d's `hurt` takes
+the crush off the size (`Blow::crush_fine`, `blow_hurt`); its oracle,
+`tools/emu/crush_hit.py`, runs `FUN_005bffc0`, `FUN_0057c1e0`, `FUN_0057c6c0`
+and `FUN_0057cee0` on the same record against `test_crush_get_hit`. An armor's pool
 works record by record too: `FUN_0057c1e0` raises state event 0xb
 (`FUN_005c0c30`, 0x57c2fc) on each record before its resistances and its
 total +0x4c, and Bone Armor (`FUN_005c6370`) takes from that record's
@@ -621,7 +632,7 @@ for seeds 1 and 7. It has no reduction and no resistance on the defender
   17 ticks). A player's `FUN_00463390` (row 4 of 0x711e00, [0, 1, 2]) steps
   the same way and, re-testing after the step, ends the mode a tick before
   the server's event. Ported for monsters and the merc: `rules::get_hit_frame`
-  (`Unit::get_hit_rate` in the renderer; the player's own in `town/draw.cpp`, a knockback slide aside), checked by the oracle `tools/emu/hit_render.py`
+  (`Unit::get_hit_rate` in the renderer; the player's own in `session/draw.cpp`, a knockback slide aside), checked by the oracle `tools/emu/hit_render.py`
   (game.exe's step and draw run natively on hit_len.py's cases and its rate and ticks) against
   `test_combat --get-hit-frames`: no difference on the 55,089 monster cases of `hit_len.py gen 100000 7`. A joined
   game's merc has no FHR on the wire.
@@ -709,10 +720,23 @@ of life) / length, [0xc] cold length, [0xd] freeze length.
   `FUN_006216e0`) runs at min(100 + effective FCR, 175) % of its AnimData
   speed, stat 68 / 69 not read; an attack mode (`FUN_00621580`: A1 / A2,
   and S1..S4 / SQ while the unit's current skill has UseAttackRate) at effective IAS + stat 68
-  (attackrate, 100 base), clamped 15..175; a moving mode (`FUN_006214a0`)
-  at stat 67 + effective FRW, at least 25; any other (not GH / DD, which
-  have their own) at stat 69 (other_animrate) clamped 15..175. The speed ×
-  pct / 100 is at least 1 when not 0 and at most 0x7fff.
+  (attackrate, 100 base), clamped 15..175; a moving mode (`FUN_006214a0`:
+  WL, RN, and S1..S4 too for a class under 0x19a that isn't a MonStats npc,
+  the mode row's +4) at stat 67 + effective FRW, at least 25, of its
+  MonStats +0x36 (+0x38 in RN), not of the AnimData speed: the loader
+  derives those (`FUN_00650f00`) from its BaseId row's AnimData WL speed x
+  Velocity / the base row's, and the run one from the base row's walk one /
+  2 (rows under 0x19a) or its AnimData RN speed, x Run / the base row's; a
+  get-hit (GH, 0x62409f) at 50 + effective FHR; a block (BL) at 50 (100 in
+  state 0x65) + effective FBR, at least 1; a knockback (KB) at the walk
+  base; DT / DD (the row's +0x10, `FUN_00621630`) at the AnimData speed;
+  any other at stat 69 (other_animrate) clamped 15..175. The rate is at
+  most 0x7fff, 0 when not above 0. SQ (and S1..S4 from class 0x19a) is a
+  moving mode too while the unit's skill instance has flags & 1 and not
+  0x1000 (`FUN_006446a0`; DiabRun's do-func sets it, 0x5cd498): not in d2d,
+  which keeps no instance flags. d2d: `rules::monster_mode_rate`,
+  `MonType::walk_base` / `run_base`, `mode_rate`; V:
+  `tools/emu/mode_rates.py` (`test_mode_rates --mode-rates`).
   `FUN_00621580` (ECX mode, EDX unit type, stack unit, class): a monster's
   row is 0x6e8b90 + mode x 0x14 (class < 0x19a, else 0x6e8cd0, the same
   for these columns). +0xc set (A1, A2): an attack mode. +8 set (S1..S4,

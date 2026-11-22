@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # d2d — the game binary. SDL3 windowing + streaming framebuffer texture;
 # devctl + screenshot still wired to the same in-memory buffer.
-find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED GLOBAL)   # GLOBAL: tests/ link SDL3::SDL3 too (test_press_position)
 # Sound: OpenAL (openal-soft), like ../thirdeye. cmake/FindOpenAL.cmake.
 find_package(OpenAL REQUIRED)
 
 # Crash reports: Sentry Native with its Crashpad handler, built here from
-# source, or (the Flatpak) prebuilt as its own module, which flatpak-builder
-# then caches between builds; that module installs the licenses itself.
+# source (-DD2D_SENTRY=ON: a release), or (the Flatpak) prebuilt as its own
+# module, which flatpak-builder then caches between builds; that module
+# installs the licenses itself.
 set(D2D_SENTRY_PREFIX "" CACHE PATH
     "Use the static crashpad Sentry Native installed here instead of building it (Flatpak)")
-if(D2D_GAME_ONLY)
-    # d2d alone: no Sentry, so no crashpad_handler beside it.
+if(D2D_GAME_ONLY OR NOT (D2D_SENTRY OR D2D_SENTRY_PREFIX))
+    # d2d alone, or a development build: no Sentry, so no crashpad_handler beside it.
 elseif(D2D_SENTRY_PREFIX)
     if(NOT D2D_FLATPAK)
         message(FATAL_ERROR "D2D_SENTRY_PREFIX is for the Flatpak: the packages ship crashpad_handler from this build")
@@ -315,13 +316,11 @@ target_sources(d2d PRIVATE
     netgame.cpp
     panels.cpp
     party.cpp
+    pointer_events.cpp
     roster.cpp
     scene.cpp
     scene/render.cpp
     scroll.cpp
-    skilltree.cpp
-    store.cpp
-    tile_blit.cpp
     session/ambient.cpp
     session/controls.cpp
     session/draw.cpp
@@ -330,11 +329,18 @@ target_sources(d2d PRIVATE
     session/net.cpp
     session/setup.cpp
     session/skillpad.cpp
+    session/staff_show.cpp
     session/touch.cpp
+    session/touch_combat.cpp
     session/update.cpp
     session/use_item.cpp
     session/view.cpp
     session/walk.cpp
+    skilltree.cpp
+    store.cpp
+    teleport_aim.cpp
+    tile_blit.cpp
+    touch_gestures.cpp
     ui.cpp
     use_item.cpp
     window.cpp
@@ -350,7 +356,7 @@ target_link_libraries(d2d PRIVATE
     game net mpq d2s rules drlg txt userdir cof compcode dc6 dcc ds1 dt1 font palette tbl devctl screenshot switches
     SDL3::SDL3 CLI11::CLI11 ${OPENAL_LIBRARY})
 target_include_directories(d2d SYSTEM PRIVATE ${OPENAL_INCLUDE_DIR})
-if(NOT D2D_GAME_ONLY)
+if(TARGET sentry)
     target_compile_definitions(d2d PRIVATE D2D_WITH_SENTRY)
     target_link_libraries(d2d PRIVATE sentry)
 endif()

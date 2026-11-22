@@ -148,6 +148,7 @@ auto ClientSession::walk(const Mouse& mouse, bool over_ui, Audio& audio, std::ui
             }
             for (const int quest : net_game->quest_news) quest_log_notify(quest_log, quest);
             net_game->quest_news.clear();
+            for (const int unique : std::exchange(net_game->unique_events, {})) unique_event(unique, frame_ms);
             for (const auto kind : std::exchange(net_game->quest_quakes, {}))
                 if (kind != d2d::rules::QuestQuake::diablo || level->id == d2d::rules::level_ids::kChaosSanctuary)
                     quest_quakes.push_back({ kind, frame_ms });
@@ -537,6 +538,7 @@ auto ClientSession::handle(const Event& event, Audio& audio, std::uint32_t frame
             npc_menu = {}; store = {}; speech = {}; waypoint = {}; use_item = {}; menu_after_speech = -1;
             cairn_flash.reset();
             shake = {}; quest_quakes.clear(); audio.stop_quake();
+            spark_trail.clear();                                  // the trails were the last level's
             level_ms = frame_ms;                                  // its song comes in 3 s later
             rain.reassign(rain.rng, level->id, d2d::rules::level_ids::act_of(level->id));   // the host's 0x15 for the warp
             d2d::rules::automap_pause(automap_reveal.step);
@@ -558,13 +560,10 @@ auto ClientSession::handle(const Event& event, Audio& audio, std::uint32_t frame
         if (const auto* news = std::get_if<ev::QuestNews>(&event)) { quest_log_notify(quest_log, news->quest); return; }
         if (const auto* music = std::get_if<ev::MusicCue>(&event)) { audio.quest_music(*scene, music->sound, frame_ms, music->jingle_ms, music->back_ms, music->from_block); return; }
         if (std::holds_alternative<ev::TradeResult>(event)) return;   // walk() opens its box, at the mouse
+        if (const auto* unique = std::get_if<ev::UniqueEvent>(&event)) { unique_event(unique->event, frame_ms); return; }
         if (const auto* service = std::get_if<ev::ServiceResult>(&event)) {   // S->C 0x58 (FUN_004c0550)
             if (service->kind == 0) {                                          // an object's panel opens (FUN_004c0380)
-                close_use_item();
-                use_item::open_object(use_item, service->npc, now_ms);
-                char_open = stash_open = cube_open = tree_open = quest_log.open = party.open = hireling.open = false;
-                waypoint = {};
-                inv_open = true;
+                open_object_item(service->npc);
             } else if (service->npc == use_item.npc) {
                 use_item_reply(service->kind, &audio);
             }

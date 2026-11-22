@@ -50,21 +50,21 @@ input prototype, not an Android/iOS packaging or device-support claim. Coordinat
 follow the game's existing logical viewport. Use landscape for this prototype.
 
 - Left movement area, dedicated contextual Interact, attack-only primary button,
-  four skill buttons, and a one-tap I/II page switch. Belt buttons are available
-  on either page.
-- Top chrome is edge-pinned (Inv / Skl / Quest / Bind as a 2x2 flush to the
+  four skill buttons in an 80px thumb fan, and a one-tap I/II page switch.
+  Healing/mana shortcuts and an expandable belt are available on either page.
+- Top chrome is edge-pinned (Inv / Skl / Stats across the first row,
+  Quest / Bind across the second row, flush to the
   top-left; Done and Map stacked top-right). Letterbox gutters pull chrome
   toward the physical bezels on wide phones. Field controls sit in the bottom
   corners; the center stays clear.
   On the field, compact life/mana bars sit under the 2x2 chip block with a gap
-  of about 0.35 of chip height; belt potions sit in a 2x2 under Map, one column
-  left so they miss the Map chip; a compact
+  of about 0.35 of chip height; the Belt chip opens the four-column 2x2 under Map; a compact
   quest tracker on the left opens the full log on tap. The classic bottom bar, belt
   strip and mini menu row are hidden (`--toggle touch_classic_hud=on` brings
   them back) while a finger or Pencil is the last device. A real key, non-touch
   mouse, or gamepad hides the Immortal HUD and restores classic or pad input;
   the next finger brings the HUD back. `--touch-controls` stays on. Map is a dim overlay: field move/skill/belt chrome stays up.
-  Open panels hide the stick, skill rings, I/II and belt grid; Inv / Skl / Quest / Bind
+  Open panels hide the stick, skill rings, I/II, potion pair and belt grid; Inv / Skl / Stats / Quest / Bind
   stay put and stay tappable.
   The skill tree, character, inventory, and vendor trade/repair panels use
   classic placement (`kTreeR`, `kCharPanelX`). Touch no longer splits the
@@ -254,10 +254,32 @@ chips and the combat cluster. `touch_hides_classic_hud()` suppresses the PC belt
 and skill bar when touch is on and a finger/Pencil is the last device
 (including automap, NPC speech, and shop);
 `touch_shows_field_controls()` is true on the open field without panels,
-including while the automap overlay is on. Belt potions are a 2x2 under Map,
-shifted one column left so the right pots clear Map, and stay on-screen
-(shifted up if they would cover the skill arc). The move
-stick uses a large `move` hit box with a smaller `move_visual` ring.
+including while the automap overlay is on. Four 80px skill targets fan upward
+and left from Attack. HP and MP buttons sit left of that fan, with the contextual
+Interact target above them. The existing SDL safe-area mapping and centered
+800-wide touch band are retained; the layout is checked at 0, 20 and 48px insets.
+
+A potion activates on the starting finger's release inside its original box.
+Leaving that box, cancellation, or a panel/focus reset disarms it. The shortcut
+chooses the strongest currently usable healing or mana potion among top belt
+boxes 0..3, breaking ties toward the lowest column. It sends the existing
+UseBelt command; it never drinks directly from inventory or a deeper row.
+Rejuvenation, antidote, thawing and stamina potions stay on the expanded belt.
+
+The pair shows stock totals including deeper rows, while its artwork represents
+the potion the shortcut would use. The Belt chip opens the original four-column
+2x2 with the per-column counts added in #668 and the existing Use/Fill sheet.
+Invalid or duplicate belt boxes do not inflate counts. Opening a panel, changing
+input mode, or clearing gestures collapses this grid.
+
+Stats opens the original character panel. Skill/stat point badges derive from
+the current character. Quest updates keep a separate unread badge until the
+corresponding selected entry is displayed; merely opening a different quest or
+tab does not acknowledge them. Field Map/page/Belt toggles and local cast/potion acceptance show
+brief gold feedback, unavailable actions red, and cancelled skill gestures grey.
+This feedback acknowledges client input, not a server-confirmed action.
+
+The move stick uses a large hit box with a smaller visual ring.
 NPC menus and speech use a bottom sheet on touch (`layout_npc_menu_touch`);
 speech text clips to that sheet, not the classic top box. Taps route
 through ordinary menu hit tests with extra row padding. Skill assignment
@@ -267,20 +289,64 @@ Done) is hit-tested before the wheel swallows input. While binding, I/II
 still swaps skill set 1 vs 2. Inventory
 item tap opens a Use/Sell/Buy sheet with Confirm; a 14px drag picks up, and
 lift places into the nearest valid cell or drops. Move stick, skill rings, I/II, and the potion grid hide while
-panels are open. Inv / Skl / Quest / Bind stay at their field positions and
+panels are open. Inv / Skl / Stats / Quest / Bind stay at their field positions and
 keep taking taps. Round chrome fills are light (about 15% of the old dim);
 the Attack icon is scaled to fill its ring; belt potion frames are centred
 in their circles.
 
-Pass 4 stacked Inv / Skl / Quest / Bind as a column. Pass 5 lays them out as a
-2x2 flush to the top (life/mana under that block), moves belt potions to a 2x2
-under Map, turns the Bind chip into Done while the editor is open, and keeps
-I/II available in the bind editor. Pass 6 leaves those chips fixed (no
-`panel_chrome_x` shift), restores classic trade/inventory panel X, and splits
-item tap vs drag.
+## Held combat and teleport previews
 
-The later HUD pass removes the skill drag-to-cancel box, widens the gap under
-the 2x2 chips, thins chrome, scales the Attack icon, centres belt art, places
-held items on finger up with grid snap, keeps last-device handoff (Touch vs
-keyboard/mouse vs gamepad), adds Confirm before identify, and gives the field
-belt a Use/Fill sheet with double-tap to use.
+Touch skill taps still cast on release. Repeatable attacks and spells begin
+repeating after a 300ms hold, retaining an eligible target and acquiring another
+in the same direction when it disappears. A drag steers the cast; moving beyond
+the drag projection plus its 16px margin cancels it. Releasing a hold does not
+add another cast. Auras, buffs, summons, corpse/ally/pet skills, trap placement,
+and Teleport remain release actions rather than repeated casts. Radial casts
+resolve at the caster instead of selecting an enemy.
+
+Repetition uses local animation/cooldown readiness, or rate-limited retries for
+a remote host. Existing commands and server eligibility/mana checks remain
+authoritative. Untargeted casts use the existing stand-still command flag.
+A panel, focus loss, character change or input handoff drops touch ownership;
+ending a held melee chase also cancels its queued approach.
+
+Teleport shows a gold destination ring or a red invalid-destination cross.
+Its preview reuses the current room, warp-spot and line-of-sight validation.
+A dragged release must still resolve to the valid destination last displayed;
+otherwise it cancels, rather than jumping to an unseen replacement. A quick
+un-dragged touch tap retains the existing release behavior.
+
+In the opt-in skill-button controller preset, the primary controller also
+previews Teleport while its assigned button is held and commits on release.
+The aiming stick's deadzone-adjusted magnitude controls preview distance.
+Panels, focus loss, input handoff and controller removal clear its preview.
+Other local seats retain their existing immediate controller dispatch.
+Markers draw on the world framebuffer, including widescreen, independently of
+whether the compact touch HUD is enabled. These are input UX choices, not
+claims of original-game touch/controller parity.
+
+Re-check with `test_touch_holds`, `test_teleport_aim`, `test_touch_input`,
+`test_gamepad` and the existing `touch_controls_d2d` / `touch_corpse_d2d`
+SDL scenarios (the latter need local game data). Physical-device readability
+and remote-host timing still need play testing.
+
+## Touch HUD and binding navigation
+
+Menu controls use distinct pictograms with their text captions, including a
+curved Back arrow and a More glyph. Their existing hit boxes and gameplay
+commands are retained.
+
+The touch binding wheel has explicit 64-unit Prev/Next buttons and a page
+counter. Pages wrap, including a short final page; changing pages retains the
+destination button and cancels the previous finger's selection. A cancelled
+gesture cannot save an assignment. Taps must hit a displayed icon; dragging
+from the hub can select a wedge. The controller wheel keeps its existing
+sliding-window behavior. This is touch UI work, not traced retail behavior.
+
+## Circular skill artwork
+
+Touch skill and Attack icons scale to their circular controls while retaining
+artwork proportions. Palette index zero remains transparent, and clipping stays
+inside the visible ring so enlarged artwork does not cover the rim. Wheel icons
+and gameplay hit boxes are unchanged. This is a rendering adjustment; physical
+readability still needs a device check.

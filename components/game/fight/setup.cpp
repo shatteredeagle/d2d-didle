@@ -116,6 +116,7 @@ auto Fight::merc_joins() -> void {
         // Given to the client (FUN_00571f90, a monster): SetStat(0x148, (x + y) & 0xffff), its subtile spot (FUN_00620870).
         const auto& joined = actor->merc->unit;
         actor->merc_pierce_idx = std::uint32_t(int(std::floor(joined.x * 5)) + int(std::floor(joined.y * 5))) & 0xffffu;
+        actor->merc_given = { actor->id };
     }
 
 auto Fight::merc_level_stats() -> void {
@@ -153,10 +154,15 @@ auto Fight::revive(std::uint32_t now_ms) -> void {
         if (actor->merc) { actor->merc->unit.x = actor->player.x + 1; actor->merc->unit.y = actor->player.y + 1; actor->merc->unit.path.clear(); actor->merc->mode = "NU"; actor->merc_target = -1; }
     }
 
+// The doubling rolls on the drinker's seed (unit +0x20) in game.exe,
+// on d2d's rng here (rules::potion_amount): deviations.md
+// approximation 18.
 auto Fight::drink(int col, std::uint32_t now_ms) -> void {
         if (!dead()) potion(d2d::rules::drink_belt(game_data->rules, actor->character.items, col), now_ms);
     }
 
+// An antidote ends its poison; either puts its state (+50 resist, +10
+// max) on it as on the player (FUN_005bef90, FUN_005beda0).
 auto Fight::feed_merc(int col, std::uint32_t now_ms) -> void {
         using namespace d2d::d2s;
         if (dead() || !actor->merc || actor->merc->hit_points <= 0) return;
@@ -257,6 +263,9 @@ auto Fight::cure(std::uint32_t now_ms, bool well) -> bool {
         return counts;
     }
 
+// Poison is negative hpregen, and the player's regen tick (FUN_00580610)
+// never takes life below 1: poison can't kill a player
+// (docs/research/re/combat.md).
 auto Fight::apply_regen(std::uint32_t now_ms, std::uint32_t last_ms) -> void {
         using namespace d2d::d2s;
         double life = 0, mana = 0;
@@ -368,8 +377,7 @@ auto Fight::monster_sounds(Monster& monster, std::uint32_t now_ms) -> void {
                 // after its server path or in-reach swing has started, and every
                 // live Monster owns the client routine's skill record and path.
                 if (!skill->st_success_only || d2d::rules::client_start_succeeds(skill->clt_st_func, context)) {
-                    const auto& anim = game_data->npc_timing(monster.npc, monster.mode);
-                    const int rate = int(anim.speed ? anim.speed : anim.cof_speed ? anim.cof_speed : 256) * (100 + anim_rate_pct(*game_data, monster, monster.mode)) / 100;
+                    const int rate = mode_rate(*game_data, monster, monster.mode);   // FUN_00623f50's +0x4c
                     const d2d::rules::sound_ids::SkillStart start{ .st_sound = skill->st_sound, .st_sound_class = skill->st_sound_class, .item_cast_sound = skill->item_cast_sound,
                                                                   .delay = skill->st_sound_delay, .weapon = skill->weapon_sound };
                     for (const auto cue : d2d::rules::sound_ids::skill_start(start, 1, monster.type, monster.npc.hit_class, rate, false, false))
@@ -530,7 +538,7 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             const int rate = int(anim.speed ? anim.speed : 256), fcr = actor->player_combat.fcr;
             len = std::uint32_t(steps.empty() ? d2d::rules::cast_ticks(int(anim.frames), rate, fcr) : d2d::rules::cast_sequence_ticks(int(steps.size()), rate, fcr)) * 40;
         } else if (mode == kModeGH && anim.frames) {
-            // The client draws its frames at the get-hit rate and ends a tick early (FUN_00463390: the hero's draw, town/draw.cpp).
+            // The client draws its frames at the get-hit rate and ends a tick early (FUN_00463390: the hero's draw, session/draw.cpp).
             len = d2d::game::get_hit_ms(anim, actor->player_combat.fhr);
         } else if (mode == kModeBL && anim.frames) {
             // FUN_00623f50's block branch: the rate adds 50 with Holy Shield's state, then the get-hit's end event.

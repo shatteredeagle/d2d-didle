@@ -10,6 +10,7 @@
 #include <combat.hpp>
 #include <d2s.hpp>
 #include <d2s_items.hpp>
+#include <level_ids.hpp>
 #include <mon_equip.hpp>
 #include <monsters.hpp>
 #include <pets.hpp>
@@ -25,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -55,7 +57,8 @@ auto Fight::trap_shot(const d2d::rules::Skill& skill) const -> int {
 auto Fight::cast_summon(int skill, float target_x, float target_y, std::uint32_t now_ms) -> bool {
         const auto* skill_row = game_data->skills.get(skill);
         if (!skill_row || dead() || actor->pmode >= 0 || !summon_skill(*skill_row)) return false;
-        if (skill_row->target_corpse && corpse_near(target_x, target_y) < 0) return false;
+        if (skill_row->target_corpse && corpse_near(target_x, target_y, skill_row->srvstfunc) < 0) return false;
+        if (skill_row->srvdofunc == ServerDoFunction::kIronGolem && golem_item_at(target_x, target_y) < 0) return false;   // start 20 (FUN_005c32a0)
         if (ask(skill, now_ms) != skill) return false;
         const int lvl = cast_level(skill);
         pay(*skill_row, lvl);
@@ -68,14 +71,52 @@ auto Fight::cast_summon(int skill, float target_x, float target_y, std::uint32_t
         return true;
     }
 
-auto Fight::corpse_near(float x, float y) const -> int {
+// Raise's, the explosions' and Revive's corpse tests (rules::raise_takes, blast_takes, revive_takes) by the
+// skill's srvstfunc; any other start takes any corpse.
+auto Fight::corpse_takes(d2d::rules::ServerStartFunction start, const Monster& corpse) const -> bool {
+        using Start = d2d::rules::ServerStartFunction;
+        if (start != Start::kRaiseSkeleton && start != Start::kCorpseBlast && start != Start::kRevive) return true;
+        const auto& type_info = game_data->monsters.types[std::size_t(corpse.type)];
+        const int flags = d2d::rules::monster_data_flags(corpse.boss);
+        const d2d::rules::CorpseState state{ .mode = 0xc, .flags = flags, .targetable = false, .dying = false, .hidden = false,
+                                             .uninterruptable = corpse.uninterruptable(), .attached = corpse.riding,
+                                             .town = level && d2d::rules::level_ids::is_town(level->id) };
+        return start == Start::kRaiseSkeleton ? d2d::rules::raise_takes(type_info, state)
+             : start == Start::kCorpseBlast   ? d2d::rules::blast_takes(type_info, state)
+                                              : d2d::rules::revive_takes(type_info, state);
+    }
+
+auto Fight::corpse_near(float x, float y, d2d::rules::ServerStartFunction start) const -> int {
         int best = -1; float best_distance = 2.f;
         for (std::size_t i = 0; i < monsters.size(); ++i)
-            if (const auto& corpse = monsters[i]; !corpse.alive() && !corpse.corpse_used && corpse.mode == "DD")
+            if (const auto& corpse = monsters[i]; !corpse.alive() && !corpse.corpse_used && !corpse.shatter && corpse.mode == "DD" && corpse_takes(start, corpse))
                 if (const float distance = std::hypot(corpse.unit.x - x, corpse.unit.y - y); distance < best_distance) { best_distance = distance; best = int(i); }
         return best;
     }
 
+auto Fight::golem_item_at(float x, float y) const -> int {
+        if (loot.ground_level != level) return -1;
+        const auto subtile = [](float cells) { return int(std::floor(cells * 5)); };
+        int best = -1;
+        float best_distance = 1.f;
+        for (std::size_t i = 0; i < loot.ground.size(); ++i) {
+            const auto& lying = loot.ground[i];
+            const auto base = game_data->rules.item_base.find(lying.item.code);
+            // A ground item, held by none (rules::iron_golem_takes, FUN_005c32a0).
+            if (base == game_data->rules.item_base.end() || !d2d::rules::iron_golem_takes(4, 3, base->second.bitfield1, lying.item.identified ? 0x10 : 0, false)) continue;
+            if (subtile(lying.x) == subtile(x) && subtile(lying.y) == subtile(y)) return int(i);
+            if (const float distance = std::hypot(lying.x - x, lying.y - y); distance < best_distance) { best_distance = distance; best = int(i); }
+        }
+        return best;
+    }
+
+// The skill's passive stats, aurastats and sumskills land on it as
+// summons.cpp has them (FUN_005c4470; the masteries come in that way),
+// and its sumumod (0x5c4934: a trap's 32, a Shadow's 42). Blood Golem's
+// life steal is pet_strike's (rules::blood_golem_steal); its damaged
+// events (func 26, FUN_005c6690) pass Param5 % of a hit on it to the
+// owner, the skill being its MonStats +0x170 one (BloodGolem): 0 in
+// 1.14d's Skills.txt, so nothing.
 auto Fight::skill_named(std::string_view name) const -> const d2d::rules::Skill* {
         if (name.empty()) return nullptr;
         if (const auto found = game_data->skills.by_name.find(std::string(name)); found != game_data->skills.by_name.end()) return game_data->skills.get(found->second);
@@ -95,14 +136,25 @@ auto Fight::pet_missile(const d2d::rules::Skill& skill, int variant ) const -> c
 auto Fight::summon(const d2d::rules::Skill& skill, int lvl, float x, float y, std::uint32_t now_ms) -> void {
         int type = game_data->monsters.row(skill.summon);
         const auto env = calc_env();
+        int corpse = -1;
         if (skill.target_corpse) {
-            const int corpse = corpse_near(x, y);
+            corpse = corpse_near(x, y, skill.srvstfunc);
             if (corpse < 0) return;
             monsters[std::size_t(corpse)].corpse_used = true;
             x = monsters[std::size_t(corpse)].unit.x; y = monsters[std::size_t(corpse)].unit.y;
             if (skill.srvdofunc == ServerDoFunction::kRevive) type = monsters[std::size_t(corpse)].type;
         }
         if (type < 0) return;
+        // Iron Golem (do 57, FUN_005c5250): its check again (FUN_005c32a0), then the
+        // golem, the item off the floor (FUN_0061a270) and on it (FUN_005606b0 at its
+        // type's body location), then its stats (FUN_005c50c0): summon_one.
+        if (skill.srvdofunc == ServerDoFunction::kIronGolem) {
+            const int taken = golem_item_at(x, y);
+            if (taken < 0) return;
+            golem_item = loot.ground[std::size_t(taken)].item;
+            x = loot.ground[std::size_t(taken)].x; y = loot.ground[std::size_t(taken)].y;   // on the item: FUN_0045adf0 / FUN_0045ae20 of it (0x5c535e..0x5c536f)
+            loot.ground.erase(loot.ground.begin() + taken);
+        }
         // Bone Wall (do 60, FUN_005c58b0): one on the point, then its two
         // makers (srvmissilea, missile do 13: missile_tick) fly across the
         // caster's line from it, each laying up to calc2 / 2 more
@@ -141,12 +193,12 @@ auto Fight::summon(const d2d::rules::Skill& skill, int lvl, float x, float y, st
                     summon_one(skill, type, lvl, env, (float(at_x) + 0.5f) / 5, (float(at_y) + 0.5f) / 5, now_ms);
             return;
         }
-        summon_one(skill, type, lvl, env, x, y, now_ms);
+        summon_one(skill, type, lvl, env, x, y, now_ms, corpse);
     }
 
 // Makes one pet of monster row `type` for `skill` at a spot: its AI control
 // starts as the AI's init does (the traced inits in the body), returns its id.
-auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const d2d::rules::CalcEnv& env, float x, float y, std::uint32_t now_ms) -> int {
+auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const d2d::rules::CalcEnv& env, float x, float y, std::uint32_t now_ms, int corpse) -> int {
         const int max = std::max(d2d::rules::eval_calc(game_data->skills, skill.petmax, env, skill.id, lvl), 1);
         auto same = [&](const Pet& pet) { return game_data->skills.get(pet.skill) && game_data->skills.get(pet.skill)->pettype == skill.pettype; };
         while (skill.pettype != "none" && std::ranges::count_if(actor->pets, same) >= max) actor->pets.erase(std::ranges::find_if(actor->pets, same));
@@ -172,7 +224,18 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
             if (!type_info.parts[layer].empty()) monster.npc.comp[layer] = type_info.parts[layer].front();
         monster.difficulty = std::clamp(actor->character.header.active_difficulty(), 0, 2);
         monster.row_align = type_info.align; monster.classic = !game_expansion;   // a revived one swings as a classic game's (summons are Align 1)
-        monster.stats = d2d::rules::monster_stats(game_data->monsters, type, monster.difficulty, rng);   // spawned at its MonStats Level (FUN_005b2f20 -> FUN_005b2a00; the stat init FUN_00573cb0)
+        // Revive (do 58, FUN_005c56c0) raises the corpse itself (FUN_00553540: the unit cast at), so it keeps
+        // what it was made with (its level, damage, defence, to-hit, MonProp stats) and its own unit seed;
+        // the rest are spawned at their MonStats Level (FUN_005b2f20 -> FUN_005b2a00; the stat init FUN_00573cb0).
+        const bool raised = skill.srvdofunc == ServerDoFunction::kRevive && corpse >= 0;
+        if (raised) {
+            const auto& body = monsters[std::size_t(corpse)];
+            monster.stats = body.stats;
+            monster.props = body.props;
+            monster.seed = body.seed;
+        } else {
+            monster.stats = d2d::rules::monster_stats(game_data->monsters, type, monster.difficulty, rng);
+        }
         // Its life and damage straight from MonStats' columns (a Raise
         // Skeleton skeleton: 21 life, 1-2 damage in Normal; 30 / 42 in
         // Nightmare / Hell), not scaled by MonLvl: every player summon's row
@@ -183,10 +246,15 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
         // The life roll is min + rand(max - min + 1) on the pet's unit seed
         // (+0x20, 0x573f83..0x573f8f), here rng.range on Fight::rng:
         // deviations.md approximation 18.
-        // Revive (do 58, FUN_005c56c0) raises the monster as it was: its own
-        // stats at its level, life and level brought down to the owner's
-        // when it's above it.
-        if (skill.srvdofunc != ServerDoFunction::kRevive) {
+        // Revive (do 58, FUN_005c56c0) raises the corpse itself: a life rolled
+        // at the corpse's level and, above the owner's, MulDiv'd down with
+        // the level to the owner's (rules::revive_life).
+        // The roll is on the corpse's own unit seed (FUN_0045c3e0 on +0x20), which the pet keeps.
+        const bool revive = skill.srvdofunc == ServerDoFunction::kRevive;
+        if (revive) monster.align = 2;                    // FUN_005c55c0: FUN_005543b0(pet, 2), Conversion's alignment
+        const int corpse_level = monster.stats.level;
+        const auto revived = revive ? d2d::rules::revive_life(game_data->monsters, type, monster.difficulty, corpse_level, clvl, raised ? monster.seed : rng) : d2d::rules::RevivedLife{};
+        if (!revive) {
             const auto& per_difficulty = game_data->monsters.types[std::size_t(type)].diff[std::size_t(monster.difficulty)];
             monster.stats.hit_points = std::max(rng.range(per_difficulty.min_hp, std::max(per_difficulty.max_hp, per_difficulty.min_hp)), 1);
             monster.stats.a1_min = per_difficulty.a1_min; monster.stats.a1_max = std::max(per_difficulty.a1_max, per_difficulty.a1_min);
@@ -220,8 +288,7 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
             pet.skill_damage = true;
             pet.skill_low = low; pet.skill_high = high; pet.skill_to_hit = summon_skill_to_hit;
         }
-        const int revived_level = monster.stats.level;
-        if (skill.srvdofunc == ServerDoFunction::kRevive) monster.stats.level = std::min(monster.stats.level, clvl);
+        if (revive) monster.stats.level = revived.level;
         else if (skill.srvdofunc == ServerDoFunction::kMirrorImage) monster.stats.level = clvl;
         else if (levelled) monster.stats.level = plvl;
         if (levelled && !game_data->monsters.lvl.empty()) {
@@ -274,10 +341,27 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
             std::tie(monster.stats.a1_min, monster.stats.a1_max) = d2d::rules::gear_damage(worn_gear, monster.stats.a1_min, monster.stats.a1_max);
             monster.stats.armor_class += int(worn_gear.defense);
         }
+        // Iron Golem's item (FUN_005606b0, before FUN_005c50c0 makes its stats):
+        // worn in its type's first body location, its stats the golem's, so
+        // its absorbs count in Summon Resist below and its maxhp gets calc1 %.
+        if (skill.srvdofunc == ServerDoFunction::kIronGolem && golem_item) {
+            auto item = *std::exchange(golem_item, std::nullopt);
+            const auto info = game_data->rules.item_info.find(item.code);
+            const auto item_type = info == game_data->rules.item_info.end() ? game_data->rules.types.end() : game_data->rules.types.find(info->second.type);
+            item.location = d2d::d2s::item_location::kEquipped;
+            item.slot = item_type == game_data->rules.types.end() ? 0 : item_type->second.body[0];
+            // Its sockets' stats go with it, as a worn item's do (socket_props, panel_stats).
+            for (const auto& socketed : item.socketed_items)
+                for (const auto& prop : socket_props(*game_data, item, socketed)) item.props.push_back(prop);
+            const auto worn_gear = d2d::rules::gear_sum(game_data->rules, std::span(&item, 1));
+            for (std::size_t stat_id = 0; stat_id < worn_gear.sum.size(); ++stat_id)
+                if (worn_gear.sum[stat_id] != 0) pet_stats[int(stat_id)] += int(stat_id == d2d::d2s::kMaxLife ? worn_gear.sum[stat_id] << 8 : worn_gear.sum[stat_id]);
+            std::tie(monster.stats.a1_min, monster.stats.a1_max) = d2d::rules::gear_damage(worn_gear, monster.stats.a1_min, monster.stats.a1_max);
+            monster.stats.armor_class += int(worn_gear.defense);
+        }
         auto stat = [&](int id) { const auto found = pet_stats.find(id); return found == pet_stats.end() ? 0 : found->second; };
         using namespace d2d::d2s;
         // Summon Resist (FUN_005c40d0): a raised skeleton or mage and a golem, after its stats.
-        // ponytail: Iron Golem's item (FUN_005606b0, before it) isn't made (fight.hpp), so its absorbs don't hold any back.
         if (skill.srvdofunc == ServerDoFunction::kRaiseSkeleton || skill.srvdofunc == ServerDoFunction::kGolem || skill.srvdofunc == ServerDoFunction::kIronGolem) {
             int owner_value = 0;
             for (const auto& passive : d2d::rules::passive_stats(game_data->skills, env))
@@ -286,15 +370,18 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
                 pet_stats[stat_id] += value;
         }
         // The Decoy's do (FUN_005dc000 0x5dc0ec..0x5dc12f) sets its life first: the owner's max life x calc3 / 100
-        // (FUN_00483360), 256ths; calc1 % then goes on that.
-        // Revive's do (FUN_005c56c0 0x5c57f6..0x5c582c) brings a monster above the owner's level down before FUN_005c4470:
-        // its life x clvl / its level (FUN_00483360, at least 1), 256ths, then the level.
-        int base_fine = skill.srvdofunc == ServerDoFunction::kDecoy
-                            ? d2d::rules::mul_div(int(actor->character.stats.values[kMaxLife]), calc(skill, skill.calc[2], lvl), 100)
-                            : monster.stats.hit_points << 8;
-        if (skill.srvdofunc == ServerDoFunction::kRevive && revived_level != 0 && clvl < revived_level) base_fine = std::max(d2d::rules::mul_div(base_fine, clvl, revived_level), 1);
-        // ponytail: a life that wraps to 0 or below (bugs.md 122) is held at one point; what game.exe's pet does then isn't traced.
-        int life_fine = d2d::rules::summon_life(base_fine + stat(kMaxLife), calc(skill, skill.calc[0], lvl));
+        // (FUN_00483360), 256ths; calc1 % then goes on that, as on Revive's (above).
+        const int base_fine = skill.srvdofunc == ServerDoFunction::kDecoy
+                                  ? d2d::rules::mul_div(int(actor->character.stats.values[kMaxLife]), calc(skill, skill.calc[2], lvl), 100)
+                              : revive ? revived.life_fine
+                                       : monster.stats.hit_points << 8;
+        // A life that wraps to 0 or below (bugs.md 123) is set as it is (stats 7 and 6, 0x5c4816 / 0x5c4821);
+        // the dead test is the mode (FUN_005541b0), so the pet lives and thinks till a landed hit, which
+        // kills it (life <= 0 after it, 0x57c8e2): a zero-life monster's `lifeless` (make_monster).
+        // The max life it reads is the unit's whole (FUN_00625d10): the items' maxhp and their
+        // item_maxhp_percent (76, op 11) of the base, as a merc's and a made monster's (gear_life_fine).
+        int life_fine = d2d::rules::summon_life(base_fine + stat(kMaxLife) + d2d::rules::mul_div(base_fine, stat(kMaxLifePercent), 100), calc(skill, skill.calc[0], lvl));
+        monster.lifeless = life_fine <= 0;
         if (life_fine <= 0) life_fine = 256;
         monster.stats.hit_points = int((std::int64_t(life_fine) + 255) >> 8);
         monster.max_life_frac = monster.stats.hit_points * 256 - life_fine;
@@ -312,6 +399,7 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
         const auto& base_res = type_info.diff[std::size_t(monster.difficulty)].res;
         pet.res = { base_res[2] + stat(kFireResist), base_res[3] + stat(kLightningResist), base_res[4] + stat(kColdResist), base_res[5] + stat(kPoisonResist) };
         pet.thorns = stat(kThornsPercent); pet.fire_lo = stat(kFireMinDamage); pet.fire_hi = std::max(stat(kFireMaxDamage), pet.fire_lo); pet.speed_pct = stat(kVelocityPercent);
+        pet.slow = stat(kItemSlow);
         for (const auto& [given_id, given_level] : d2d::rules::summon_skill_levels(game_data->skills, skill, env, lvl)) {
             const auto& given = *game_data->skills.get(given_id);
             if (given.aura) { pet.aura = given.id; pet.aura_level = given_level; }
@@ -320,6 +408,7 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
         monster.unit.x = monster.home_x = x; monster.unit.y = monster.home_y = y;
         monster.unit.dir = actor->player.dir;
         pet.skill = skill.id;
+        pet.level = lvl;
         pet.where = level;
         pet.variant = int(rng(4));
         switch (skill.srvdofunc) {

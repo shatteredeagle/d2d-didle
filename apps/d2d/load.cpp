@@ -3,11 +3,13 @@
 #include "load.hpp"
 
 #include "common.hpp"
+#include "cursor_anim.hpp"
 #include "gamemenu.hpp"
 #include "save_list.hpp"
 #include "scene.hpp"
 #include "ui.hpp"
 
+#include <blend.hpp>
 #include <compcode.hpp>
 #include <d2s.hpp>
 #include <d2s_items.hpp>
@@ -37,6 +39,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -156,7 +159,6 @@ void load_ui_sprites(Scene& scene, const d2d::mpq::Stack& mpqs) {
         for (int i = 0; i < 6; ++i) graphics[std::size_t(i)] = std::string(types.get(row, "InvGfx" + std::to_string(i + 1)));
     }
     if (auto bytes = mpqs.try_read(R"(data\global\ui\PANEL\ctrlpnl_popbelt.dc6)")) scene.popbelt = d2d::dc6::Sprite(*bytes);
-    if (auto bytes = mpqs.try_read(R"(data\global\ui\CURSOR\focus16.dc6)")) scene.focus16 = d2d::dc6::Sprite(*bytes);
     {
         static constexpr std::string_view kLevelTypeName[] = {
             "None", "1 ClientSession", "1 Wilderness", "1 Cave", "1 Crypt", "1 Monestary", "1 Courtyard", "1 Barracks",
@@ -242,6 +244,7 @@ void load_ui_sprites(Scene& scene, const d2d::mpq::Stack& mpqs) {
     sprite(R"(data\global\ui\Widgets\OptBarC.dc6)", scene.opt_bar_c);
     sprite(R"(data\global\ui\Widgets\OptSkull.dc6)", scene.opt_skull);
     sprite(R"(data\global\ui\PANEL\menubutton.dc6)", scene.menu_button);
+    sprite(R"(data\global\ui\PANEL\minipanel.dc6)", scene.minipanel_wide);
     sprite(R"(data\global\ui\PANEL\minipanel_s.dc6)", scene.minipanel);
     sprite(R"(data\global\ui\PANEL\minipanelbtn.dc6)", scene.minipanel_btn);
     scene.unique_inv = keys("UniqueItems", "invfile", false);
@@ -536,6 +539,8 @@ std::optional<Scene> load_scene(const fs::path& data_dir, const fs::path& patch_
         scene.font_exocet10 = font("fontexocet10");
         scene.font_ridiculous = font("fontridiculous");
         scene.cursor = d2d::dc6::Sprite(mpqs.read(R"(data\global\ui\CURSOR\ohand.dc6)"));
+        for (std::size_t row = 0; row < scene.cursor_rows.size(); ++row)   // FUN_004680b0's loads
+            scene.cursor_rows[row] = d2d::dc6::Sprite(mpqs.read(std::string(R"(data\global\ui\CURSOR\)") + kCursorRows[row].name + ".dc6"));
         scene.cursor_buysell = d2d::dc6::Sprite(mpqs.read(R"(data\global\ui\CURSOR\buysell.dc6)"));
         scene.class_anims = [&] {
                 // Anim files per class, in order {nu1, nu2, fw, nu3, bw}.
@@ -624,9 +629,18 @@ void load_act_palettes(Scene& scene, const d2d::mpq::Stack& mpqs, int act) {
     scene.act_text_red = {};
     scene.act_text_blue = {};
     scene.act_text_grey = {};
+    d2d::palette::installed_blender() = nullptr;
+    scene.act_blender.reset();
+    scene.act_pl2.reset();
     if (auto bytes = mpqs.try_read(dir + "pal.dat"))
         scene.act_pal = d2d::palette::Palette(*bytes);
     if (scene.act_pal.entries().empty()) { scene.palette_act = act; return; }
+    // Its blend tables, installed: every blended draw becomes the table's palette entry (blend.hpp).
+    if (auto bytes = mpqs.try_read(dir + "Pal.pl2"); bytes && bytes->size() >= d2d::palette::Pl2::kFileSize) {
+        scene.act_pl2 = std::make_shared<const d2d::palette::Pl2>(std::span<const std::byte>(*bytes));
+        scene.act_blender = std::make_shared<d2d::palette::Blender>(*scene.act_pl2);
+        d2d::palette::installed_blender() = scene.act_blender.get();
+    }
     if (auto bytes = mpqs.try_read(dir + "Pal.pl2"); bytes && bytes->size() >= 0x400 + 32 * 256)
         for (std::size_t level = 0; level < 32; ++level) {
             std::array<d2d::palette::Rgba, 256> entries{};
