@@ -140,7 +140,7 @@ check(s.cmd("item create zzzzzzzzzz stash").startswith("err parse"), "non-hex re
 bad = bytearray(bytes.fromhex(n))
 bad[6] ^= 0xFF
 check(s.cmd(f"item create {bad.hex()} stash").startswith("err"), "corrupt record refuses")
-check(s.cmd(f"item create {n} stash 99 99").startswith("err place"), "outside the grid refuses")
+check(s.cmd(f"item create {n} stash 99 99 key=kout").startswith("err place"), "outside the grid refuses")
 if " uid=0 " not in rec["view"]:   # a seeded record (made in play): a keyless create would double the carried one
     check(create(s, rec, "inv")[1].startswith("err dup same seed"), "keyless create of a carried seed is refused")
 inv_id, reply = create(s, rec, "inv", key="kinv")
