@@ -118,14 +118,15 @@ for code, q, label in cases:
     check(dec.startswith("decode was=0 ") and "id'd=1" in dec, f"{label}: decode forces identified, was=0: {dec[:80]!r}")
     dview = dec.split(" ", 2)[2].split("\n")[0] if dec.startswith("decode") else ""
     check("props=" in dview and "nprops=0" not in dview, f"{label}: the bytes carry a property list ({dview[-80:]!r})")
-    # the engine: create the same bytes in the pack, identify with a scroll
+    # the engine: a scroll first (its unit id is taken before the create picks max+1), then the same bytes created in the pack
+    sc_reply = s.cmd("debug give isc pack")
+    check(sc_reply.startswith("ok"), f"{label}: a scroll for the identify: {sc_reply.strip()}")
     r = s.cmd(f"item create {rec['norm']} inv")
     m = re.match(r"create id=(\d+)", r)
     check(bool(m), f"{label}: create {r.strip()}")
     if not m:
         continue
     nid = int(m.group(1))
-    sc = give(s, "isc", "pack")
     check(s.cmd(f"item identify {nid}").startswith("ok"), f"{label}: identify accepted")
     view = ""
     for _ in range(40):
