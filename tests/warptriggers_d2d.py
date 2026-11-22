@@ -79,7 +79,8 @@ try:
                 for c in cells:
                     s.cmd(f"debug goto {lvl}")
                     time.sleep(0.6)
-                    s.cmd("debug warp " + cell(*stand))
+                    # a move to the hero's own position is the controller's stop, not a click on the warp: stand elsewhere then
+                    s.cmd("debug warp " + cell(*(free[1] if c == stand and len(free) > 1 else stand)))
                     time.sleep(0.4)
                     s.cmd("cmd move " + cell(*c))
                     fired = False
