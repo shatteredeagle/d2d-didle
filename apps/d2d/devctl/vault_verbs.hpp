@@ -8,6 +8,10 @@
 //                               (d2s_items.hpp) and the item takes the id and the cell of a new unit.
 //   ground take <id>            V1: `ground full <id>` then remove the unit from the floor (the bot keeps it in the DB)
 //   item vault <id>             V1: `item full <id>` then remove the carried (grid or belt) item from the hero
+//   item decode <hex>           READ-ONLY: parse recorded item bytes with the save reader and answer `decode <view>` with the
+//                               identified flag forced to 1 (`was=<0|1>` keeps the recorded flag): prefix, suffix, rare names, the
+//                               affix ids and the property list `stat:param:value;...` the bytes carry. Creates nothing, touches no
+//                               unit, no hero state, no RNG (lab verb: d2d --vault-verbs; the bot fills the vault's held affixes with it).
 //   (V1) `item create` also takes `key=<token>`: a second create with the same token in this process answers `err dup`
 //   (the item `uid` is 0 on every d2d item, so the seed cannot identify a record; the caller's key can).
 // `raw` is the item as the save writer (d2s_write.hpp) writes it, as it lies; `norm` is the same item with its
@@ -134,6 +138,37 @@ inline std::string item_purge(std::vector<d2d::d2s::Item>& items, int id) {
     if (found == items.end()) return "err item no such stored item\n";
     items.erase(found);
     return "purge ok\nok\n";
+}
+
+inline bool parse_hex(const std::string& hex, std::vector<std::byte>& bytes) {
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+        const int high = digit(hex[i]), low = digit(hex[i + 1]);
+        if (high < 0 || low < 0) return false;
+        bytes.push_back(std::byte(high * 16 + low));
+    }
+    return true;
+}
+
+// `item decode <hex>`: read-only (see the header). Same parse and the same trailing-bytes and version checks as `item create`.
+inline std::string item_decode(const d2d::d2s::ItemTables& tables, std::uint32_t version, const std::vector<std::string>& args) {
+    if (args.size() != 3) return "err item decode <hex>\n";
+    const std::string& hex = args[2];
+    if (hex.size() < 8 || hex.size() % 2) return "err parse odd or short hex\n";
+    std::vector<std::byte> bytes;
+    if (!parse_hex(hex, bytes)) return "err parse not hex\n";
+    d2d::d2s::Item item;
+    try {
+        d2d::d2s::detail::Bits bits{ bytes, 0, version };
+        item = d2d::d2s::detail::item(bits, tables);
+        if ((bits.pos + 7) / 8 != bytes.size()) return "err parse trailing bytes\n";
+    } catch (const std::exception& error) {
+        return std::string("err parse ") + error.what() + "\n";
+    }
+    if (item.version != 101) return std::format("err version {}\n", item.version);
+    const int was = item.identified ? 1 : 0;
+    item.identified = true;
+    return std::format("decode was={} {}\nok\n", was, view(item));
 }
 
 template <class SceneT, class GameDataT, class CharacterT>
