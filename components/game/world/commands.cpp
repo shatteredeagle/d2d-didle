@@ -59,6 +59,8 @@ void right_skill_set(Fight::Hero& hero, int skill) {
 
 }  // namespace
 
+// A belt put on or taken off: what the boxes it lacks held, to the
+// inventory or the floor (rules::spill_belt, FUN_005608c0).
 auto World::spill_belt(std::uint32_t now_ms) -> void {
         const auto& layout = game_data->inv_layout[std::size_t(actor->character.header.cls)];
         const int boxes = game_data->belts[std::size_t(belt_index(*game_data, actor->character.items))].boxes;
@@ -66,6 +68,9 @@ auto World::spill_belt(std::uint32_t now_ms) -> void {
         if (!dropped.empty()) loot.enter(level);
         for (auto& item : dropped) loot.place(std::move(item), actor->player.x, actor->player.y, now_ms);
     }
+
+// After a change of gear (FUN_0055c5c0: a mend, an item on or off a body
+// slot, a weapon switch): each hand skill fits what the hands hold now.
 
 // FUN_0055c5c0, each hand in turn: the left skill by the wielded weapon, the
 // right by the other hand's (FUN_0055c470: slot 5's when the wielded is slot
@@ -826,9 +831,6 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             return;
         }
         const auto& use_skill = std::get<cmd::UseSkill>(command);
-        // Stat 0x148 + 1 (FUN_00549d00). ponytail: one a UseSkill; game.exe's client sends no packet for
-        // a click it refuses and its own rate while held, so the count drifts from game.exe's over a run.
-        ++actor->pierce_idx;
         // A charged entry's cast (UseSkill::item): only while the entry is
         // there, its item active with charges left (FUN_00647840; a client
         // with none starts nothing, FUN_004c6140). Its level and cost go
@@ -865,7 +867,8 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
         // (FUN_005d97f0: Berserk) and 29 (FUN_005ce790: Sacrifice) return 0 with no target (FUN_00553540).
         // Zeal's start (37, FUN_005daf40) takes a foe in reach instead (FUN_0056bd10, flags 0x20003, the last
         // id -1: the lowest), and with none returns 0 too: zeal_spot.
-        // ponytail: a skill with no start (Frenzy, Smite: srvstfunc 0) is started and swung at nothing; not here.
+        // A melee skill with no start (srvstfunc 0: Smite, Double Swing, Frenzy, Hunger) has nothing to refuse
+        // it: FUN_0056f640 runs it at the spot, swung at nothing (its do finds no unit): none_spot.
         const auto attack_spot = [&] {
             const auto* attack = game_data->skills.get(0);
             actor->interact_npc = actor->pick_item = -1;
@@ -892,16 +895,38 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             actor->attack_charge = entry;
             if (!fight.start_swing(now_ms)) actor->attack_mon = -1;
         };
+        const auto none_spot = [&] {
+            actor->interact_npc = actor->pick_item = -1;
+            if (actor->pmode >= 0 || fight.dead()) return;
+            actor->attack_mon = -1;
+            actor->attack_skill = use_skill.skill;
+            actor->attack_charge = entry;
+            actor->player.walking = false;
+            actor->player.dir = direction16(use_skill.x - actor->player.x, use_skill.y - actor->player.y);
+            (void)fight.start_swing(now_ms);
+        };
         const bool zeal = skill && skill->srvstfunc == ServerStartFunction::kRepeatedHit;
-        if (skill && !skill->in_town && !in_moor) {
-            if (fight.sound_rng(2)) class_cue("not_in_town_1", now_ms);
-            else class_cue("not_in_town_2", now_ms);
-        } else if (const int goes = live ? use_skill.skill : fight.ask(use_skill.skill, now_ms); goes != use_skill.skill) {
-            // FUN_004610c0 at the click (FUN_004625b0's calls); at a unit it asks once in reach
-            // (FUN_00461c70, or the walk's end: start_swing). FUN_00467880 only picks the target.
-            // Attack in the skill's place (AttackNoMana) goes at the spot; a refusal swings nothing.
+        // A held Inferno / Arctic Blast while it burns, at the ground or a unit (C->S 0x0f / 0x10, both on to
+        // FUN_005809d0 and the skill's start): its next cast, from where the player stands (Fight::breath_again).
+        if (skill && skill->srvdofunc == ServerDoFunction::kBreath && actor->pmode >= 0 && actor->channel == use_skill.skill && now_ms < actor->burning) {
+            if (fight.cast_missile(use_skill.skill, live ? target->unit.x : use_skill.x, live ? target->unit.y : use_skill.y, now_ms)) ++actor->pierce_idx;   // its ask passed: a packet
+            return;
+        }
+        // FUN_004610c0 at the click (FUN_004625b0's calls), on the client before it sends; at a unit it
+        // asks once in reach (FUN_00461c70, or the walk's end: start_swing). FUN_00467880 only picks the target.
+        const int goes = live ? use_skill.skill : fight.ask(use_skill.skill, now_ms);
+        // Stat 0x148 + 1 for each skill packet the server takes (FUN_00549d00, 0x549fc0): none for a click
+        // the ask refuses (no packet), one for Attack in its place (AttackNoMana) or a skill the server then
+        // refuses in town (FUN_0056f640, after the packet).
+        // ponytail: a held click's own rate (the client's) isn't d2d's: the count can still drift over a run.
+        if (goes >= 0) ++actor->pierce_idx;
+        if (goes != use_skill.skill) {
+            // Attack in the skill's place goes at the spot; a refusal swings nothing.
             actor->attack_mon = -1;
             if (goes == 0 && use_skill.unit < 0) attack_spot();
+        } else if (skill && !skill->in_town && !in_moor) {
+            if (fight.sound_rng(2)) class_cue("not_in_town_1", now_ms);
+            else class_cue("not_in_town_2", now_ms);
         } else if (skill && self_cast(*skill)) {                                            // Holy Shield: where the player stands
             if (fight.cast(use_skill.skill, now_ms)) { actor->player.walking = false; actor->interact_npc = -1; }
         } else if (skill && skill->srvdofunc == ServerDoFunction::kWhirlwind && monster_index < 0) {                      // Whirlwind to that point (FUN_005d8f50)
@@ -923,16 +948,20 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             attack_spot();
         } else if (zeal && !live && use_skill.unit < 0) {
             zeal_spot();
+        } else if (skill && !live && use_skill.unit < 0 && skill->srvstfunc == ServerStartFunction::kNone && skill->range == "h2h") {
+            none_spot();
         } else if (live && use_skill.stand && skill && !fight.missile_skill(*skill) && !fight.spot_skill(*skill) && !moving_skill(*skill)
                    && std::hypot(target->unit.x - actor->player.x, target->unit.y - actor->player.y) > kMeleeReach) {
             // Shift held and the unit out of reach: a melee skill (FUN_00645460 1, h2h or a melee weapon's
             // both) swings where the player stands, at the click (FUN_00461c70: flag 0x20 -> FUN_00461700(0)),
-            // and nothing walks; without shift FUN_00481030 walks to it. Attack's swing is attack_spot;
-            // another skill's isn't swung (its start refuses, above), but an earlier walk stops all the same,
+            // and nothing walks; without shift FUN_00481030 walks to it. Attack's swing is attack_spot, a
+            // melee skill with no start's none_spot (as at a ground click, FUN_0056f640); another skill's
+            // isn't swung (its start refuses, above), but an earlier walk stops all the same,
             // and a queued pickup or interaction goes with it, as attack_spot's does (the skill takes their place).
             actor->attack_mon = -1;
             if (use_skill.skill == 0) attack_spot();
             else if (zeal) zeal_spot();
+            else if (skill->srvstfunc == ServerStartFunction::kNone && skill->range == "h2h") none_spot();
             else {
                 actor->interact_npc = actor->pick_item = -1;
                 actor->player.walking = false;

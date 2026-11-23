@@ -40,6 +40,8 @@
 
 namespace d2d::game {
 
+// A skill start's cast overlay (FUN_004c6140, rules::cast_overlay_starts) on its caster's
+// one-shots `shown`: the player's, a monster's, the merc's or a pet's.
 auto Fight::start_cast_overlay(const d2d::rules::Skill& skill, bool from_item, d2d::rules::OneShots& shown, std::uint32_t now_ms) const -> void {
         const auto& rows = game_data->overlay_rows;
         const int row = d2d::rules::cast_overlay_row(game_data->overlay_row(skill.cast_overlay), game_data->overlay_row(skill.item_cast_overlay), from_item);
@@ -53,15 +55,17 @@ auto Fight::monster_index(int id) const -> int {
         return found == monsters.end() ? -1 : int(found - monsters.begin());
     }
 
-auto Fight::add_monster(Monster monster) -> void { add_monster(std::move(monster), mon_level); }
+auto Fight::add_monster(Monster monster) -> int { return add_monster(std::move(monster), mon_level); }
 
-auto Fight::add_monster(Monster monster, const Level* where) -> void {
+auto Fight::add_monster(Monster monster, const Level* where) -> int {
         monster.id = next_id++;
         monster.classic = !game_expansion;
         const auto* made_level = where ? where : mon_level ? mon_level : level;
         if (made_level && (monster.boss == d2d::rules::Boss::unique || monster.boss == d2d::rules::Boss::superunique))
             made_bosses.push_back({ monster.id, monster.type, made_level->id });
-        (where == mon_level || !where ? monsters : kept[where]).push_back(std::move(monster));
+        auto& list = where == mon_level || !where ? monsters : kept[where];
+        list.push_back(std::move(monster));
+        return int(list.size()) - 1;
     }
 
 auto Fight::own_stats() const -> d2d::d2s::Stats {
@@ -119,6 +123,7 @@ auto Fight::merc_joins() -> void {
         actor->merc_given = { actor->id };
     }
 
+// The merc's stats and skill levels for its experience (FUN_00572840).
 auto Fight::merc_level_stats() -> void {
         const auto& header = actor->character.header;
         actor->merc_st = d2d::rules::merc_stats(game_data->rules, header.merc_type, header.merc_exp);
@@ -154,12 +159,25 @@ auto Fight::revive(std::uint32_t now_ms) -> void {
         if (actor->merc) { actor->merc->unit.x = actor->player.x + 1; actor->merc->unit.y = actor->player.y + 1; actor->merc->unit.path.clear(); actor->merc->mode = "NU"; actor->merc_target = -1; }
     }
 
+// Keys 1-4 drink the belt's bottom-row potion in that column: healing
+// and mana potions restore their amount (the class's bonus, a chance
+// of double: rules::potion_amount) over their length, joined with
+// what's left of the last one; a rejuvenation its percentages at once
+// (FUN_005beac0, no bonus).
+
 // The doubling rolls on the drinker's seed (unit +0x20) in game.exe,
 // on d2d's rng here (rules::potion_amount): deviations.md
 // approximation 18.
 auto Fight::drink(int col, std::uint32_t now_ms) -> void {
         if (!dead()) potion(d2d::rules::drink_belt(game_data->rules, actor->character.items, col), now_ms);
     }
+
+// Shift with the key: the merc drinks it (FUN_00562390 with the merc
+// flag: a live merc, ItemTypes hpot / apot / wpot only — rejuvenation
+// counts as hpot; anything else stays in the belt). A healing potion
+// heals it over its length, a rejuvenation its % at once. d2d keeps
+// no merc chill for thawing to end. Healing as rules::potion_amount
+// has it for a non-player (x2; doubled on its gear's vitality).
 
 // An antidote ends its poison; either puts its state (+50 resist, +10
 // max) on it as on the player (FUN_005bef90, FUN_005beda0).
@@ -174,6 +192,8 @@ auto Fight::feed_merc(int col, std::uint32_t now_ms) -> void {
         merc_drinks(d2d::rules::drink_belt(tables, actor->character.items, col), now_ms);
     }
 
+// A healing, antidote or thawing potion in hand given to the merc (0x61,
+// FUN_005bf240): true when it drank it.
 auto Fight::feed_merc_item(const d2d::d2s::Item& item, std::uint32_t now_ms) -> bool {
         const auto& tables = game_data->rules;
         if (dead() || !actor->merc || actor->merc->hit_points <= 0 || !tables.item_info.contains(item.code) || !tables.potions.contains(item.code)) return false;
@@ -243,6 +263,13 @@ auto Fight::potion(const std::string& code, std::uint32_t now_ms) -> void {
         cues.cue("item_potion_drink", now_ms, actor->player.x, actor->player.y);
     }
 
+// A healer's and a well's cure (FUN_00578d30 / FUN_00585720): poison
+// (state 2), freeze (state 1: a player's is chill, FUN_0057b230, so
+// none) and the curses (FUN_00578c20, the states flagged at
+// DataTables+0xfc); chill stays. Each pet and the merc (FUN_00574de0)
+// gets its life filled and its poison and curse cleared (FUN_00578ca0 /
+// FUN_005856a0). True when anything was: for a well (`well`) a pet's or
+// the merc's life only, as FUN_005856a0 counts.
 auto Fight::cure(std::uint32_t now_ms, bool well) -> bool {
         bool counts = now_ms < actor->curses[0].until;
         counts |= std::erase_if(actor->regen, [](const Regen& regen_entry) { return regen_entry.poison; }) > 0;
@@ -262,6 +289,10 @@ auto Fight::cure(std::uint32_t now_ms, bool well) -> bool {
             }
         return counts;
     }
+
+// Potions and poison, then the steady regeneration: replenish life
+// (hpregen, N/256 a tick) and mana (rules::mana_per_frame, FUN_005806f0:
+// max mana over CharStats ManaRegen seconds, a frame at a time).
 
 // Poison is negative hpregen, and the player's regen tick (FUN_00580610)
 // never takes life below 1: poison can't kill a player
@@ -456,6 +487,7 @@ auto Fight::monster_sounds(Monster& monster, std::uint32_t now_ms) -> void {
         if (sounds->footstep_layer > 0 && int(sound_rng(100)) < sounds->fs_chance) play(sounds->footstep_layer, now_ms);
     }
 
+// The floor's material at (x, y) cells (FUN_004cadb0): the first floor tile's DT1 flags, else the level's SoundEnviron Material 1.
 auto Fight::floor_material_at(float x, float y) const -> int {
         const int cell_x = int(std::floor(x)), cell_y = int(std::floor(y));
         // FUN_004cadb0: the unit's room (FUN_004cace0), then each room of its
@@ -487,6 +519,9 @@ auto Fight::player_anim(int mode) const -> const GameData::AnimTiming& {
         return game_data->composite_timing(std::max(actor->character.character_class, 0), mode, gfx());
     }
 
+// Impact and the class cry (FUN_004cc410). A hit too small for mode 4 still
+// plays them: the client's command 0x13 calls FUN_004cc5b0 with mode 0x13,
+// and that slot is the same struck handler. It does not change pmode.
 auto Fight::play_player_hit(std::uint32_t now_ms) -> void {
         const bool dying = actor->pmode == kModeDT || actor->pmode == kModeDD;
         const auto impact = d2d::rules::sound_ids::impact(actor->struck_class, dying);
@@ -503,9 +538,14 @@ auto Fight::action_at() const -> std::uint32_t {
         return attack_mode(actor->pmode) ? actor->action_ms : std::uint32_t(float(player_anim(actor->pmode).action_ms()) / actor->prate);
     }
 
+// A swing takes attack_ticks for the item attack speed and weapon
+// speed; a cast takes cast_ticks (FCR), get-hit and block recover
+// faster with FHR / FBR (rules::speed_frames on the base frame count).
+
 // Sets the actor's player mode and runs the start-of-mode cues, incl. the inferno list of cltstfunc 15 (LAB_004e3060).
 auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
         actor->pmode = mode;
+        actor->seq = {};                                           // a new mode's frames: start_sequence's, or a cast sequence's below
         if (mode != kModeSC && mode != kModeA1) actor->owed = {};   // a cast cut off before its action frame pays nothing
         actor->player.mode_ms = now_ms;
         actor->player.walking = false;
@@ -532,11 +572,15 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             }
         } else if (mode == kModeSC && anim.frames) {
             // A cast sequence (seqtrans SC, Lightning's 19 steps) runs out its steps at the cast speed
-            // (rules::cast_sequence_ticks); its frames are drawn spread over the hold, not step by step.
+            // (rules::cast_sequence_ticks), each step's frame drawn in its turn (View::seq: +0x38 on by the
+            // cast speed a tick, FUN_00623e00, its row's mode and frame, FUN_00621210).
             const auto* cast_row = game_data->skills.get(actor->swing_skill);
             const auto steps = cast_row && cast_row->seqtrans == "SC" ? skill_sequence() : std::span<const d2d::rules::SeqFrame>{};
             const int rate = int(anim.speed ? anim.speed : 256), fcr = actor->player_combat.fcr;
             len = std::uint32_t(steps.empty() ? d2d::rules::cast_ticks(int(anim.frames), rate, fcr) : d2d::rules::cast_sequence_ticks(int(steps.size()), rate, fcr)) * 40;
+            actor->seq = steps;
+            actor->seq_loop = false;
+            actor->seq_frame_ms = std::uint32_t(std::max(40 * 256 / std::max(d2d::rules::cast_speed(rate, fcr), 1), 1));
         } else if (mode == kModeGH && anim.frames) {
             // The client draws its frames at the get-hit rate and ends a tick early (FUN_00463390: the hero's draw, session/draw.cpp).
             len = d2d::game::get_hit_ms(anim, actor->player_combat.fhr);
@@ -592,15 +636,25 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             // (the server's list, from its own state packet, or the client's below), the prgsound on no unit
             // (FUN_004b9a00, EDX 0: unplaced, the listener's). Then the state's list: found (the server's or the
             // client's) its timeout is set to 7 frames, else the client's own is made with 0x15 (FUN_006251f0 flags 2).
+            // With the state off, first its prgoverlay (+0x10c, a row in the table: FUN_00470390 kind 2 at
+            // 0x4e30c2, the row's playing one restarted: Arctic Blast's arctic_blast_cast), then the sound.
             // ponytail: the server's list is Hero::burning, not an object: a start with only it on sets the
             // client's 7 frames, which game.exe sets on the server's list (it would clear the state on its own).
-            // The overlay (prgoverlay, FUN_00470390), the sequence frame 8 and the frame count 0x500 aren't ported.
-            if (skill->clt_st_func == 15) {
-                const bool state_on = now_ms < actor->burning || now_ms < actor->inferno_list;
-                if (!state_on) cues.cue_on(0, skill->prg_sound, now_ms, actor->player.x, actor->player.y);
-                actor->inferno_list = now_ms + std::uint32_t(state_on ? 7 : 0x15) * 40;
-            }
+            // With the list there it puts the sequence at frame 8 (FUN_006212c0) with 0x500 to run (+0x48,
+            // 0x4e3154): not ported, start_sequence sets the frames after this.
+            if (skill->clt_st_func == 15) inferno_client_start(*skill, now_ms);
         }
+    }
+
+// Cltstfunc 15's list and its sound (above); a held Inferno's next cast runs it too (Fight::breath_again):
+// the start's branch for a list already on (7 frames, no sound) is that one's.
+auto Fight::inferno_client_start(const d2d::rules::Skill& skill, std::uint32_t now_ms) -> void {
+        const bool state_on = now_ms < actor->burning || now_ms < actor->inferno_list;
+        if (const int row = game_data->overlay_row(skill.prg_overlay); !state_on && row > 0 && std::size_t(row) < game_data->overlay_rows.size()
+            && game_data->overlay_rows[std::size_t(row)])
+            d2d::rules::add_one_shot(actor->one_shots, row, now_ms);
+        if (!state_on) cues.cue_on(0, skill.prg_sound, now_ms, actor->player.x, actor->player.y);
+        actor->inferno_list = now_ms + std::uint32_t(state_on ? 7 : 0x15) * 40;
     }
 
 // The skill's do (FUN_004c6680, its client do-function done): dosound on the

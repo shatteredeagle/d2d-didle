@@ -196,6 +196,8 @@ int charge_velocity(int walk_velocity, int run_velocity, int velocity_percent, b
     return mul_div(run_velocity << 8, velocity + param1, 100);
 }
 
+// The *Lev1..5 brackets (FUN_00644b70): Lev1 for each level 2..8, Lev2
+// 9..16, Lev3 17..22, Lev4 23..28, Lev5 from 29.
 int level_bonus(const std::array<int, 5>& lev, int lvl) {
     if (lvl < 2) return 0;
     if (lvl > 28) return (lvl - 28) * lev[4] + (lev[3] + lev[2]) * 6 + lev[1] * 8 + lev[0] * 7;
@@ -210,15 +212,23 @@ int calc_dm(int base, int per_level, int lvl) {
     return std::min((110 * lvl / (lvl + 6)) * (per_level - base) / 100 + base, per_level);
 }
 
+// What a cast must have in mana, in 256ths (FUN_0056c160, the check):
+// (mana + lvlmana x (lvl - 1)) << manashift. No minmana floor here.
 int mana_formula(const Skill& skill, int lvl) {
     if (lvl < 1) return 0;
     return (skill.mana + skill.lvlmana * (lvl - 1)) << (skill.manashift & 31);
 }
 
+// The cost shown for a skill, and the most a payment takes: the formula, at
+// least minmana points (FUN_0056bfe0).
 int mana_cost(const Skill& skill, int lvl) {
     if (lvl < 1) return 0;
     return std::max(mana_formula(skill, lvl), skill.minmana * 256);
 }
+
+// What the payment takes off `mana` (FUN_0056bfe0): nothing for a row with
+// no mana and no lvlmana, nothing when the mana is short of mana_cost (the
+// cast has happened by then), else mana_cost.
 
 // A unit in state 0x72 pays through FUN_005d2b60 instead
 // (Fight::blood_pay); srvdofunc 116 passes the check at once (not
@@ -228,6 +238,11 @@ int mana_paid(const Skill& skill, int lvl, std::int64_t mana) {
     const int cost = mana_cost(skill, lvl);
     return mana < cost ? 0 : cost;
 }
+
+// Elemental damage in 256ths (FUN_00644d50 / FUN_00644e40): (EMin + brackets)
+// << HitShift, plus EDmgSymPerCalc percent of that (MulDiv); with `mastery`
+// (the flag), plus the element's mastery % of the sum (FUN_00644c90: fire
+// 329, lightning 330, cold 331, poison 332; env.stat).
 
 // The min takes its synergy only above one point or with an EMinLev1
 // (FUN_00644d50 at 0x644db3; the max always): a lightning skill's 1-x stays
@@ -242,6 +257,8 @@ int elem_damage(const SkillTables& skill_tables, const Skill& skill, const CalcE
     return damage;
 }
 
+// Elemental length in ticks (FUN_00644f20): ELen + ELevLen1..3 over levels
+// 2..8, 9..16, 17 up, plus ELenSymPerCalc percent.
 int length_bonus(const std::array<int, 3>& lengths, int lvl) {
     return lvl < 2 ? 0 : lvl < 9 ? (lvl - 1) * lengths[0] : lvl < 17 ? (lvl - 8) * lengths[1] + lengths[0] * 7
                       : (lvl - 16) * lengths[2] + lengths[1] * 8 + lengths[0] * 7;
@@ -254,6 +271,8 @@ int elem_length(const SkillTables& skill_tables, const Skill& skill, const CalcE
     return length;
 }
 
+// The skill's own physical damage in 256ths (FUN_00647bc0 without the
+// weapon share): (MinDam + brackets) plus DmgSymPerCalc percent, << HitShift.
 int skill_phys(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, bool max, int depth) {
     if (lvl < 1) return 0;
     int damage = (max ? skill.maxdam : skill.mindam) + level_bonus(max ? skill.maxdam_lev : skill.mindam_lev, lvl);
@@ -287,6 +306,7 @@ MissileDamage missile_damage(const SkillTables& skill_tables, const Skill& skill
     return damage;
 }
 
+// Attack rating bonus % (FUN_006449f0): ToHitCalc, else ToHit + LevToHit x (lvl - 1).
 int skill_tohit(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth) {
     if (lvl < 1) return 0;
     if (!skill.tohit_calc.empty()) return eval_calc(skill_tables, skill.tohit_calc, env, skill.id, lvl, depth + 1);
@@ -301,6 +321,30 @@ AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, cons
     if (usable != 0 && usable != 1 && usable != 6 && usable != 8) return line;   // FUN_004d9fc0
     constexpr int kElemColour[5] = { 1, 9, 3, 2, 3 };    // Fighter::elem order: fire, lightning, cold, poison, magic
     const auto calc_of = [&](const Calc& calc) { return calc.empty() ? 0 : eval_calc(skill_tables, calc, env, skill.id, lvl); };
+    // FUN_004e6ff0: the charge-ups' share of the damage %: each held one whose row is prgdam 1 (+0x44:
+    // Tiger Strike), ln12 at its level (stat 0x15f; FUN_004e6ca0 at 0x4e70e4, ECX the id) x its charges.
+    int charge_share = 0;
+    for (const auto& held : unit.charges)
+        if (const auto* row = skill_tables.get(held.skill); row && row->prgdam == 1 && held.count > 0) charge_share += calc_ln(row->par[0], row->par[1], held.level) * held.count;
+    // FUN_004e7120: each held one's damage on top, SkillDesc p<n>dmmin / p<n>dmmax (FUN_00646d00) at n = its
+    // charges (1..3), p<n>dmelem's colour when set (FUN_004e6fb0); a row without SkillDesc its EMin / EMax
+    // with mastery >> 8.
+    const auto charge_adds = [&](AttackLine& out) {
+        for (const auto& held : unit.charges) {
+            const auto* row = skill_tables.get(held.skill);
+            if (!row || held.count <= 0 || held.level <= 0) continue;
+            if (!row->described) {
+                out.min += elem_damage(skill_tables, *row, env, held.level, false, 0, true) >> 8;
+                out.max += elem_damage(skill_tables, *row, env, held.level, true, 0, true) >> 8;
+                continue;
+            }
+            const auto slot = std::size_t(std::clamp(held.count, 1, 3) - 1);
+            const auto value = [&](const Calc& calc) { return calc.empty() ? 0 : eval_calc(skill_tables, calc, env, row->id, held.level); };
+            out.min += value(row->prg_dmg_min[slot]);
+            out.max += value(row->prg_dmg_max[slot]);
+            if (const int element = row->prg_dmg_elem[slot]; element >= 0 && element < 5) out.damage_colour = kElemColour[element];
+        }
+    };
     // FUN_004e86f0 + FUN_004e89a0 on one fighter into `out`: its damage x its % + `pct`, + `flat`, its
     // elements on top (each colouring it), held to 1 and min + 1 when there is any.
     // Bare hands (the unit's own fighter, no weapon wielded): + the strength (stat 0) to the %, where a
@@ -313,18 +357,23 @@ AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, cons
             if (low != 0 || high != 0) out.damage_colour = kElemColour[elem];
         }
         if (out.max > 0) { out.min = std::max(out.min, 1); out.max = std::max(out.max, out.min + 1); }
+        if (skill.finishing) charge_adds(out);                        // after the clamp, a finisher's (FUN_004e89a0)
     };
     // FUN_004e86f0: stats 21 / 22 (23 / 24 two-handed; +1 / +2 bare), at least 1 / 2, x (100 + stat
     // 18 / 17 + the %) / 100, + the weapon's own stat 111 + `flat` (0x4e8873..0x4e88c0); the % is
     // `pct` + damagepercent + the weapon mastery + its Str / DexBonus share (bare hands: the strength),
-    // at least -90. Then FUN_004e89a0 (tools/emu/panel_damage.py runs FUN_004e86f0 itself). The
-    // skill-flag-8 share (a Druid's / Assassin's) isn't kept.
-    const auto weapon_of = [&](const Fighter& hand, int pct, int flat, AttackLine& out) {
+    // at least -90, with a finisher's charge share (charge_share). Then FUN_004e89a0
+    // (tools/emu/panel_damage.py runs FUN_004e86f0 itself).
+    const auto weapon_base = [&](const Fighter& hand, int pct, int flat, AttackLine& out) {   // FUN_004e86f0 alone
         const bool bare = &hand == &fighter && !unit.armed;
         const int low = std::max(hand.stat_lo + (bare ? 1 : 0), 1), high = std::max(hand.stat_hi + (bare ? 2 : 0), 2);
+        if (skill.finishing && charge_share != 0) { pct += charge_share; out.damage_colour = 3; }   // the share, a finisher's (0x4e8a4b)
         const int total = std::max(hand.phys_pct + pct + (bare ? unit.str : 0), -90);
         out.min = int((std::int64_t(hand.unit_min_pct) + 100 + total) * low / 100) + hand.item_normal + flat;
         out.max = int((std::int64_t(hand.unit_max_pct) + 100 + total) * high / 100) + hand.item_normal + flat;
+    };
+    const auto weapon_of = [&](const Fighter& hand, int pct, int flat, AttackLine& out) {
+        weapon_base(hand, pct, flat, out);
         elements_of(hand, out);
     };
     const auto weapon = [&](int pct, int flat) { weapon_of(fighter, pct, flat, line); };
@@ -536,12 +585,54 @@ AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, cons
         line.min = line.max = line.damage_colour = 0;
         element_text();
         two_values(upper);
-    } else if (skill.descdam == 17) {                         // FUN_004ebd50 (Charged Strike, Lightning Strike)
-        // The weapon's with ddam calc1 / calc2 (FUN_004e86f0, FUN_004e89a0, as 7's but no SrcDam scale),
-        // then the element (0x4ebe07); the weapon 0-0 draws the element (0x4ebe2e), the element 0-0
-        // the weapon (0x4ebe5b).
+    } else if (skill.descdam == 14) {                         // FUN_004eb940 (Hunger)
+        // FUN_004e86f0's weapon part with no ddam calcs, each end + end x Param5 / 100 (Skills +0x158, read
+        // through the data tables: Hunger's -75; IMUL by 0x51eb851f, truncated), then FUN_004e89a0's
+        // elements, clamp and damblue / damred: one value.
         line.damage = true;
-        weapon(calc_of(skill.ddam_calc1), calc_of(skill.ddam_calc2));
+        weapon_base(fighter, 0, 0, line);
+        line.min += skill.par[4] * line.min / 100;
+        line.max += skill.par[4] * line.max / 100;
+        elements_of(fighter, line);
+        line.damage_colour = state_colour(kPanelDamage, line.damage_colour);
+    } else if (skill.descdam == 15) {                         // FUN_004eba30 (Dragon Talon, Dragon Flight)
+        // The skill's % is ln12 (FUN_004e6ca0: Param1 + Param2 x (lvl - 1)) + the charge-ups' share
+        // (FUN_004e6ff0), colour 3 when not 0. The kick (FUN_00646280 from 0: stat 137 and the boots, its
+        // % on top: the Fighter's kick_lo / kick_hi / kick_pct) + MulDiv(kick, both %s, 100), + MinDam /
+        // MaxDam >> 8 (FUN_00647bc0 / FUN_00647d00) + MulDiv(them, the skill's %, 100) (0x4ebab7..0x4ebb00),
+        // then the charge-ups' adds (FUN_004e7120); one value, no damblue / damred.
+        line.damage = true;
+        const int pct = charge_share + calc_ln(skill.par[0], skill.par[1], lvl);
+        const int kick_pct = pct + fighter.kick_pct;
+        const int own_low = skill_phys(skill_tables, skill, env, lvl, false) >> 8, own_high = skill_phys(skill_tables, skill, env, lvl, true) >> 8;
+        line.min = fighter.kick_lo + mul_div(fighter.kick_lo, kick_pct, 100) + own_low + mul_div(own_low, pct, 100);
+        line.max = fighter.kick_hi + mul_div(fighter.kick_hi, kick_pct, 100) + own_high + mul_div(own_high, pct, 100);
+        line.damage_colour = pct != 0 ? 3 : 0;
+        charge_adds(line);
+    } else if (skill.descdam == 16) {                         // FUN_004ebb50 (Dragon Tail)
+        // EType's colour (FUN_004e6fb0); 15's sum with the charge-ups' share alone as the skill's % (no
+        // ln12), MinDam..MaxDam with level arg 0; each end + MulDiv(end, calc1, 100)
+        // (FUN_00646ca0 on +0x138: 0x4ebc2f..0x4ebc57); then, the hands' weapons' stats off (FUN_00627910, unit.kick),
+        // FUN_004e89a0's elements, clamp and damblue / damred: one value.
+        line.damage = true;
+        const Fighter& bare = unit.kick ? *unit.kick : fighter;
+        const int own_low = skill_phys(skill_tables, skill, env, lvl, false) >> 8, own_high = skill_phys(skill_tables, skill, env, lvl, true) >> 8;
+        line.min = fighter.kick_lo + mul_div(fighter.kick_lo, fighter.kick_pct + charge_share, 100) + own_low + mul_div(own_low, charge_share, 100);
+        line.max = fighter.kick_hi + mul_div(fighter.kick_hi, fighter.kick_pct + charge_share, 100) + own_high + mul_div(own_high, charge_share, 100);
+        const int more = calc_of(skill.calc[0]);
+        line.min += mul_div(line.min, more, 100);
+        line.max += mul_div(line.max, more, 100);
+        line.damage_colour = etype_colour;
+        elements_of(bare, line);
+        line.damage_colour = state_colour(kPanelDamage, line.damage_colour);
+    } else if (skill.descdam == 17 || skill.descdam == 23) {   // FUN_004ebd50 (Charged / Lightning Strike), FUN_004eaf90 (Rabies)
+        // The weapon's with ddam calc1 / calc2 (FUN_004e86f0, FUN_004e89a0, as 7's but no SrcDam scale:
+        // both push share 0x80, 0x4ebdbc / 0x4eafb5), then the element (0x4ebe07; 23's 0x4eb009: poison x
+        // ELen); the weapon 0-0 draws the element (0x4ebe2e), the element 0-0 the weapon (0x4ebe5b).
+        // 23 pushes no ddam calcs (0 at 0x4eafbb, EAX 0).
+        line.damage = true;
+        const bool calcs = skill.descdam == 17;
+        weapon(calcs ? calc_of(skill.ddam_calc1) : 0, calcs ? calc_of(skill.ddam_calc2) : 0);
         line.damage_colour = state_colour(kPanelDamage, line.damage_colour);
         const AttackLine upper = line;
         line.min = line.max = line.damage_colour = 0;
@@ -593,7 +684,10 @@ AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, cons
         line.min += line.min * share / 100;
         line.max += line.max * share / 100;
     }
-    const int tohit = skill_tohit(skill_tables, skill, env, lvl);
+    // A finisher's (flag +4 & 8) stat 325 joins the % in FUN_004e8ec0 and FUN_004e9040 (colour 3); FUN_004e9160's
+    // throw takes none.
+    const int progressive = skill.finishing && skill.descatt != 3 ? unit.progressive_tohit : 0;
+    const int tohit = skill_tohit(skill_tables, skill, env, lvl) + progressive;
     const auto rating = [](const Fighter& hand, int pct) { return int(std::int64_t(hand.ar_base) * pct / 100 + hand.ar_base); };
     // FUN_004e8ec0 on one hand: its rating with its weapon's mastery (342, FUN_00645830 flag 0), 0 for a
     // throwing potion (type 0x26, FUN_0062b400).
@@ -617,15 +711,19 @@ AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, cons
     } else if (skill.descatt == 3) {
         // FUN_004e9160: the throw mastery's to-hit (FUN_00645830 flag 0 under state throwingmastery) for the
         // melee one; 0 for a throwing potion.
-        line.attack_rating = unit.thrown.potion ? 0 : rating(fighter, fighter.ar_pct - mastery_tohit + unit.thrown.tohit + tohit);
+        line.attack_rating = unit.thrown.potion ? 0 : rating(fighter, fighter.ar_pct - mastery_tohit + unit.thrown.tohit + tohit - progressive);
     } else if (skill.descatt == 4) {
         // FUN_004e95c0: FUN_004e93a0's second value moved to the first (0x4e95ed..0x4e95ff).
         if (unit.dual_class && unit.both_hands && unit.off_hand.fighter) line.attack_rating = weapon_rating(*unit.off_hand.fighter, unit.off_hand.thrown);
     }
+    if (progressive != 0) line.ar_colour = 3;
     line.ar_colour = state_colour(kPanelAttack, line.ar_colour);
     if (line.attack_rating2 != 0) line.ar_colour2 = line.ar_colour;
     return line;
 }
+
+// One operand (FUN_00646460, codes in skillcalc.txt order).
+// The missile operands (m1en.., 26..37, 43..48) go to env.desc_missile.
 
 // skpt (+0x170, the skill points calc) reads 0: no 1.14d calc (Skills.txt,
 // Missiles.txt) names it.
@@ -676,6 +774,11 @@ int calc_operand(const SkillTables& skill_tables, const Skill& skill, const Calc
     }
 }
 
+// Every skill with passive stats the player has a level in (env.level >
+// 0) but a summoner, its stats up to the first empty passivestat: the passives, and the
+// Paladin's auras — theirs sit in the passivestate while the aura is off
+// (the state at +0x80 holds FUN_00646d60 off) and in the aura's own state
+// while it's on (FUN_005cf3a0 fills it from +0x98), so they're always on.
 std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env) {
     std::vector<PassiveStat> out;
     for (const auto& skill : skill_tables.rows) {
@@ -703,10 +806,17 @@ SummonStats summon_stats(const SkillTables& skill_tables, const Skill& skill, co
     return out;
 }
 
+// Its max life in 256ths (0x5c4752..0x5c4821): the max with its passives in
+// (FUN_00625d10) and calc1 % (`pct`) of it, set as stats 7 and 6; the percent
+// is MulDiv (FUN_00483360) inlined, so its 32-bit product wraps as rules::mul_div
+// says (bugs.md 123), and so does the sum.
 int summon_life(int max_fine, int pct) {
     return int(std::uint32_t(max_fine) + std::uint32_t(mul_div(max_fine, pct, 100)));
 }
 
+// Its skills (FUN_0056deb0): sumskill k at sumsk calc k, the ones at level 1
+// or more, in order, as (skill id, level). A name is looked up as written,
+// then ignoring case.
 std::vector<std::pair<int, int>> summon_skill_levels(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl) {
     std::vector<std::pair<int, int>> out;
     const auto named = [&](const std::string& name) -> const Skill* {
@@ -798,6 +908,9 @@ int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& 
     return stack.empty() ? 0 : stack.back();
 }
 
+// Frames between Whirlwind's hits (FUN_005d9320) by the weapon's attack
+// length in frames (FUN_0062a710): under 12 → 4, 15 → 6, 18 → 8, 20 → 10,
+// 23 → 12, then 14, and 16 past 25; 10 bare-handed.
 int whirlwind_gap(int attack_frames) {
     const int frames = attack_frames;
     return frames < 12 ? 4 : frames < 15 ? 6 : frames < 18 ? 8 : frames < 20 ? 10 : frames < 23 ? 12 : frames > 25 ? 16 : 14;
@@ -830,6 +943,14 @@ ChargeBonus charge_bonus(const SkillTables& skill_tables, const Skill& skill, co
     return bonus;
 }
 
+// Item bonuses to one skill (FUN_00644180, a player's), over the item
+// properties the character wears (ItemStatCost ids): 127 +all skills (any
+// skill it has, its class's or not); for its own class's 83 +class skills
+// (param = class), 188 +skill tab (param = class x 8 + tab, tab = SkillDesc
+// page - 1) and 97 oskill at most 3, another class's 97 in full; 126
+// +elemental skills (param = game.exe's EType: 1 fire, 2 lightning, 3
+// magic, 4 cold, 5 poison) and 107 +single skill (param = skill id).
+
 // Its other two terms: the skill record's +0x2c, which only the client
 // fills (the bonus the server sends: FUN_004c6140 / FUN_004d88a0 ->
 // FUN_00647aa0), and FUN_00644150's 2 under state 0x86 (the skill shrine),
@@ -854,6 +975,9 @@ int item_skill_bonus(const Skill& skill, int cls, std::span<const d2d::d2s::Item
     return bonus + (own ? std::min(oskill, 3) : oskill);
 }
 
+// Whether worn items give the character a skill it has no points in
+// (FUN_0055b800, ItemMode.cpp: stat 97 for any skill, 107 for its own
+// class's adds the skill at 0 points).
 bool item_grants_skill(const Skill& skill, int cls, std::span<const d2d::d2s::ItemProp> props) {
     const bool own = !skill.cls.empty() && skill.cls == kClassCode[std::size_t(cls)];
     return std::ranges::any_of(props, [&](const d2d::d2s::ItemProp& prop) { return prop.param == skill.id && prop.value > 0 && (prop.stat == 97 || (prop.stat == 107 && own)); });
@@ -867,5 +991,6 @@ std::vector<std::pair<int, int>> monster_curse_stats(int pick, int param7) {
         default: return {};
     }
 }
+
 
 }

@@ -126,6 +126,44 @@ Languages 6..9 move records 0 and 6 up a pixel once (0x72d844 / 0x72d88c).
     colour by EType; then the weapon's share as 5.
   - 24 (0x4eae70; Blade Fury): 5's sum in another order (MinDam, the
     weapon's share, EMin).
+  - 14 (0x4eb940; Hunger): FUN_004e86f0 with no ddam calcs (pushes 0 at
+    0x4eb960), then each end + end x Skills +0x158 (Param5, -75) / 100,
+    the row found through the data tables ([0x744304] +0xb98, id from
+    FUN_00643ce0; IMUL 0x51eb851f, truncated: 0x4eb9c4..0x4eb9f9), then
+    FUN_004e89a0 and one value (FUN_004e96e0). Oracle:
+    `tools/emu/panel_damage.py`.
+  - 23 (0x4eaf90; Rabies): 17's (0x4ebd50) with no ddam calcs (0 pushed
+    at 0x4eafbb, EAX 0); both push share 0x80 to FUN_004e86f0 (0x4eafb5 /
+    0x4ebdbc: the weapon unscaled whatever the row's SrcDam, Rabies' 0),
+    then FUN_004e72d0's element (poison x ELen) under it.
+  - 15 (0x4eba30; Dragon Talon, Dragon Flight): the % is FUN_004e6ff0
+    (the charge-ups' share: each listed skill's charges stat 0x15f x its
+    ln12, data +0x16c) + FUN_004e6ca0's ln12 (Param1 + Param2 x (lvl - 1)),
+    colour 3 when not 0. FUN_00646280 from 0 with that % in (stat 137, the
+    boots' mindam / maxdam, their Str / DexBonus + stat 25 at least -90, +
+    stat 17, the weapon's stats off), then each end kick + MulDiv(kick, %
+    out, 100) + (MinDam / MaxDam >> 8) + MulDiv(that, the skill's %, 100)
+    (0x4ebab7..0x4ebb00), + FUN_004e7120's adds; one value.
+  - The charge-ups: FUN_004e6ff0 sums, over the listed states (data
+    +0x16c / +0x170) the player has, ln12 (FUN_004e6ca0, ECX stat 0x15e's
+    row, EDX stat 0x15f the level, 0x4e70e4) x the row's first aurastat
+    (+0x54, the charges) for a prgdam-1 row (+0x44: Tiger Strike).
+    FUN_004e86f0 adds it to the % when the skill's flag +4 & 8 is set
+    (finishing: the field entry at 0x6165b7, bit 3 at 0x6165c7; Attack and
+    the Dragon skills), colour 3. FUN_004e7120 adds each one's SkillDesc
+    p<n>dmmin / p<n>dmmax (+0x24 / +0x30 + 4n, FUN_00646d00) at n = its
+    charges clamped 1..3, colour by p<n>dmelem (+0x1f + n, 1..0xc,
+    FUN_004e6fb0); without a SkillDesc row EMin / EMax with mastery >> 8.
+    FUN_004e89a0 calls it after its clamp, for a finisher only; 15 calls
+    it itself. d2d: `PanelUnit::charges`.
+  - 16 (0x4ebb50; Dragon Tail): EType's colour (FUN_004e6fb0); 15's sum
+    with FUN_004e6ff0's share alone as the skill's % (no ln12) and
+    FUN_00647bc0 / FUN_00647d00's last argument 0; each end + MulDiv(end,
+    calc1, 100) (FUN_00646ca0 on +0x138); then with an inventory the
+    wielded weapon's and the other hand's weapon's (type 0x2d, usable,
+    stats active) stats off (FUN_00627910), FUN_004e89a0, the wielded
+    one's back on; one value. d2d: the panel's kick fighter
+    (`PanelUnit::kick`), the wielded weapon off only.
 - **Attack rating**: the descatt handler fills (ar, colour, ar2, colour2).
   When either is set: `"%s\nAttack Rating"` (0xfdf; 0xfe1 `"%s\nRating"`
   for skill 0, Attack) with the upper-cased name, font6, halves at y-4 /
@@ -142,6 +180,10 @@ Languages 6..9 move records 0 and 6 up a pixel once (0x72d844 / 0x72d88c).
     FUN_004e93a0, each hand with its own item (and mastery).
   `tools/emu/panel_damage.py` runs all five.
   - 3 (0x4e9590, FUN_004e9160) throws, 4 (0x4e95c0) the other hand.
+  - FUN_004e8ec0 and FUN_004e9040 add the unit's stat 0x145 (325,
+    progressive_tohit) to the % for a finishing skill (+4 & 8), colour 3;
+    FUN_004e9160 doesn't. Oracle: `tools/emu/panel_damage.py` (ratings).
+    d2d: `PanelUnit::progressive_tohit`.
   - Colour 3 / 1 when the states (FUN_0063a3c0 / FUN_0063a3e0, damage:
     FUN_0063a380 / FUN_0063a3a0) say so.
 - Hover tooltips (chance to hit / be hit): FUN_004a7340, FUN_004a74a0,
@@ -155,8 +197,8 @@ numbers on the server in `Fight::update_fighters` from the Fighter
 `draw_char_panel` draws them. The weapon damage takes damblue / damred
 (FUN_004e86f0, and again after the elements in FUN_004e89a0), the attack
 rating attblue / attred (FUN_004e9040 / FUN_004e8ec0); red wins.
-Not done: descdam 14..16, 23 (the Druid's and Assassin's), stat 325, barehanded strength (FUN_004e86f0 adds it
-with no weapon), tooltips.
+Not done: the tooltips. (Barehanded strength is in: `PanelUnit::armed`,
+`test_panel_hands`.)
 
 ## Attack-rating getter and its helpers (FUN_004eda80, cited)
 

@@ -333,7 +333,9 @@ flag 0x2000, set by what isn't traced.
   mindam/maxdam (the file's first pair; a shield's is its smite damage) ×
   (1 + ED % + boots StrBonus × str / 100 + DexBonus × dex / 100 + stat 25
   (at least −90) + stat 17), rolled between. The weapons' stats are taken
-  off the unit meanwhile, and the record is marked built (flags | 3), so
+  off the unit meanwhile (FUN_00646280: the wielded one, then the other
+  hand's item when it too is type 0x2d `weap`, usable and its stats on;
+  d2d: `Fight::pf_kick`), and the record is marked built (flags | 3), so
   FUN_0057b7d0 skips the weapon damage and the crit / deadly doubling but
   still adds the rest of the gear's elemental damage and leech.
 - The last kick's knockback (FUN_005d5a30): 100 % on normal monsters,
@@ -657,8 +659,13 @@ flag 0x2000, set by what isn't traced.
   + stat 325 (FUN_0057ec10), on a hit the kick damage (FUN_005d54b0) with
   ED `ln12` (FUN_004e6ca0), HitClass +0x1a5 (0x80 when 0); then the
   charges are released (FUN_005d5220), hit or not. No knockback.
-- d2d: both on the one action frame (`Fight::spot`, and `shadow_cast` for
-  a Shadow beside its target).
+- The event's parity is the row the do reads, unit +0x38 >> 8 (0x5d7883:
+  `& 0x80000001`): +0x38 steps by the rate from 0 a frame (FUN_00623e00) and
+  an event is read at the step's row, so the kick comes at row 9 and the
+  flight at 14 at the plain rate (bugs.md 131).
+- d2d: the player's on its sequence's events (`Fight::strike`,
+  `rules::seq_step_row`, `test_dragon_flight_events`); `Fight::spot` alone
+  does both (no sequence), as does `shadow_cast` for a Shadow.
 
 ### Choosing skills
 - The save holds them: header +0x38 sixteen hotkeys (u32 skill id,
@@ -770,7 +777,7 @@ into 8 before then. Status 8 voices nothing; the buttons draw it as not
 usable. Cases delay_meteor, delay_meteor_off, delay_fire_bolt,
 delay_meteor_no_mana. d2d: `Fight::start_delay` at each do's action
 frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
-(`FUN_005c8e30`: 20 frames from the start, 6 past each later flame).
+(`FUN_005c8e30`: 20 frames from the start, 6 past each later start while it is on: "Inferno's channel").
 
 ### Item charges (traced 2026-10-28)
 - Stat 0xcc (204, item_charged_skill): param skill << 6 | level, value
@@ -1346,7 +1353,9 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
 - Tables: srvdofunc 0x7322b0, missile pSrvDoFunc 0x73c768, pSrvHitFunc
   0x73c840, pSrvDmgFunc 0x73c960 (4-byte entries, index = the column).
 - **Do 10** (FUN_005db6d0: Guided Arrow, Bone Spirit): srvmissilea at the
-  target unit (flags 0x20; 0x420 with none); calc1 through the callback
+  target unit (flags 0x20; 0x420 with none: flag 0x400, FUN_0056ee90, its
+  range the frames to the point, so it ends there; nothing seeks one, do 7
+  steering only at the unit it was given; `test_guided_no_target`); calc1 through the callback
   **0x5db6a0**, which adds it to the missile's stat 25 (damage %). Missile
   do **7** (FUN_005ae780) re-aims at the target every Param1 (0: 5) frames
   while it's 4..24 off (FUN_006416d0), a live hostile unit, the owner alive
@@ -1354,7 +1363,12 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   **10** (FUN_005aa650) lets a guided one pass all but its target.
 - **St 8** (FUN_005dacd0, Strafe): n = the monsters within aurarange,
   clamped to [min(calc3, calc1), calc1]; **do 12** (FUN_005dba40) shoots one
-  at the next (FUN_0056bd10) per call, calc2 as its damage % (0x5db6a0).
+  at the next (FUN_0056bd10) per call, calc2 as its damage % (0x5db6a0);
+  with arrows left it picks the next and starts the swing over
+  (FUN_0056e210 -> FUN_00553b10) with Param6 (+0x15c, FUN_004f4110: 50):
+  (100 - 50) % of the frames played kept, so each arrow is a shortened
+  swing's action frame. d2d: `Fight::strafe_shot`, `restart_swing`,
+  `test_strafe_repeat`.
 - **Do 26** (FUN_005ca1b0, Chain Lightning): srvmissilea with calc1 hops
   (FUN_0064a710). Hit **12** (FUN_005aa730): with hops > 1, a new one from
   the hit point at another unit within sHitPar1 (else aurarange, at least
@@ -1397,6 +1411,7 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   lay theirs on the same test, at the unit's subtile.
 - **Do 19** (FUN_005c8ca0, Inferno, Arctic Blast; st 11 FUN_005c8fa0
   checks the mana): a flame per call lasting calc1 frames (flags 0x8020).
+  See "Inferno's channel" below for how a held cast loops it.
 - Missile do **5** (FUN_005ae520: the flames of Fire Wall, Meteor, Blaze)
   stands and collides every frame; damage func **3** (FUN_005ad220) only
   rolls a hit flag (0x4000) against a percentage (the missile's seed & 0x7f
@@ -1418,7 +1433,52 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   srv_do / param1..2 / hit_par2 / sub / hit_sub (loaded to a fixed point
   of SubMissile1 / HitSubMissile1). Not traced: FUN_0056bd10's pick (the
   nearest), DamageRate's use, Charged Bolt's and Strafe's timing (arrows
-  3 ticks apart), Inferno's held channel (it lasts the cast).
+  3 ticks apart).
+
+### Inferno's channel (traced 2026-11-22)
+
+Read in the disassembly (`Disasm 005c8c10 005c9000`) and run where marked
+(`tools/emu/inferno_channel.py`). Inferno and Arctic Blast are anim SQ,
+`repeat` 1, srvstfunc 11, srvdofunc 19.
+
+- **Start** (st 11 `FUN_005c8fa0`): with state 0xc (inferno) off, mana under
+  startmana x 256 refuses; then `FUN_005c8e30`. A monster's start sets its
+  skill entry's +0x18 to now + calc2 (+0x13c); a player's doesn't (0x5c8e6d).
+  - State 0xc's list missing: a new one (`FUN_006251f0` kind 2, timeout now +
+    0x14), event 0xc at the same frame, the removal callback `0x5c8bf0`
+    (state off, unit +0xc4 |= 0x40: it ends no mode), state 0xc on, and the
+    entry's +0x18 = 0. No flame.
+  - The list there (a held cast): `FUN_00553c70(game, unit, 1)`, the list's
+    timeout now + 6 (`FUN_006260b0`), event 0xc then, and the do at once
+    (0x5c8f84).
+  - The cost is paid after a start that returns 1 (`FUN_0056f640`, 0x56f72b).
+- **Do** (`FUN_005c8ca0`): a flame when the entry's +0x18 isn't 0
+  (0x5c8d22), then +0x18 = 1. So a fresh start's first do makes none. For a
+  player (unit type not 1) it then calls `FUN_00553c70(game, unit, 1)` and
+  returns. A monster's sets +0x44 = 0xb00, files the next do two ticks on
+  while now < +0x18 and state 0xc is on, else ends (`FUN_005c8c10`).
+- **`FUN_00553c70(.., 1)`** takes the queued type-0 and type-1 events off,
+  moves the mode's start (+0x44 >> 8) one tick later and files the
+  animation's events again from there. Run: 6 ticks into a 14-frame mode
+  with its do on frame 6, the do comes again a tick on and the end 9 on. So
+  each do holds the cast on its frame and brings the next: a flame a tick.
+- **A held cast mid-channel** is taken: `FUN_005809d0` asks
+  `FUN_0057edd0`, which lets SQ (or SC) start a new SQ / SC / A1 only while
+  a mode-end event is queued. Run: queued 0 refuses, queued 1 allows. A
+  channel always has one queued.
+
+d2d: `Fight::breath_do` (the do: the first arms, each pushes the mode's
+start and end a tick), `Fight::breath_again` (a held cast while
+`Hero::burning`: 6 frames, the do at once, the cost), the start's 20
+frames in `cast_missile`, and the command's re-route in `World::apply`.
+Test: `tests/game/test_inferno_channel.cpp`.
+
+Not traced: what ends a released player's channel in game.exe. The
+player branch re-files the do with no end of its own, and the removal
+callback ends no mode. d2d stops the dos when the list runs out and
+lets the sequence's frames after the do play out (a `ponytail:` in
+`Fight::breath_do`). Also not traced: how often the client re-sends a held
+repeat skill.
 
 ### Pets (phase 6, part 2)
 - **FUN_005c4470** is how the masteries reach pets: the summoning skill's
@@ -1598,7 +1658,15 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   (FUN_005d3140, Psychic Hammer): the skill's damage on the unit, knockback
   at calc1 % (calc2 champion, calc3 unique, calc4 boss). **51**
   (FUN_005d76e0, Mind Blast): physical and stun within aurarange (or
-  prgcalc), conversion through FUN_005d7680. **20** (FUN_005c9800 ->
+  prgcalc), conversion through FUN_005d7680: FUN_005d7430 first, and a
+  unit it turns takes no blow. FUN_005d72b0 lets a monster (type 1) that
+  isn't a hireling (FUN_0063ee90), is evil (FUN_006259b0) and swaps its AI
+  (FUN_0056e2f0, EDX 0xb), when rand(100) on the caster's seed (+0x20) is
+  at most dm(Param5, Param6) (FUN_00645c10; SETLE at 0x5d72f9: 15..40).
+  State 0x35 goes on for Param3 + rand(Param4) frames (0x5d7457: 150 +
+  rand(100)), an old one only taking the new end (FUN_006260b0); then
+  Conversion's turn (FUN_005d0350's, end callback FUN_005d7310), down to
+  the caster's stat 0xc. **20** (FUN_005c9800 ->
   FUN_005c96a0, Static Field): calc1 % of life within aurarange; its walk
   (FUN_0056b7e0 from 0x005c98dd: the caster in EDX, x = y = 0) takes
   Skills.txt +0x50 (0x8783), so a monster behind a wall (0x200, mask 4)
@@ -1691,6 +1759,8 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
     (+0x138) frames' freeze (+0x34; FUN_0057c6c0), the skill's overlay
     (+0x110): resisted by cold res less pierce, then FUN_0057b230 (a special
     is chilled; others frozen at coldeffect < 0, / MonsterFreezeDivisor).
+    Nothing in it reads the wearer's type: the merc's runs the same, with
+    its calc1 and cold pierce (d2d: `Fight::frozen_armor_freeze` for both).
   - **3** Shiver Armor (FUN_005cad40, attackedinmelee): the skill's
     element (FUN_0056e0c0) as a hit (result 0x4021, flags 0xd;
     FUN_0057c6c0, FUN_0057cee0), the overlay.

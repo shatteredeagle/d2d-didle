@@ -8,7 +8,12 @@ The descdam table at 0x72d768 picks the handler that fills the panel's
 2 (FUN_004ea450), 3 (FUN_004ea990), 4 (FUN_004eaa30), 5
 (FUN_004ead60), 6 (FUN_004e9d20), 8 (FUN_004eb290), 9 (FUN_004eb390), 10 (FUN_004eb460),
 11 (FUN_004eb640),
-7 (FUN_004ea010), 12 (FUN_004eb830), 13 (FUN_004eb240), 17 (FUN_004ebd50),
+7 (FUN_004ea010), 12 (FUN_004eb830), 13 (FUN_004eb240), 14 (FUN_004eb940:
+Param5 read through the data tables at 0x744304, faked here), 17 (FUN_004ebd50),
+23 (FUN_004eaf90: 17's with no ddam calcs), 15 (FUN_004eba30: the kick, FUN_00646280
+hooked, its % by FUN_004e6ca0 for real on the faked row; FUN_004e6ff0 and
+FUN_004e7120, the charge-ups' share and adds, hooked to none, as d2d keeps none),
+16 (FUN_004ebb50: 15's kick with the share alone, x calc1 %, then FUN_004e89a0),
 18 (FUN_004ec040), 19 (FUN_004ea310),
 20 (FUN_004ea240), the two hands' FUN_004e99f0 / FUN_004e93a0 / FUN_004e9610, 21 (FUN_004ea790), 22 (FUN_004eaaa0)
 with FUN_004ea4a0 (the throw),
@@ -69,7 +74,9 @@ DUAL_CLASS, HAND_ITEM, USABLE, MAIN_HAND, OTHER_HAND, ITEM_STATS = 0x6235A0, 0x6
 SKILL_NODE, HAS_STATE, NODE_LEVEL, PARAM_PCT, DAM_BLUE, DAM_RED = 0x6439B0, 0x639DF0, 0x6442A0, 0x4CC7C0, 0x63A380, 0x63A3A0
 GAME_ETYPE = {-1: 0, 0: 1, 1: 2, 2: 4, 3: 5, 4: 3, 5: 9}     # d2d's etype (fire ltng cold pois mag stun) -> EType byte
 ELEM_COLOUR = (1, 9, 3, 2, 3)                                  # d2d's kElemColour
-HANDLERS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20, 21, 22, 24)
+HANDLERS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)
+DATA_TABLES, SKILLS_TXT, SKILLS_COUNT, SKILL_ROW_ID = 0x744304, 0xB98, 0xBA0, 77
+KICK, CHARGE_SHARE, CHARGE_ADDS = 0x646280, 0x4E6FF0, 0x4E7120
 
 
 def d2d_line(descdam, case):
@@ -256,7 +263,34 @@ def d2d_line(descdam, case):
         if element[:2] == (0, 0):
             return upper
         return ("two", two_text(*upper[:2]), two_text(*element[:2]), upper[2], element[2])
-    elif descdam == 17:
+    elif descdam == 14:
+        w_low, w_high = case["w_low"], case["w_high"]
+        w_low += trunc_div(case["param5"] * w_low, 100); w_high += trunc_div(case["param5"] * w_high, 100)
+        if case["we_low"] or case["we_high"]:
+            w_low += case["we_low"]; w_high += case["we_high"]; colour = case["we_colour"]
+        else:
+            colour = 0
+        if w_high > 0:
+            w_low = max(w_low, 1); w_high = max(w_high, w_low + 1)
+        return w_low, w_high, 1 if case["red"] else 3 if case["blue"] else colour
+    elif descdam == 15:
+        own_low, own_high = case["phys_min"] >> 8, case["phys_max"] >> 8
+        pct = case["par1"] + case["par2"] * (5 - 1)              # FUN_004e6ca0 at level 5
+        kick_pct = pct + case["kick_pct"]
+        low = case["kick_lo"] + mul_div(case["kick_lo"], kick_pct, 100) + own_low + mul_div(own_low, pct, 100)
+        high = case["kick_hi"] + mul_div(case["kick_hi"], kick_pct, 100) + own_high + mul_div(own_high, pct, 100)
+        return low, high, 3 if pct else 0
+    elif descdam == 16:
+        low = case["kick_lo"] + mul_div(case["kick_lo"], case["kick_pct"], 100) + (case["phys_min"] >> 8)
+        high = case["kick_hi"] + mul_div(case["kick_hi"], case["kick_pct"], 100) + (case["phys_max"] >> 8)
+        more = case["calcs"][11]
+        low += mul_div(low, more, 100); high += mul_div(high, more, 100)
+        if case["we_low"] or case["we_high"]:
+            low += case["we_low"]; high += case["we_high"]; colour = case["we_colour"]
+        if high > 0:
+            low = max(low, 1); high = max(high, low + 1)
+        return low, high, 1 if case["red"] else 3 if case["blue"] else colour
+    elif descdam in (17, 23):
         upper, lower = weapon_part(), element_part()
         if upper[:2] == (0, 0):
             return lower
@@ -390,7 +424,19 @@ def main():
     e.w32(unit + 0x60, e.alloc(0x40))                              # an inventory: FUN_004ea4a0 / FUN_004ea790 test it
     e.w32(desc + 0x18, 1); e.w32(desc + 0x1C, 2)                  # ddam calc1 / calc2: calc ids 1 and 2
     e.hook(SKILL_DESC, lambda _e: desc, 0)
-    e.hook(SKILL_ID, lambda _e: 77, 3)
+    e.hook(SKILL_ID, lambda _e: SKILL_ROW_ID, 3)
+
+    def kick(em):                                     # FUN_00646280(unit, &min, &max, &pct): adds the kick and its %
+        for at, key in ((em.arg(1), "kick_lo"), (em.arg(2), "kick_hi"), (em.arg(3), "kick_pct")):
+            em.w32(at, (signed(em.r32(at)) + case[key]) & 0xFFFFFFFF)
+        return 0
+
+    e.hook(KICK, kick, 4)
+    e.hook(CHARGE_SHARE, lambda _e: 0, 0)
+    e.hook(CHARGE_ADDS, lambda _e: 1, 4)
+    tables = e.alloc(0x1000)                                       # FUN_004eb940 finds the Skills row itself: [0x744304] +0xb98 / +0xba0
+    e.w32(DATA_TABLES, tables)
+    e.w32(tables + SKILLS_TXT, (row - SKILL_ROW_ID * 0x23C) & 0xFFFFFFFF); e.w32(tables + SKILLS_COUNT, 400)
     e.hook(CALC, lambda em: case["calc1"] if em.arg(1) == 1 else case["calc2"], 4)
     rng = random.Random(1114)
     bad = runs = 0
@@ -425,6 +471,9 @@ def main():
                 ("w_low", lambda: rng.randrange(-5, 200)), ("w_high", lambda: rng.randrange(-5, 400)),
                 ("str_bonus", lambda: rng.choice((0, 0, 50, 75))), ("dex_bonus", lambda: rng.choice((0, 0, 30, 100))))},
             throw_state=rng.random() < 0.5, mastery=rng.choice((0, 30, 120, 400)),
+            param5=rng.choice((-75, -75, 0, 30, -100, -150, 7)),
+            par1=rng.choice((0, 5, 100, -20)), par2=rng.choice((0, 7, 25, -3)),
+            kick_lo=rng.randrange(0, 80), kick_hi=rng.randrange(0, 160), kick_pct=rng.choice((0, 0, 30, 150, -90, -60)),
             calcs={11: rng.choice((0, 30, 70, 300)), 12: rng.choice((0, 30, 70, 300)), 13: rng.choice((0, 30, 70, 300, -20))})
         if rng.random() < 0.5:
             case["we_low"] = rng.randrange(0, 40); case["we_high"] = case["we_low"] + rng.randrange(0, 60)
@@ -434,6 +483,10 @@ def main():
         e.w32(row + 0x1A8, case["mindam"]); e.w32(row + 0x1AC, case["maxdam"])
         e.mu.mem_write(row + 0x1DC, bytes((GAME_ETYPE[case["etype"]],)))
         e.w32(row + 0x138, 11); e.w32(row + 0x13C, 12); e.w32(row + 0x140, 13)
+        e.w32(row + 0x158, case["param5"])                        # Param5 (Hunger's -75)
+        e.w32(row + 0x148, case["par1"]); e.w32(row + 0x14C, case["par2"])   # Param1 / 2: FUN_004e6ca0's ln12
+        if descdam == 15:
+            e.mu.mem_write(row, SKILL_ROW_ID.to_bytes(2, "little"))   # its id: FUN_004e6ca0 finds the row by it
         e.mu.mem_write(record + 0xFE, bytes((case["sh_min"], case["sh_max"])))
 
     for descdam, trial in itertools.product(HANDLERS, range(4000)):
@@ -504,12 +557,13 @@ SKILL_RECORD, BASE_AR, SKILL_TOHIT, UNIT_TYPE, ATT_BLUE, ATT_RED, STATS_ACTIVE =
 
 def d2d_rating(descatt, case):
     """rules::attack_line's attack ratings: (rating, colour, second, colour2)."""
-    colour = 1 if case["ar_red"] else 3 if case["ar_blue"] else 0
+    progressive = case["stats"].get(0x145, 0) if case["finishing"] and descatt != 3 else 0   # a finisher's stat 325 (FUN_004e8ec0, FUN_004e9040)
+    colour = 1 if case["ar_red"] else 3 if case["ar_blue"] or progressive else 0
     potion = case["wielded"] and case["potion"]
 
     def rating(hand, mastery):
         base, own = (case[f"ar_base_{hand}"], case[f"own119_{hand}"]) if hand else (case["ar_base"], case["own119"])
-        return 0 if (case[f"potion_{hand}"] if hand else potion) else trunc_div(base * (mastery + own + case["tohit"]), 100) + base
+        return 0 if (case[f"potion_{hand}"] if hand else potion) else trunc_div(base * (mastery + own + case["tohit"] + progressive), 100) + base
 
     first = second = 0
     both = case["dual"] and all(case[f"hand_{hand}"] and case[f"usable_{hand}"] and not case[f"potion_{hand}"] for hand in "ab")
@@ -527,7 +581,7 @@ def d2d_rating(descatt, case):
         first = rating("b", case["ar_mastery_b"]) if both and case["other"] else 0
     elif descatt == 5:
         base = case["ar_base_bare"] if case["wielded"] else case["ar_base"]        # FUN_00622560 with the weapon's stats off
-        first = trunc_div(base * (case["own119"] + case["tohit"]), 100) + base    # stat 119 after they're back on
+        first = trunc_div(base * (case["own119"] + case["tohit"] + progressive), 100) + base    # stat 119 after they're back on
     return first, colour if first else 0, second, colour if second else 0
 
 
@@ -542,7 +596,9 @@ def main_rating(e, case, rng, hooks):
             ar_base=rng.randrange(-20, 900), ar_base_a=rng.randrange(-20, 900), ar_base_b=rng.randrange(-20, 900), ar_base_bare=rng.randrange(-20, 900),
             own119=rng.choice((0, 0, 20, 85, -10)), own119_a=rng.choice((0, 20, 85)), own119_b=rng.choice((0, 15, 60)),
             tohit=rng.choice((0, 15, 50, 120)), ar_mastery=rng.choice((0, 0, 30, 95)), ar_mastery_a=rng.choice((0, 20, 95)), ar_mastery_b=rng.choice((0, 40, 75)), ar_blue=rng.random() < 0.2, ar_red=rng.random() < 0.2,
-            potion=rng.random() < 0.15)
+            potion=rng.random() < 0.15, finishing=rng.random() < 0.5)
+        case["stats"][0x145] = rng.choice((0, 0, 30, 90))
+        e.mu.mem_write(row + 4, bytes((8 if case["finishing"] else 0,)))
         hooks["active"].clear()
         e.mu.mem_write(out, bytes(0x20))
         e.call(e.r32(AR_TABLE + 4 * descatt), row, 5, out, out + 4, out + 8, out + 12, ecx=unit, edx=node)
@@ -577,6 +633,9 @@ def d2d_weapon_sum(case):
     else:
         low, high = max(low, 1), max(high, 2)
     pct = case["calc1"] + stats.get(25, 0) + case["mastery"]
+    colour = 0
+    if case["finishing"] and case["charge_share"]:              # FUN_004e6ff0's share, a finisher's (flag +4 & 8)
+        pct += case["charge_share"]; colour = 3
     if case["wielded"]:
         if case["str_bonus"]:
             pct += trunc_div(stats.get(0, 0) * case["str_bonus"], 100)
@@ -588,7 +647,7 @@ def d2d_weapon_sum(case):
     normal = case["normal"] if case["wielded"] else 0
     low = trunc_div((stats.get(18, 0) + 100 + pct) * low, 100) + normal + case["calc2"]
     high = trunc_div((stats.get(17, 0) + 100 + pct) * high, 100) + normal + case["calc2"]
-    colour = 1 if case["red"] else 3 if case["blue"] else 0
+    colour = 1 if case["red"] else 3 if case["blue"] else colour
     return low, high, colour
 
 
@@ -610,6 +669,7 @@ def main_weapon_sum():
     e.hook(DEX_BONUS, lambda _e: case["dex_bonus"] & 0xFFFF, 1)
     e.hook(DAM_BLUE, lambda _e: int(case["blue"]), 1)
     e.hook(DAM_RED, lambda _e: int(case["red"]), 1)
+    e.hook(CHARGE_SHARE, lambda _e: case["charge_share"] & 0xFFFFFFFF, 0)
     rng = random.Random(1186)
     out = e.alloc(0x10)
     bad = 0
@@ -621,11 +681,13 @@ def main_weapon_sum():
             calc1=rng.choice((0, 0, 50, 180, -40)), calc2=rng.choice((0, 0, 3, 12)), mastery=rng.choice((0, 0, 30, 95)),
             str_bonus=rng.choice((0, 0, 50, 100)), dex_bonus=rng.choice((0, 0, 50, 75)), normal=rng.choice((0, 0, 4, 17)),
             blue=rng.random() < 0.2, red=rng.random() < 0.2,
+            finishing=rng.random() < 0.5, charge_share=rng.choice((0, 0, 100, 360, -50)),
             stats={21: rng.randrange(-3, 40), 22: rng.randrange(-3, 90), 23: rng.randrange(-3, 60), 24: rng.randrange(-3, 150),
                    25: rng.choice((0, 0, 30, 125, -95)), 0: rng.randrange(10, 300), 2: rng.randrange(10, 250),
                    17: rng.choice((0, 0, 50, 150)), 18: rng.choice((0, 0, 40, 99))})
         e.mu.mem_write(row, bytes(0x23C))
         e.mu.mem_write(row + 0x1A5, bytes((case["srcdam"],)))
+        e.mu.mem_write(row + 4, bytes((8 if case["finishing"] else 0,)))   # flag dword +4 bit 3: finishing
         e.mu.mem_write(out, bytes(0x10))
         e.call(WEAPON_SUM, out, out + 4, out + 8, case["calc2"], node, case["share"], 0, 0, ecx=unit, regs={"EAX": case["calc1"] & 0xFFFFFFFF})
         got = (signed(e.r32(out)), signed(e.r32(out + 4)), e.r32(out + 8))

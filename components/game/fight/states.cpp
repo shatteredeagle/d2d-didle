@@ -59,6 +59,9 @@ void end_state(const GameData& game_data, Monster& monster, Monster::SkillState&
     slot = {};
 }
 
+// A timed state on a monster: a curse state in its curse slot, any other in
+// its state's node (FUN_0056e970); and a state's end (fight/).
+
 // A timed state put on a monster (FUN_0056e970) in its state's node: the
 // same skill at the same level only runs longer, one at a higher level
 // stays (the put fails); else the one there comes off (end_state). Other
@@ -128,11 +131,16 @@ auto Fight::add_state(const d2d::rules::Skill& skill, int lvl, std::uint32_t unt
         actor->self_states.push_back({ skill.id, lvl, until });
     }
 
+// A state's States.txt group (+0x1e), 0 none (FUN_0056c740's test).
 auto Fight::state_group(const std::string& aurastate) const -> int {
         const auto info = game_data->states.find(aurastate);
         return info != game_data->states.end() ? info->second.group : 0;
     }
 
+// Werewolf / Werebear's shift back (do 116, FUN_005c6ec0): every state of
+// its aurastate's States.txt group on the player, its own too, comes off
+// (FUN_0056c740 with 1: the wolf, the bear, maul, feralrage, ...). False:
+// none was on (or the group is 0), so the state goes on instead.
 auto Fight::shift_back(const d2d::rules::Skill& skill) -> bool {
         const int group = state_group(skill.aurastate);
         return group != 0 && std::erase_if(actor->self_states, [&](const SelfState& state) {
@@ -152,6 +160,11 @@ auto Fight::self_state(const d2d::rules::Skill& skill, std::uint32_t now_ms) -> 
         add_state(skill, lvl, until);
     }
 
+// A self cast's state (FUN_005c9480 and kin): auralen frames — none
+// (Bone Armor, Cyclone Armor) lasts until its absorb is spent. Bone /
+// Cyclone Armor fill their pool (stat bonearmor, 256ths); Cloak of
+// Shadows (FUN_005d6630) blinds the monsters within aurarange
+// (auratargetstate cloaked) as long.
 auto Fight::start_state(const d2d::rules::Skill& skill, int lvl, std::uint32_t now_ms) -> void {
         const int len = calc(skill, skill.auralen, lvl);
         const std::uint32_t until = len > 0 ? now_ms + std::uint32_t(len) * 40 : ~0u;
@@ -174,6 +187,15 @@ auto Fight::state_of(std::string_view name) const -> const SelfState* {
         return nullptr;
     }
 
+// The player's buffs as the fight goes (their aura events, +0x84):
+// Frozen Armor freezes a melee attacker for calc1 frames (func 2),
+// Shiver Armor hits one with its cold (3), Chilling Armor answers a
+// ReturnFire missile with its bolt at the shooter (1); Bone / Cyclone
+// Armor absorb physical / elemental (22 / 25) and Energy Shield takes calc1 % of the damage
+// from mana at calc2 / 16 mana a point (24). Blaze leaves its fire
+// where the player walks; Thunder Storm strikes the monsters within
+// Param7 subtiles in turn, every perdelay frames.
+// Traced in skills.md "Aura event functions" and "Thunder Storm".
 auto Fight::absorb(Foe& foe, std::uint32_t now_ms) -> int {
         using namespace d2d::d2s;
         // The hit in 256ths, as game.exe's damage records hold it: the absorbs below take from it and what they
@@ -241,41 +263,16 @@ auto Fight::absorb(Foe& foe, std::uint32_t now_ms) -> int {
 
 auto Fight::buff_events(Foe& foe, std::uint32_t now_ms) -> void {
         // Frozen Armor (event 2, FUN_005cac50, damagedinmelee): a striker whose
-        // blow did damage gets a hit carrying only calc1 as its freeze length
-        // (record +0x34) through FUN_0057c6c0. The length is cut by the cold
-        // resist less the wearer's cold pierce (none through immunity; row 6
-        // of the table at 0x732980). FUN_0057b230: a special (MonStats boss,
-        // monster data +0x16 & 8: champions, uniques, superuniques) is chilled
-        // for it (FUN_0057af80: not at coldeffect 0, / MonsterColdDivisor when
-        // negative, at least a tick); any other is frozen only at a negative
-        // coldeffect, for length / MonsterFreezeDivisor, and not chilled.
-        // Shiver Armor (3, FUN_005cad40, attackedinmelee): its element
-        // (FUN_0056e0c0) on any.
-        // Not on state 0x36 (uninterruptable). The chill rolls shatter (state
-        // 0x6b) as a blow's does; a length / divisor of 0 is state 1 for no frame.
+        // blow did damage (frozen_armor_freeze). Shiver Armor (3, FUN_005cad40,
+        // attackedinmelee): its element (FUN_0056e0c0) on any.
         // The freeze's think at its end + 1 gives way to the thaw's (mon_think).
         for (const int striker : foe.melee_by) {
             const int found = this->monster_index(striker);
             if (found < 0 || !monsters[std::size_t(found)].alive()) continue;
             const auto monster_index = std::size_t(found);
-            if (const auto* frozen_armor = state_of("frozenarmor"); frozen_armor && std::ranges::contains(foe.damaged_by, striker) && monsters[monster_index].type >= 0 && !monsters[monster_index].uninterruptable()) {
+            if (const auto* frozen_armor = state_of("frozenarmor"); frozen_armor && std::ranges::contains(foe.damaged_by, striker)) {
                 const auto* skill = game_data->skills.get(frozen_armor->skill);
-                auto& struck = monsters[monster_index];
-                const auto& struck_type = game_data->monsters.types[std::size_t(struck.type)];
-                const auto difficulty = std::size_t(struck.difficulty);
-                const int cold_effect = struck_type.diff[difficulty].cold_effect;
-                int res = target_of(monster_index).res[4];
-                if (res < 100) res = std::max(res - pierce()[2], -100);
-                const int length = d2d::rules::resisted(calc(*skill, skill->calc[0], frozen_armor->level), res);
-                const bool special = struck_type.boss_column || (struck.boss != d2d::rules::Boss::none && struck.boss != d2d::rules::Boss::minion);
-                if (length > 0 && special && cold_effect != 0) {
-                    const int divisor = game_data->cold_divisor[difficulty];
-                    const int ticks = std::max(cold_effect < 0 && divisor != 0 ? length / divisor : length, 1);
-                    struck.chill_until = std::max(struck.chill_until, now_ms + std::uint32_t(ticks) * 40);
-                    struck.shatter = struck.seed.next() % 100 < 20 && !struck.npc.dead_col;
-                } else if (const int divisor = game_data->freeze_divisor[difficulty]; length > 0 && !special && cold_effect < 0 && divisor != 0 && length / divisor > 0) {
-                    freeze(struck, now_ms + std::uint32_t(length / divisor) * 40);
-                }
+                frozen_armor_freeze(monster_index, calc(*skill, skill->calc[0], frozen_armor->level), pierce()[2], now_ms);
             }
             if (const auto* shiver_armor = state_of("shiverarmor")) {
                 const auto* skill = game_data->skills.get(shiver_armor->skill);
@@ -312,16 +309,39 @@ auto Fight::monster_return_fire(std::size_t monster_index, const Missile& missil
     }
 
 auto Fight::merc_buff_events(Foe& foe, std::uint32_t now_ms) -> void {
+        // The same event 2 (FUN_005cac50) on the merc: it reads nothing of its wearer but its calc1 at the
+        // wearer's level (0x5cace6) and, through FUN_0057c6c0, the wearer's cold pierce (frozen_armor_freeze).
         const auto* skill = actor->merc_buff.skill >= 0 && now_ms < actor->merc_buff.until ? game_data->skills.get(actor->merc_buff.skill) : nullptr;
         if (!skill || skill->aurastate != "frozenarmor") return;
-        const int frames = std::max(d2d::rules::eval_calc(game_data->skills, skill->calc[0], merc_calc_env(), skill->id, actor->merc_buff.level), 1);
-        for (const int striker : foe.damaged_by) {                    // as the player's (buff_events): its strikers freeze
+        const int length = d2d::rules::eval_calc(game_data->skills, skill->calc[0], merc_calc_env(), skill->id, actor->merc_buff.level);
+        const int cold_pierce = int(merc_gear().sum[d2d::d2s::kPassiveColdPierce]);
+        for (const int striker : foe.damaged_by) {
             const int found = this->monster_index(striker);
-            if (found < 0 || !monsters[std::size_t(found)].alive() || monsters[std::size_t(found)].uninterruptable()) continue;   // state 0x36: FUN_0057b230's first test
-            const auto monster_index = std::size_t(found);
-            freeze(monsters[monster_index], now_ms + std::uint32_t(frames) * 40);
-            monsters[monster_index].chill_until = std::max(monsters[monster_index].chill_until, now_ms + std::uint32_t(frames) * 40);
+            if (found >= 0 && monsters[std::size_t(found)].alive()) frozen_armor_freeze(std::size_t(found), length, cold_pierce, now_ms);
         }
+    }
+
+// Frozen Armor's event (2, FUN_005cac50) on a striker whose blow on its wearer did damage: a hit record carrying
+// the length (calc1) as its freeze (+0x34) through FUN_0057c6c0, so FUN_0057b230's rule (rules::monster_freeze):
+// cut by the cold resist less the wearer's cold pierce; a special (MonStats boss, champions, uniques,
+// superuniques) is chilled for it instead (FUN_0057af80: not at coldeffect 0, / MonsterColdDivisor when negative,
+// at least a tick; shatter rolled as a blow's chill), any other frozen only at a negative coldeffect for the
+// length / MonsterFreezeDivisor. None on state 0x36 (FUN_0057b230's first test).
+auto Fight::frozen_armor_freeze(std::size_t monster_index, int length, int cold_pierce, std::uint32_t now_ms) -> void {
+        auto& struck = monsters[monster_index];
+        if (struck.type < 0 || struck.uninterruptable()) return;
+        const auto& struck_type = game_data->monsters.types[std::size_t(struck.type)];
+        const auto difficulty = std::size_t(struck.difficulty);
+        const int cold_effect = struck_type.diff[difficulty].cold_effect;
+        const bool special = struck_type.boss_column || (struck.boss != d2d::rules::Boss::none && struck.boss != d2d::rules::Boss::minion);
+        const auto frozen = d2d::rules::monster_freeze(length, target_of(monster_index), cold_pierce, special, cold_effect, game_data->freeze_divisor[difficulty]);
+        if (frozen.chill_ticks > 0 && cold_effect != 0) {
+            const int divisor = game_data->cold_divisor[difficulty];
+            const int ticks = std::max(cold_effect < 0 && divisor != 0 ? frozen.chill_ticks / divisor : frozen.chill_ticks, 1);
+            struck.chill_until = std::max(struck.chill_until, now_ms + std::uint32_t(ticks) * 40);
+            struck.shatter = struck.seed.next() % 100 < 20 && !struck.npc.dead_col;
+        }
+        stand(monster_index, frozen, now_ms);
     }
 
 auto Fight::buff_tick(std::uint32_t now_ms) -> void {
@@ -499,6 +519,7 @@ auto Fight::add_charges(const std::vector<Charge>& held, d2d::rules::Fighter& fi
         }
     }
 
+// The player's charges' progressive_tohit (stat 0x145, their aurastat 325s): Dragon Flight's to-hit % on top of its own.
 auto Fight::progressive_tohit() -> int {
         const auto env = calc_env();
         int total = 0;
@@ -508,6 +529,9 @@ auto Fight::progressive_tohit() -> int {
         return total;
     }
 
+// A row with no Skill: its own physical and element at level lvl with
+// their synergies (DmgSymPerCalc, EDmgSymPerCalc on `env`), the weapon
+// at its SrcDamage.
 auto Fight::row_damage(const GameData::MissileInfo& missile_info, int lvl, const d2d::rules::CalcEnv& env, int skill_id) const -> d2d::rules::MissileDamage {
         auto damage = d2d::rules::row_damage(missile_info.etype, missile_info.emin, missile_info.emax, missile_info.emin_lev, missile_info.emax_lev, missile_info.hitshift, missile_info.elen, missile_info.elen_lev, lvl);
         if (damage.etype >= 0 && lvl >= 1 && !missile_info.edmg_sym.empty()) {   // FUN_0064b100 / FUN_0064b1d0

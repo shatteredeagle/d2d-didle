@@ -102,6 +102,7 @@ enum class ServerStartFunction : int {
     kRabies = 57,
     kFireClaws = 58,               // FUN_005c7e00
     kImpInferno = 59,              // FUN_005d1280: the flames' end calc1 frames on (at least 1), state 0xc on
+    kCorpseCycler = 63,            // FUN_005d2a10: CorpseCycler / VineCycler, a corpse's recycler delay missile
 };
 
 // Skills.txt srvdofunc (and srvprgfunc1..3, which index the same table):
@@ -224,6 +225,7 @@ enum class ServerDoFunction : int {
     kImpInferno = 126,             // FUN_005d1350: a flame at the target every 3 frames till the start's end
     kCryHelp = 128,                // FUN_005d1800: the caster's group at the target for calc1 frames
     kImpTeleport = 129,            // FUN_005d1ab0: onto its mount, off it, else as MonTeleport
+    kVineAttack = 130,             // FUN_005d1cd0 -> FUN_005d1c30: calc1 plague vines from the target's spot
     kOverseerWhip = 131,           // FUN_005d1f70: bloodlust on the minion, or it turns suicide minion
     kImpFireMissile = 132,         // FUN_005d2090: srvmissilea + TransLvl at the target, once
     kImpregnate = 133,             // FUN_005d2250: state 0x6e on a monster; dead, its summon comes out
@@ -358,12 +360,14 @@ struct Skill {
     // castoverlay (+0x106) and ItemCastOverlay (+0x124, cast from an item): Overlay.txt names the
     // client's skill start (FUN_004c6140) plays once on its caster (rules::cast_overlay_starts).
     std::string cast_overlay, item_cast_overlay;
+    std::string prg_overlay;               // prgoverlay (+0x10c): cltstfunc 15's overlay on its start with state inferno off (Arctic Blast)
     int prgdam = 0;
     std::string seqtrans;                  // +0x12: the mode a sequence counts as (SC: FUN_006216e0 times it as a cast)
     int seqnum = 0;                        // +0x13: anim SQ's sequence (sequences.hpp)                        // +0x44: what a charge-up's charges add to the releasing hit
     std::array<ServerDoFunction, 3> prgfunc{};   // srvprgfunc1..3 (+0x30): srvdofunc slots run on release
     std::array<Calc, 3> prgcalc;           // prgcalc1..3 (+0x38..): by the charges held (FUN_005d3da0)
     bool prgstack = false;                 // a release runs srvprgfunc 1..n, not just n (FUN_005d5220)
+    bool finishing = false;                // Skills.txt finishing (flag dword +4 bit 3, 0x6165c7)
     std::string srvmissileb, srvmissilec;  // +0x4a / +0x4c: 2 / 3 charges' missile (FUN_005d3cf0)
     int page = 0;                          // SkillDesc SkillPage: 1..3 its class's tabs
     int list_row = 0;                      // SkillDesc ListRow: the picker row (0..4, general at 0)
@@ -373,6 +377,12 @@ struct Skill {
     std::string str_alt;                   // SkillDesc "str alt": the char panel's attack block name
     int descdam = 0, descatt = 0;          // SkillDesc: the char panel's damage / attack rating kind
     Calc ddam_calc1, ddam_calc2;           // SkillDesc "ddam calc1" (damage %) / "ddam calc2" (flat)
+    // SkillDesc p1..p3dmmin / dmmax / dmelem (+0x24 / +0x30 / +0x20): a charge-up's damage on the panel at
+    // 1..3 charges (FUN_004e7120), its element's colour (Skill::etype order, -1 none); `described`: a
+    // SkillDesc row is there (else FUN_004e7120 takes EMin / EMax).
+    std::array<Calc, 3> prg_dmg_min, prg_dmg_max;
+    std::array<int, 3> prg_dmg_elem{ -1, -1, -1 };
+    bool described = false;
     std::string str_long, str_short, str_mana;   // SkillDesc "str long" / "str short" / "str mana": the tooltips' texts
     std::array<std::string, 3> desc_missile;     // SkillDesc descmissile1..3 (+0x3c): the rows its tooltip shows (calcs' m1en..)
     // SkillDesc's tooltip lines as game.exe holds them (the record from
@@ -425,22 +435,18 @@ struct SkillTables {
 
 // ---- per-level values
 
-// The *Lev1..5 brackets (FUN_00644b70): Lev1 for each level 2..8, Lev2
-// 9..16, Lev3 17..22, Lev4 23..28, Lev5 from 29.
+// The *Lev1..5 brackets: Lev1 for each level 2..8, Lev2 9..16, Lev3 17..22, Lev4 23..28, Lev5 from 29.
 int level_bonus(const std::array<int, 5>& lev, int lvl);
 // ln (FUN_004e6ca0): a + b x (lvl - 1). dm (FUN_00645b20): a + (b - a) x
 // (110 x lvl / (lvl + 6)) / 100, at most b.
 inline int calc_ln(int base, int per_level, int lvl) { return lvl > 0 ? base + per_level * (lvl - 1) : 0; }
 int calc_dm(int base, int per_level, int lvl);
-// What a cast must have in mana, in 256ths (FUN_0056c160, the check):
-// (mana + lvlmana x (lvl - 1)) << manashift. No minmana floor here.
+// What a cast must have in mana, in 256ths: (mana + lvlmana x (lvl - 1)) << manashift.
 int mana_formula(const Skill& skill, int lvl);
-// The cost shown for a skill, and the most a payment takes: the formula, at
-// least minmana points (FUN_0056bfe0).
+// The cost shown for a skill, and the most a payment takes: the formula, at least minmana points.
 int mana_cost(const Skill& skill, int lvl);
-// What the payment takes off `mana` (FUN_0056bfe0): nothing for a row with
-// no mana and no lvlmana, nothing when the mana is short of mana_cost (the
-// cast has happened by then), else mana_cost.
+// What the payment takes off `mana`: nothing for a row with no mana and no lvlmana, nothing when the mana is
+// short of mana_cost (the cast has happened by then), else mana_cost.
 int mana_paid(const Skill& skill, int lvl, std::int64_t mana);
 
 // What calcs may ask of the unit using the skill.
@@ -460,18 +466,13 @@ struct CalcEnv {
 
 int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& env, int skill, int lvl, int depth = 0);
 
-// Elemental damage in 256ths (FUN_00644d50 / FUN_00644e40): (EMin + brackets)
-// << HitShift, plus EDmgSymPerCalc percent of that (MulDiv); with `mastery`
-// (the flag), plus the element's mastery % of the sum (FUN_00644c90: fire
-// 329, lightning 330, cold 331, poison 332; env.stat).
+// Elemental damage in 256ths.
 int elem_damage(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, bool max, int depth = 0,
                 bool mastery = false);
-// Elemental length in ticks (FUN_00644f20): ELen + ELevLen1..3 over levels
-// 2..8, 9..16, 17 up, plus ELenSymPerCalc percent.
+// Elemental length in ticks: ELen + ELevLen1..3 over levels 2..8, 9..16, 17 up, plus ELenSymPerCalc percent.
 int length_bonus(const std::array<int, 3>& lengths, int lvl);
 int elem_length(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth = 0);
-// The skill's own physical damage in 256ths (FUN_00647bc0 without the
-// weapon share): (MinDam + brackets) plus DmgSymPerCalc percent, << HitShift.
+// The skill's own physical damage in 256ths: (MinDam + brackets) plus DmgSymPerCalc percent, << HitShift.
 int skill_phys(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, bool max, int depth = 0);
 
 // What a skill's missile carries (FUN_0064b860, the missile's Skill set):
@@ -483,7 +484,7 @@ MissileDamage row_damage(int etype, int emin, int emax, const std::array<int, 5>
                          const std::array<int, 5>& emax_lev, int hitshift, int elen,
                          const std::array<int, 3>& elen_lev, int lvl);
 MissileDamage missile_damage(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
-// Attack rating bonus % (FUN_006449f0): ToHitCalc, else ToHit + LevToHit x (lvl - 1).
+// Attack rating bonus %: ToHitCalc, else ToHit + LevToHit x (lvl - 1).
 int skill_tohit(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth = 0);
 
 // An aura's next pulse (FUN_0056cda0 / FUN_0056ce70 arming unit event 8 /
@@ -562,8 +563,13 @@ int skill_tohit(const SkillTables& skill_tables, const Skill& skill, const CalcE
 //     throw mastery's to-hit, not the melee one; descatt 4 (FUN_004e95c0,
 //     Left Hand Throw): the other hand's alone, 0 without.
 //   damage, descdam 18 (FUN_004ec040, Royal Strike): 7's (FUN_004ea010).
-// ponytail: descdam 14..16, 23 (Druid / Assassin skills, LoD) show no line;
-// stat 325 (an Assassin's progressive to-hit) is left out.
+//   damage, descdam 14 (FUN_004eb940, Hunger): the weapon part (no ddam
+//     calcs) + Param5 % of each end (-75), then its elements.
+//   damage, descdam 23 (FUN_004eaf90, Rabies): 17's, no ddam calcs.
+//   damage, descdam 15 (FUN_004eba30, Dragon Talon / Flight): the kick at
+//     its % + ln12 %, + MinDam..MaxDam at ln12 %; 16 (FUN_004ebb50, Dragon
+//     Tail): the kick at its % + MinDam..MaxDam, x calc1 %, then the
+//     elements with the weapon's stats off (PanelUnit::kick).
 // The char panel's state colour bits (States.txt's flags, FUN_00618100:
 // bit n's states listed at data tables +0xcc + 4n, read by FUN_0063a130):
 // armblue 0x13 / armred 0x19, rfblue 0x14 / rfred 0x1a, rcblue 0x15 /
@@ -604,13 +610,18 @@ struct PanelUnit {
     Hand main_hand, off_hand;
     int base_kick = 0;           // the unit's own stat 137 (FUN_00625500, not its items'); none on a d2d player
     bool armed = true;           // a weapon wielded (FUN_0063bef0); without one FUN_004e86f0 adds the strength to the %
+    const Fighter* kick = nullptr;   // the unit with its hands' weapons' stats off (FUN_00627910): Dragon Tail's elements
+    // The charge-ups held (the listed states' stats 0x15e skill, 0x15f level, the row's first aurastat the
+    // charges): their share and adds (FUN_004e6ff0, FUN_004e7120).
+    int progressive_tohit = 0;   // stat 325 (0x145): the charge-ups' to-hit %, a finisher's rating takes it
+    struct Charged { int skill = 0, level = 0, count = 0; };
+    std::vector<Charged> charges;
 };
 AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl,
                        const Fighter& fighter, int mastery_tohit, std::uint8_t blue = 0, std::uint8_t red = 0,
                        int usable = 0, const PanelUnit& unit = {});
 
-// One operand (FUN_00646460, codes in skillcalc.txt order).
-// The missile operands (m1en.., 26..37, 43..48) go to env.desc_missile.
+// One operand.
 int calc_operand(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int code, int depth);
 
 // ---- passives
@@ -621,11 +632,8 @@ int calc_operand(const SkillTables& skill_tables, const Skill& skill, const Calc
 // changes (FUN_00646f20 walks every skill that has a passivestate).
 struct PassiveStat { int stat = -1, value = 0; std::string itype; };
 
-// Every skill with passive stats the player has a level in (env.level >
-// 0) but a summoner, its stats up to the first empty passivestat: the passives, and the
-// Paladin's auras — theirs sit in the passivestate while the aura is off
-// (the state at +0x80 holds FUN_00646d60 off) and in the aura's own state
-// while it's on (FUN_005cf3a0 fills it from +0x98), so they're always on.
+// Every skill with passive stats the player has a level in (env.level > 0) but a summoner, its stats up to the
+// first empty passivestat.
 std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env);
 
 // ---- a summon's stats (FUN_005c4470: every summoning skill runs it on its pet)
@@ -643,15 +651,10 @@ inline int summon_level(int clvl, int forced, int bonus) { return forced > 0 ? f
 struct SummonStats { std::map<int, int> passive, aura; };
 SummonStats summon_stats(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
 
-// Its max life in 256ths (0x5c4752..0x5c4821): the max with its passives in
-// (FUN_00625d10) and calc1 % (`pct`) of it, set as stats 7 and 6; the percent
-// is MulDiv (FUN_00483360) inlined, so its 32-bit product wraps as rules::mul_div
-// says (bugs.md 123), and so does the sum.
+// Its max life in 256ths.
 int summon_life(int max_fine, int pct);
 
-// Its skills (FUN_0056deb0): sumskill k at sumsk calc k, the ones at level 1
-// or more, in order, as (skill id, level). A name is looked up as written,
-// then ignoring case.
+// Its skills: sumskill k at sumsk calc k, the ones at level 1 or more, in order, as (skill id, level).
 std::vector<std::pair<int, int>> summon_skill_levels(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
 
 // Summon Resist on a raised skeleton or mage or a golem (FUN_005c40d0, after
@@ -669,9 +672,8 @@ int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& 
 
 // ---- Whirlwind
 
-// Frames between Whirlwind's hits (FUN_005d9320) by the weapon's attack
-// length in frames (FUN_0062a710): under 12 → 4, 15 → 6, 18 → 8, 20 → 10,
-// 23 → 12, then 14, and 16 past 25; 10 bare-handed.
+// Frames between Whirlwind's hits by the weapon's attack length in frames: under 12 → 4, 15 → 6, 18 → 8, 20 →
+// 10, 23 → 12, then 14, and 16 past 25; 10 bare-handed.
 int whirlwind_gap(int attack_frames);
 
 // ---- charge-ups (Assassin martial arts)
@@ -698,18 +700,10 @@ ChargeBonus charge_bonus(const SkillTables& skill_tables, const Skill& skill, co
 
 // ---- a character's skill levels
 
-// Item bonuses to one skill (FUN_00644180, a player's), over the item
-// properties the character wears (ItemStatCost ids): 127 +all skills (any
-// skill it has, its class's or not); for its own class's 83 +class skills
-// (param = class), 188 +skill tab (param = class x 8 + tab, tab = SkillDesc
-// page - 1) and 97 oskill at most 3, another class's 97 in full; 126
-// +elemental skills (param = game.exe's EType: 1 fire, 2 lightning, 3
-// magic, 4 cold, 5 poison) and 107 +single skill (param = skill id).
+// Item bonuses to one skill, over the item properties the character wears (ItemStatCost ids).
 int item_skill_bonus(const Skill& skill, int cls, std::span<const d2d::d2s::ItemProp> props);
 
-// Whether worn items give the character a skill it has no points in
-// (FUN_0055b800, ItemMode.cpp: stat 97 for any skill, 107 for its own
-// class's adds the skill at 0 points).
+// Whether worn items give the character a skill it has no points in.
 bool item_grants_skill(const Skill& skill, int cls, std::span<const d2d::d2s::ItemProp> props);
 
 // A monster's random curse (FUN_005ce2b0, do MonCurseCast): seed % 5 picks
