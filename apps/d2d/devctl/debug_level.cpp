@@ -268,6 +268,57 @@ void DebugVerbs::add_level() {
                                    i < session.npc_states.size() && !session.npc_states[i].mode.empty() ? session.npc_states[i].mode : std::string_view(npc.mode));
         return out + "ok\n";
     });
+    // `object add <class> [x y]` / `object state <index> <mode> [hidden|shown]` (--lab-verbs, writers): put an objects.txt class on the
+    // level in its default state (World's add_object, as a quest does for the last portal) beside the player or at the cell, and set its
+    // mode; the player then operates it with `cmd interact <index>` as in play (stands, chests, levers). Added for the step proving
+    // grounds (the Malus stand, object 108, ...). Reply `ok index=<i> class=<c> x y operate_fn mode name`.
+    add("object", [this](const Args& args) -> Reply {
+        if (args.size() < 4 || !session.level || !session.world.game_data || !session.world.game_data->builder) return std::nullopt;
+        auto& level = const_cast<d2d::game::Level&>(*session.level);
+        const auto describe = [&](std::size_t i) {
+            const auto& npc = level.npcs[i];
+            const std::string_view mode = i < session.npc_states.size() && !session.npc_states[i].mode.empty() ? session.npc_states[i].mode : std::string_view(npc.mode);
+            return std::format("ok index={} class={} x={:.1f} y={:.1f} operate_fn={} mode={} hidden={} name={}\n", i, npc.object_id, npc.x, npc.y, npc.operate_fn, mode,
+                               i < session.npc_states.size() && session.npc_states[i].hidden ? 1 : 0, npc.name);
+        };
+        if (args[2] == "add") {
+            const int object_class = std::atoi(args[3].c_str());
+            if (object_class <= 0) return std::string("err object add <objects.txt class> [x y]\n");
+            float at_x = session.hero.player.x + 1.5f, at_y = session.hero.player.y;
+            if (args.size() >= 6) { at_x = std::strtof(args[4].c_str(), nullptr); at_y = std::strtof(args[5].c_str(), nullptr); }
+            const auto [spot_x, spot_y] = level.nearest_free(at_x, at_y);
+            auto& builder = *session.world.game_data->builder;
+            auto rgn = d2d::rules::Rng{ session.world.fight.rng.next() };
+            const auto before = level.npcs.size();
+            d2d::game::add_object(*session.world.game_data, builder.objects, builder.obj_row, level, object_class, int(std::floor(spot_x * 5)), int(std::floor(spot_y * 5)), rgn);
+            if (level.npcs.size() == before) return std::string("err no such object class (objects.txt Id with a Token)\n");
+            session.npc_states.resize(before);
+            const auto fresh = d2d::game::npc_start(level);
+            session.npc_states.insert(session.npc_states.end(), fresh.begin() + std::ptrdiff_t(before), fresh.end());
+            d2d::game::stamp_footprint(level, level.npcs.back());
+            return describe(before);
+        }
+        if (args[2] == "state" && args.size() >= 5) {
+            const std::size_t index = std::size_t(std::atoi(args[3].c_str()));
+            static constexpr std::string_view kModes[] = { "NU", "OP", "ON", "S1", "S2", "S3", "S4", "S5" };
+            const auto mode = std::ranges::find(kModes, args[4]);
+            if (index >= level.npcs.size() || level.npcs[index].root != "objects" || index >= session.npc_states.size()) return std::string("err no such object\n");
+            if (mode == std::end(kModes)) return std::string("err mode NU|OP|ON|S1..S5\n");
+            auto& npc = level.npcs[index];
+            auto& state = session.npc_states[index];
+            d2d::game::set_footprint(level, npc, false);
+            state.mode = *mode;
+            npc.mode = std::string(*mode);
+            d2d::game::set_footprint(level, npc, npc.collision >> d2d::game::mode_index(*mode) & 1);
+            for (std::size_t next = 5; next < args.size(); ++next) {
+                if (args[next] == "hidden") state.hidden = true;
+                else if (args[next] == "shown") state.hidden = false;
+                else return std::string("err unknown token ") + args[next] + "\n";
+            }
+            return describe(index);
+        }
+        return std::nullopt;
+    });
     // `objectlist`: EVERY object row of the level incl. hidden and non-operable ones (the plain `objects` lists the operable only):
     // `<index>\t<class (objects.txt id)>\t<x>\t<y>\t<operate_fn>\t<mode>\t<hidden 0|1>\t<locked 0|1>\t<name>`; then preset rooms not laid yet as `room\t<def>\t<x>\t<y>`.
     // Added for the Maggot Lair 3 shaft chest (class 356, operate_fn 41) of the quest drill matrix note 28.

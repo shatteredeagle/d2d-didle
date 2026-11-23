@@ -72,6 +72,8 @@ private:
     void add_level();
     void add_net();
     Reply give_carried(const Args& args);   // debug_lab.cpp: `give <code> pack|belt [box] [q<n>] [unid]`
+    Reply spawn_super(const Args& args);   // debug_lab.cpp: spawn super NAME [group]
+    int find_superunique(const std::string& wanted) const;   // debug_lab.cpp: SuperUniques row by name or index, -1 none
     Reply quest_record(const Args& args);   // debug_lab.cpp: `quest list|set|bit|join` (the `quest` verb of debug_fight.cpp hands these over)
 
     std::map<std::string, Verb, std::less<>> verbs_;

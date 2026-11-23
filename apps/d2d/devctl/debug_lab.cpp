@@ -102,11 +102,12 @@ void DebugVerbs::add_lab() {
             { "kill", "kill [<keep>] [spare <MonStats id>] [within <cells>]: kill the level's monsters" },
             { "mana", "mana full: mana := max mana (offline --no-save only)" },
             { "merc", "merc hire <type> [level 1..98]|level <1..98>|heal|kill|revive|hurt <damage>: the merc (no gold)" },
+            { "object", "object add <objects.txt class> [x y]: a level object in its default state (beside the player) | object state <index> <NU|OP|ON|S1..S5> [hidden|shown]: its mode; operate it with cmd interact <index>" },
             { "mon", "mon set <monster id> [life <n>] [frac <0..255>] [maxlife <n>] [dmg <lo> <hi>] [res <phys|magic|fire|light|cold|poison> <-100..100>]: one live monster (offline --no-save only)" },
             { "missiles", "missiles: one row per live missile: unit, id, x, y, dx, dy (unit vector), speed (cells/s), owner type, owner unit, ttl ticks, friendly, name" },
             { "pin", "pin on [radius 3..8 subtiles]|off|status: wall the player into a pocket (collision ring), or take it down" },
             { "quest", "quest <q> [show|reset]: done (bit 0) | quest list: nonzero records | quest words: all 48 live words of the three difficulties | quest set <q> <flags 0..0xffff> | quest bit <q> <0..15> on|off | quest join: re-run the act's join" },
-            { "spawn", "spawn <MonStats id|row> [n 1..20] [near] [champion|unique [mod ids]]: monsters round the player (field level)" },
+            { "spawn", "spawn <MonStats id|row> [n 1..20] [near] [champion|unique [mod ids]]: monsters round the player (field level) | spawn super <name|index> [group]: a named superunique with its own mods and treasure class (SuperUniques.txt; index = its row without Expansion)" },
             { "states", "states: the player buffs and cursed monsters | states set <skill> [level] | states clear <skill>|all: the player self states (offline --no-save only)" },
             { "stat", "stat <0..15> <value>: a character stat (14 purse, 15 stash)" },
             { "unequip", "unequip <slot|belt>: take what is worn there off" },
@@ -242,6 +243,7 @@ void DebugVerbs::add_lab() {
         if (args.size() < 3 || !scene) return std::nullopt;
         auto& world = session.world;
         const auto& monster_types = scene->monsters.types;
+        if (args[2] == "super" || args[2] == "superunique") return spawn_super(args);   // `spawn super <name|index> [group]`: a NAMED superunique (SuperUniques.txt)
         int row = -1;
         const bool numeric = !args[2].empty() && std::ranges::all_of(args[2], [](unsigned char c) { return std::isdigit(c); });
         if (numeric) row = std::atoi(args[2].c_str());
@@ -251,7 +253,10 @@ void DebugVerbs::add_lab() {
             for (std::size_t i = 0; i < monster_types.size() && i < scene->mon_npc.size(); ++i)
                 if (lower(std::string(monster_types[i].id)) == wanted || lower(std::string(scene->mon_npc[i].name)) == wanted) { row = int(i); break; }
         }
-        if (row < 0 || std::size_t(row) >= monster_types.size() || std::size_t(row) >= scene->mon_npc.size() || monster_types[std::size_t(row)].id.empty()) return std::string("err no such monster (a MonStats Id like zombie1, or its row)\n");
+        if (row < 0 || std::size_t(row) >= monster_types.size() || std::size_t(row) >= scene->mon_npc.size() || monster_types[std::size_t(row)].id.empty()) {
+            if (!numeric && find_superunique(args[2]) >= 0) return spawn_super({ args[0], args[1], "super", args[2] });   // countess, fangskin, shenk ...
+            return std::string("err no such monster (a MonStats Id like zombie1, or its row; `spawn super <name>` for a superunique)\n");
+        }
         int count = 1;
         std::size_t next = 3;
         if (args.size() > next && !args[next].empty() && std::ranges::all_of(args[next], [](unsigned char c) { return std::isdigit(c); })) count = std::atoi(args[next++].c_str());
@@ -287,6 +292,78 @@ void DebugVerbs::add_lab() {
         const auto removed = std::erase_if(session.hero.character.items, [&](const auto& item) { return item.location == d2d::d2s::item_location::kEquipped && item.slot == slot; });
         return removed ? std::string("ok\n") : std::string("err nothing worn there\n");
     });
+}
+
+// SuperUniques.txt row (index into GameData::superuniques) by a number or a name: the display name or its string key with
+// "the " and blanks dropped, case folded; the name alone ("countess") or any prefix of it ("fangs") when it is unique. -1 none.
+int DebugVerbs::find_superunique(const std::string& wanted_text) const {
+    const auto* game_data = session.world.game_data.get();
+    if (!game_data) return -1;
+    const auto& rows = game_data->superuniques;
+    if (!wanted_text.empty() && std::ranges::all_of(wanted_text, [](unsigned char c) { return std::isdigit(c); })) {
+        const auto index = std::size_t(std::atoi(wanted_text.c_str()));
+        return index < rows.size() ? int(index) : -1;
+    }
+    const auto fold = [](std::string text) {
+        std::string out;
+        for (const unsigned char c : text) if (std::isalnum(c)) out += char(std::tolower(c));
+        if (out.rfind("the", 0) == 0 && out.size() > 3) out.erase(0, 3);
+        return out;
+    };
+    const auto wanted = fold(wanted_text);
+    if (wanted.empty()) return -1;
+    int prefix = -1, prefixes = 0;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto name = fold(rows[i].name);
+        if (name == wanted) return int(i);
+        if (name.rfind(wanted, 0) == 0) { prefix = int(i); ++prefixes; }
+    }
+    return prefixes == 1 ? prefix : -1;
+}
+
+// `spawn super <name|index> [group]`: the superunique of SuperUniques.txt as the level's own placement makes it
+// (make_boss Boss::superunique: its Mod1..3, Utrans colour, TC / TC(N) / TC(H) by `Monster::super` in loot.hpp), 3 cells from the
+// player; `group` adds its minions the way World::seal_boss does (MinGrp..MaxGrp).
+DebugVerbs::Reply DebugVerbs::spawn_super(const Args& args) {
+    if (args.size() < 4 || !scene) return std::nullopt;
+    auto& world = session.world;
+    const auto* game_data = world.game_data.get();
+    const int index = find_superunique(args[3]);
+    if (!game_data || index < 0) return std::string("err no such superunique (a SuperUniques.txt name like countess, or its index)\n");
+    bool group = false;
+    for (std::size_t next = 4; next < args.size(); ++next) {
+        if (args[next] == "group") group = true;
+        else if (args[next] != "near") return std::string("err unknown token ") + args[next] + "\n";
+    }
+    auto& fight = world.fight;
+    if (!session.level || fight.mon_level != session.level) return std::string("err no monster level here (the field only, not town)\n");
+    const auto& row = game_data->superuniques[std::size_t(index)];
+    if (row.type < 0) return std::string("err that superunique has no MonStats class\n");
+    const int difficulty = session.hero.character.header.active_difficulty();
+    const int players = int(world.players.size());
+    const auto [spot_x, spot_y] = session.level->nearest_free(session.hero.player.x + 3.f, session.hero.player.y);
+    auto boss = make_monster(*game_data, row.type, spot_x, spot_y, fight.rng, difficulty, false, players, session.level->id);
+    make_boss(*game_data, boss, d2d::rules::Boss::superunique, row.mods, index, 0, difficulty, fight.rng, players);
+    boss.aware = true;
+    const int leader = fight.add_monster(std::move(boss));   // its index: a minion's Monster::leader
+    const int leader_id = fight.monsters[std::size_t(leader)].id;
+    int minions = 0;
+    if (group) {
+        const auto& type_info = game_data->monsters.types[std::size_t(row.type)];
+        const int minion_type = type_info.minion[0] >= 0 ? type_info.minion[0] : row.type;
+        minions = row.min_grp + int(fight.rng.next() % std::uint32_t(std::max(row.max_grp - row.min_grp + 1, 1)));
+        for (int i = 0; i < minions; ++i) {
+            const auto [minion_x, minion_y] = session.level->nearest_free(spot_x + float(i % 3 - 1) * 0.6f, spot_y + float(i / 3 - 1) * 0.6f);
+            auto follower = make_monster(*game_data, minion_type, minion_x, minion_y, fight.rng, difficulty, false, players, session.level->id);
+            make_boss(*game_data, follower, d2d::rules::Boss::minion, row.mods, -1, 0, difficulty, fight.rng, players);
+            follower.aware = true;
+            follower.leader = leader;
+            fight.add_monster(std::move(follower));
+        }
+    }
+    const auto& boss_made = fight.monsters[std::size_t(leader)];
+    return std::format("ok spawned=1 ids=#{} {} super={} tc={} hp={} lvl={} minions={}\n", leader_id, boss_made.npc.name, index,
+                       row.treasure_classes[std::size_t(std::clamp(difficulty, 0, 2))], boss_made.hit_points, boss_made.stats.level, minions);
 }
 
 // `quest list|set|bit|join` (the `quest <q>` verb of debug_fight.cpp hands these over): the quest records of the active
