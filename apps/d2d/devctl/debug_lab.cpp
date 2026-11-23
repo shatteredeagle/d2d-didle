@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // devctl `debug` sub-verbs of the lab patch set (the d.idle fork's only):
 // level layout reads for the navigation tests, and the test cheats of the drills
-// (act, belt, durability, help, hit, merc hire|kill|revive|hurt, pin, quest list|set|bit|join, spawn,
+// (act, belt, durability, help, hit, merc hire|level|heal|kill|revive|hurt, pin, quest list|words|set|bit|join, spawn,
 // unequip, give <code> pack|belt [q<n>] [unid]). In name order.
 #include "debug.hpp"
 
@@ -37,6 +37,14 @@ struct Pin {
     const Level* level = nullptr;
     std::vector<std::pair<std::size_t, std::uint16_t>> cells;   // Level::walk index, its value before
 };
+
+// The experience of merc level `level` of hireling `type` (rules.cpp merc_stats inverts exactly this: (level + 1) * ExpPerLvl * level^2).
+std::optional<std::uint32_t> merc_exp_for(const d2d::game::World& world, int type, int level) {
+    if (level < 1 || level > 98) return std::nullopt;
+    for (const auto& row : world.game_data->rules.hirelings)
+        if (row.version == 100 && row.id == type) return std::uint32_t(std::max<long long>(0, (long long)(level + 1) * row.exp_per_level * level * level));
+    return std::nullopt;
+}
 
 }  // namespace
 
@@ -93,11 +101,11 @@ void DebugVerbs::add_lab() {
             { "hit", "hit <damage>: one monster blow on the player (life, wear, death, get-hit)" },
             { "kill", "kill [<keep>] [spare <MonStats id>] [within <cells>]: kill the level's monsters" },
             { "mana", "mana full: mana := max mana (offline --no-save only)" },
-            { "merc", "merc hire <type>|kill|revive|hurt <damage>: the merc (no gold)" },
+            { "merc", "merc hire <type> [level 1..98]|level <1..98>|heal|kill|revive|hurt <damage>: the merc (no gold)" },
             { "mon", "mon set <monster id> [life <n>] [frac <0..255>] [maxlife <n>] [dmg <lo> <hi>] [res <phys|magic|fire|light|cold|poison> <-100..100>]: one live monster (offline --no-save only)" },
             { "missiles", "missiles: one row per live missile: unit, id, x, y, dx, dy (unit vector), speed (cells/s), owner type, owner unit, ttl ticks, friendly, name" },
             { "pin", "pin on [radius 3..8 subtiles]|off|status: wall the player into a pocket (collision ring), or take it down" },
-            { "quest", "quest <q> [show|reset]: done (bit 0) | quest list: nonzero records | quest set <q> <flags 0..0xffff> | quest bit <q> <0..15> on|off | quest join: re-run the act's join" },
+            { "quest", "quest <q> [show|reset]: done (bit 0) | quest list: nonzero records | quest words: all 48 live words of the three difficulties | quest set <q> <flags 0..0xffff> | quest bit <q> <0..15> on|off | quest join: re-run the act's join" },
             { "spawn", "spawn <MonStats id|row> [n 1..20] [near] [champion|unique [mod ids]]: monsters round the player (field level)" },
             { "states", "states: the player buffs and cursed monsters | states set <skill> [level] | states clear <skill>|all: the player self states (offline --no-save only)" },
             { "stat", "stat <0..15> <value>: a character stat (14 purse, 15 stash)" },
@@ -144,11 +152,30 @@ void DebugVerbs::add_lab() {
             header.merc_type = std::uint16_t(type);
             header.merc_name = 0;
             header.merc_exp = 0;
+            if (args.size() >= 5) {   // `merc hire <type> <level>`: experience of that level (labverbs: a realistic merc for a drill)
+                const auto exp = merc_exp_for(world, type, std::atoi(args[4].c_str()));
+                if (!exp) return std::string("err level 1..98\n");
+                header.merc_exp = *exp;
+            }
             header.merc_seed = std::max<std::uint32_t>(std::uint32_t(world.rng(0x7fffffff)), 1);
             header.merc_dead = false;
             world.act_as(world.lead());
             world.spawn_merc();
             return std::format("ok present={}\n", world.fight.actor->merc ? 1 : 0);
+        }
+        if (args[2] == "level" || args[2] == "heal") {   // `merc level <n>` sets the experience of level n; `merc heal` full life; both stand the merc up again beside the player (World::spawn_merc), a dead one stays dead (merc revive)
+            if (!header.merc_seed) return std::string("err no merc\n");
+            if (args[2] == "level") {
+                if (args.size() < 4) return std::nullopt;
+                const auto exp = merc_exp_for(world, header.merc_type, std::atoi(args[3].c_str()));
+                if (!exp) return std::string("err level 1..98\n");
+                header.merc_exp = *exp;
+            }
+            world.act_as(world.lead());
+            if (!header.merc_dead) world.spawn_merc();
+            else world.fight.merc_level_stats();
+            const auto& merc = world.fight.actor->merc;
+            return std::format("ok level={} life={} dead={}\n", world.fight.actor->merc_st.level, merc ? merc->hit_points : -1, header.merc_dead ? 1 : 0);
         }
         if (args[2] == "kill") {
             world.act_as(world.lead());
@@ -294,6 +321,16 @@ DebugVerbs::Reply DebugVerbs::quest_record(const Args& args) {
             out += std::format("{}\t{:#06x}\tact{}\tbits={}\n", quest, word(quest), act_of(quest), set_bits);
         }
         return out + "ok\n";
+    }
+    if (args[2] == "words") {   // `quest words`: LIVE header words, all 48 of each difficulty (zeros too), one line each: `<diff>\t<w0> ... <w47>` (decimal); what `dump quests` carries as JSON
+        const auto& header = session.hero.character.header;
+        std::string out;
+        for (std::size_t diff = 0; diff < 3; ++diff) {
+            out += std::format("{}\t", diff);
+            for (std::size_t w = 0; w < 48; ++w) out += std::format("{}{}", w ? " " : "", unsigned(header.quests[diff][2 * w]) | unsigned(header.quests[diff][2 * w + 1]) << 8);
+            out += '\n';
+        }
+        return out + std::format("ok active={}\n", header.active_difficulty());
     }
     if (!session.level) return std::nullopt;
     if (args[2] == "join") {

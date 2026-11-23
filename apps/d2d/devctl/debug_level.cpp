@@ -268,6 +268,23 @@ void DebugVerbs::add_level() {
                                    i < session.npc_states.size() && !session.npc_states[i].mode.empty() ? session.npc_states[i].mode : std::string_view(npc.mode));
         return out + "ok\n";
     });
+    // `objectlist`: EVERY object row of the level incl. hidden and non-operable ones (the plain `objects` lists the operable only):
+    // `<index>\t<class (objects.txt id)>\t<x>\t<y>\t<operate_fn>\t<mode>\t<hidden 0|1>\t<locked 0|1>\t<name>`; then preset rooms not laid yet as `room\t<def>\t<x>\t<y>`.
+    // Added for the Maggot Lair 3 shaft chest (class 356, operate_fn 41) of the quest drill matrix note 28.
+    add("objectlist", [this](const Args& /*args*/) -> Reply {
+        if (!session.level) return std::nullopt;
+        std::string out;
+        for (std::size_t i = 0; i < session.level->npcs.size(); ++i) {
+            const auto& npc = session.level->npcs[i];
+            if (npc.root != "objects") continue;
+            const bool hidden = i < session.npc_states.size() && session.npc_states[i].hidden;
+            const std::string_view mode = i < session.npc_states.size() && !session.npc_states[i].mode.empty() ? std::string_view(session.npc_states[i].mode) : std::string_view(npc.mode);
+            out += std::format("{}\t{}\t{:.1f}\t{:.1f}\t{}\t{}\t{}\t{}\t{}\n", i, npc.object_id, npc.x, npc.y, npc.operate_fn, mode, hidden ? 1 : 0, npc.locked ? 1 : 0, npc.name);
+        }
+        for (const auto& room : session.level->rooms)
+            if (room.kind == 2) out += std::format("room\t{}\t{}\t{}\n", room.def, room.x + room.width / 2, room.y + room.height / 2);
+        return out + "ok\n";
+    });
     add("operate", [this](const Args& args) -> Reply {   // operate shrine / chest i where it stands
         if (args.size() < 3 || !session.level) return std::nullopt;
         const int npc_index = std::atoi(args[2].c_str());
@@ -436,11 +453,28 @@ void DebugVerbs::add_level() {
         }
         return out + "]}\nok\n";
     });
-    add("wp", [this](const Args& args) -> Reply {   // activate waypoint index n, `all`, or `level <id>` (the waypoint of that Levels.txt id)
+    add("wp", [this](const Args& args) -> Reply {   // activate waypoint index n, `all`, or `level <id>`; `list` reads the live bits (the waypoint of that Levels.txt id)
         if (args.size() < 3) return std::nullopt;
         if (args[2] == "all") {
             for (int index = 0; index < 39; ++index) session.world.set_waypoint(index);
             return std::string("ok 39\n");
+        }
+        if (args[2] == "list") {   // `wp list`: the LIVE waypoint bits (not the save's): `<index>\t<Levels.txt id or -1>\t<0|1>` for the active difficulty, then `ok mask=<d0>,<d1>,<d2> active=<d>` (bit i = waypoint index i)
+            const auto& header = session.hero.character.header;
+            const int diff = header.active_difficulty();
+            std::string out;
+            for (int index = 0; index < 39; ++index) {
+                int level_id = -1;
+                if (scene) for (const auto& act : scene->waypoint_levels) for (const auto& row : act) if (row.waypoint == index) level_id = row.level;
+                out += std::format("{}\t{}\t{}\n", index, level_id, header.waypoint(diff, index) ? 1 : 0);
+            }
+            std::string masks;
+            for (int d = 0; d < 3; ++d) {
+                std::uint64_t mask = 0;
+                for (int b = 0; b < 40; ++b) if (header.waypoint(d, b)) mask |= std::uint64_t(1) << b;
+                masks += std::format("{}{}", d ? "," : "", mask);
+            }
+            return out + std::format("ok mask={} active={}\n", masks, diff);
         }
         if (args[2] == "level") {
             if (!scene) return std::string("err no scene\n");

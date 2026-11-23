@@ -60,13 +60,14 @@ bool DebugVerbs::read_only(const Args& args) {
     static constexpr std::string_view kRead[] = {
         "players", "level", "warps", "warptriggers", "portals", "presets", "objects", "levelmap", "levelmonsters", "corpses", "layout", "nearby", "grid", "blocked",
         "attack", "passives", "itemat", "missiles", "help", "tomb", "unbuilt", "pets", "critters", "net", "roster",
-        "laid", "light", "walls", "tiles",
+        "laid", "light", "walls", "tiles", "objectlist",
     };
     const std::string& sub = args[1];
     for (const auto name : kRead) if (sub == name) return true;
     if (sub == "minions" || sub == "skillstate" || sub == "combatlog") return true;   // gated by --read-combat in run()
     if (sub == "states") return args.size() == 2;                                  // `states set|clear` write
-    if (sub == "quest") return (args.size() >= 3 && args[2] == "list") || (args.size() >= 4 && args[3] == "show");
+    if (sub == "quest") return (args.size() >= 3 && (args[2] == "list" || args[2] == "words")) || (args.size() >= 4 && args[3] == "show");
+    if (sub == "wp") return args.size() >= 3 && args[2] == "list";                 // `wp <n>|all|level` write
     return false;
 }
 
@@ -81,7 +82,7 @@ std::string DebugVerbs::run(const Args& args) const {
             if (auto reply = verb->second(args)) return *std::move(reply);
         }
     }
-    return "err debug wp <index|all|level <id>>|collision|automap|portals|objects|net|statpts <n>|skillpts <n>|wear|unid|level|blocked <x> <y>|warp <x> <y>|act <1-5>|help|hit <dmg>|merc hire <type>|kill|revive|hurt <dmg>|pin on|off|cast <skill> <x> <y>|unit <id>|near|mana full|mon set <id> life|frac|maxlife|dmg|res ...|states set|clear <skill>|spawn <monster> [n] [champion|unique]|quest list|set|bit|join|durability <slot|all> <v>|belt clear|unequip <slot|belt>|give <code> pack|belt|stat <id> <v>|quest <q>|skill left|right <id>|points <id> <n>\n";
+    return "err debug wp <index|all|level <id>|list>|objectlist|collision|automap|portals|objects|net|statpts <n>|skillpts <n>|wear|unid|level|blocked <x> <y>|warp <x> <y>|act <1-5>|help|hit <dmg>|merc hire <type> [level]|level <n>|heal|kill|revive|hurt <dmg>|pin on|off|cast <skill> <x> <y>|unit <id>|near|mana full|mon set <id> life|frac|maxlife|dmg|res ...|states set|clear <skill>|spawn <monster> [n] [champion|unique]|quest list|words|set|bit|join|durability <slot|all> <v>|belt clear|unequip <slot|belt>|give <code> pack|belt|stat <id> <v>|quest <q>|skill left|right <id>|points <id> <n>\n";
 }
 
 }  // namespace d2d::client
