@@ -297,7 +297,7 @@ void DebugVerbs::add_lab() {
 // SuperUniques.txt row (index into GameData::superuniques) by a number or a name: the display name or its string key with
 // "the " and blanks dropped, case folded; the name alone ("countess") or any prefix of it ("fangs") when it is unique. -1 none.
 int DebugVerbs::find_superunique(const std::string& wanted_text) const {
-    const auto* game_data = session.world.game_data.get();
+    const auto* game_data = session.world.game_data;
     if (!game_data) return -1;
     const auto& rows = game_data->superuniques;
     if (!wanted_text.empty() && std::ranges::all_of(wanted_text, [](unsigned char c) { return std::isdigit(c); })) {
@@ -327,7 +327,7 @@ int DebugVerbs::find_superunique(const std::string& wanted_text) const {
 DebugVerbs::Reply DebugVerbs::spawn_super(const Args& args) {
     if (args.size() < 4 || !scene) return std::nullopt;
     auto& world = session.world;
-    const auto* game_data = world.game_data.get();
+    const auto* game_data = world.game_data;
     const int index = find_superunique(args[3]);
     if (!game_data || index < 0) return std::string("err no such superunique (a SuperUniques.txt name like countess, or its index)\n");
     bool group = false;
@@ -342,8 +342,8 @@ DebugVerbs::Reply DebugVerbs::spawn_super(const Args& args) {
     const int difficulty = session.hero.character.header.active_difficulty();
     const int players = int(world.players.size());
     const auto [spot_x, spot_y] = session.level->nearest_free(session.hero.player.x + 3.f, session.hero.player.y);
-    auto boss = make_monster(*game_data, row.type, spot_x, spot_y, fight.rng, difficulty, false, players, session.level->id);
-    make_boss(*game_data, boss, d2d::rules::Boss::superunique, row.mods, index, 0, difficulty, fight.rng, players);
+    auto boss = d2d::game::make_monster(*game_data, row.type, spot_x, spot_y, fight.rng, difficulty, false, players, session.level->id);
+    d2d::game::make_boss(*game_data, boss, d2d::rules::Boss::superunique, row.mods, index, 0, difficulty, fight.rng, players);
     boss.aware = true;
     const int leader = fight.add_monster(std::move(boss));   // its index: a minion's Monster::leader
     const int leader_id = fight.monsters[std::size_t(leader)].id;
@@ -354,8 +354,8 @@ DebugVerbs::Reply DebugVerbs::spawn_super(const Args& args) {
         minions = row.min_grp + int(fight.rng.next() % std::uint32_t(std::max(row.max_grp - row.min_grp + 1, 1)));
         for (int i = 0; i < minions; ++i) {
             const auto [minion_x, minion_y] = session.level->nearest_free(spot_x + float(i % 3 - 1) * 0.6f, spot_y + float(i / 3 - 1) * 0.6f);
-            auto follower = make_monster(*game_data, minion_type, minion_x, minion_y, fight.rng, difficulty, false, players, session.level->id);
-            make_boss(*game_data, follower, d2d::rules::Boss::minion, row.mods, -1, 0, difficulty, fight.rng, players);
+            auto follower = d2d::game::make_monster(*game_data, minion_type, minion_x, minion_y, fight.rng, difficulty, false, players, session.level->id);
+            d2d::game::make_boss(*game_data, follower, d2d::rules::Boss::minion, row.mods, -1, 0, difficulty, fight.rng, players);
             follower.aware = true;
             follower.leader = leader;
             fight.add_monster(std::move(follower));
