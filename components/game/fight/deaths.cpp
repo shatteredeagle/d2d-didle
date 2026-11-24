@@ -4,6 +4,7 @@
 #include "fight.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "cues.hpp"
 #include "gamedata.hpp"
@@ -55,7 +56,7 @@ bool rise_spot_blocked(const Level* level, const Crowd& crowd, std::span<const F
     constexpr UnitShape kPlus{ 1, 2, 0x3c01 };
     if (crowd.at((float(sub_x) + 0.5f) / 5, (float(sub_y) + 0.5f) / 5, kPlus, &self)) return true;
     return std::ranges::any_of(foes, [&](const Foe& foe) {
-        return foe.alive && !foe.of && std::abs(int(std::floor(foe.x * 5)) - sub_x) + std::abs(int(std::floor(foe.y * 5)) - sub_y) <= 1;
+        return foe.alive && !foe.monster && std::abs(int(std::floor(foe.x * 5)) - sub_x) + std::abs(int(std::floor(foe.y * 5)) - sub_y) <= 1;
     });
 }
 
@@ -118,7 +119,7 @@ auto Fight::boss_events(std::span<Foe> foes, std::uint32_t now_ms) -> void {
                         boss_missile(monster, name, dir_x, dir_y, ring, now_ms, bolt_level);
                         if (pending.size() == made) continue;
                         auto& bolt = pending.back();
-                        bolt.to = { (std::floor(monster.unit.x * 5) + dir_x + 0.5f) / 5, (std::floor(monster.unit.y * 5) + dir_y + 0.5f) / 5 };
+                        bolt.aim_at = { (std::floor(monster.unit.x * 5) + dir_x + 0.5f) / 5, (std::floor(monster.unit.y * 5) + dir_y + 0.5f) / 5 };
                         bolt.bolt = k;
                     }
             };
@@ -263,7 +264,7 @@ auto Fight::boss_events(std::span<Foe> foes, std::uint32_t now_ms) -> void {
                             const auto [aim_x, aim_y] = d2d::rules::kNovaRing[std::size_t(k)];
                             const std::size_t had = pending.size();
                             boss_missile(monster, "coldunique", float(aim_x), float(aim_y), ring, now_ms);
-                            if (pending.size() > had) pending.back().to = offset_target(monster.unit.x, monster.unit.y, aim_x, aim_y);   // FUN_0056d400
+                            if (pending.size() > had) pending.back().aim_at = offset_target(monster.unit.x, monster.unit.y, aim_x, aim_y);   // FUN_0056d400
                         }
                     }
                 }
@@ -287,11 +288,27 @@ auto Fight::boss_events(std::span<Foe> foes, std::uint32_t now_ms) -> void {
 // FUN_0065ac70 walks each room's unit list from its head (room +0x74, next
 // at +0xe8). FUN_0064c2c0 inserts at the head, so each room's draws run
 // newest first. monsters is oldest first.
-// ponytail: the two death missiles (client do 26 / 32: Mephisto's fire
-// walls and rocks, Radament's) aren't made, d2d has neither do.
+// Radament's radamentdeath at his spot is drawn too: its client do 32 (missile_flight.hpp) lays the
+// Hands of God; Mephisto's mephistodeathcontrol on him (FUN_005dfdb0), its client do 26 the fire wall
+// makers (do 27, laying their fires) and the flying rocks.
 auto Fight::quest_death(Monster& boss, std::uint32_t now_ms) -> void {
         const auto row = [&](int bin_row) { return std::size_t(bin_row) < game_data->mon_bin.size() ? int(game_data->mon_bin[std::size_t(bin_row)]) : -1; };
         const auto radament = game_data->missiles.find("radamentdeath");
+        if (const auto hands = game_data->missiles.find("radamenthandofgod");
+            boss.type == row(0xe5) && radament != game_data->missiles.end() && hands != game_data->missiles.end()) {
+            Missile death{ &radament->second, boss.unit.x, boss.unit.y, 0, 0, 0, now_ms, now_ms + std::uint32_t(std::max(radament->second.range, 1)) * 40, {} };
+            death.visual_only = true;                               // a server do 19 / client do 32 row with no cel of its own: what shows is the client's
+            death.sub = &hands->second;
+            death.owner = boss.id;
+            missiles.push_back(std::move(death));
+        }
+        if (const auto control = game_data->missiles.find("mephistodeathcontrol"); boss.type == row(0xf2) && control != game_data->missiles.end()) {
+            Missile death{ &control->second, boss.unit.x, boss.unit.y, 0, 0, 0, now_ms, now_ms + std::uint32_t(std::max(control->second.range, 1)) * 40, {} };
+            death.visual_only = true;                               // CelFile null: what shows is its client do 26's
+            death.owner = boss.id;
+            death.level = 1;
+            missiles.push_back(std::move(death));
+        }
         const auto subtile = [](float value) { return int(std::floor(value * 5)); };
         for (const auto& hook : d2d::rules::killself_hooks(radament != game_data->missiles.end() ? radament->second.range : 0)) {
             if (boss.type != row(hook.monstats_row) || !level) continue;
@@ -513,7 +530,11 @@ auto Fight::gain_exp(std::int64_t share, const Monster& monster, std::uint32_t n
 auto Fight::merc_strike(std::size_t target, const d2d::rules::Swing& swing, std::uint32_t now_ms) -> void {
         const auto fighter = merc_fighter();
         const int thorns = monsters[target].props.thorns;
-        const auto blow = d2d::rules::player_blow(fighter, merc_target(target), actor->merc_st.level, rng, swing);
+        // No steal divisor: FUN_0057c420 divides a player's leech by DifficultyLevels' LifeStealDivisor / ManaStealDivisor
+        // (0x57c49e..0x57c4ce), a hireling's not (it joins that path at 0x57c4d1); land() heals the merc.
+        auto struck = merc_target(target);
+        struck.life_steal_divisor = struck.mana_steal_divisor = 1;
+        const auto blow = d2d::rules::player_blow(fighter, struck, actor->merc_st.level, rng, swing);
         merc_blow = true;
         const bool landed = land(target, blow, false, now_ms, merc_foe_id());
         merc_blow = false;

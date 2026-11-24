@@ -8,7 +8,7 @@
 // net-host.md's section 1.
 #pragma once
 
-#include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "character_store.hpp"
 #include "cues.hpp"
@@ -276,7 +276,7 @@ struct World {
         std::uint32_t voice_level_at = 0;
         int voice_checked = 0;                 // the last level looked up (0x7c8a04 / 0x7c88cc)
         std::bitset<1024> voice_found;         // levels whose row has come up this game (0x7c78b8)
-        std::uint32_t voice_at = 0;            // when the class last spoke
+        std::uint32_t voice_until = 0;         // when the class's last line ends (its start + its WAV's length)
         std::uint32_t swung_at = 0;            // when the player's last swing sound began (unit +0x7c, FUN_004cb6a0), 0 none
         std::array<int, 3> talking{ -1, -1, -1 };   // NPCs the client has a menu, speech or store open with (they stand)
         // Talk records (by hc_idx) whose menu greeting has played since the
@@ -293,7 +293,6 @@ struct World {
         std::vector<Event> events;             // for the client, since it last looked
         Store store;                           // the NPC window open (npc < 0: none): its stock
         bool had_gidbinn = false;
-        bool had_tome = false;                 // Lam Esen's Tome, last tick (a3q1's item events)
         std::int64_t gold_lost = 0;            // goldlost (175), as the last death set it
         std::size_t portal_pair = 0;           // their town portal in World::portal: [pair] where it was cast, [pair + 1] in town
         // Local co-op's death (docs/design/local-coop.md): dead, a ghost that
@@ -516,7 +515,6 @@ struct World {
     [[nodiscard]] std::vector<d2d::rules::MercOffer> hire_offers(int list_act) const;
     // The player's act (0-based): the act of the level they're on.
     [[nodiscard]] int act() const { return level ? d2d::rules::level_ids::act_of(level->id) : 0; }
-    int next_item_id = 1;                  // the next item's unit id
     d2d::rules::QuestClock quest_clock;    // the quest timers' clock: a step every 20 frames (FUN_0052d870)
     d2d::rules::DenQuest den;              // this game's Den of Evil
     d2d::rules::AndyQuest andy;            // and Sisters to the Slaughter
@@ -567,6 +565,7 @@ struct World {
     const Level* izual_level = nullptr;    // where he died: the ghost goes there (0x5b3eaf: Act 4's map, game +0xc8)
     std::uint32_t diablo_dead_at = 0;      // a4q2's +0x18, classic: the 90 / 95 s end (FUN_005b4be0)
     bool fortress_warp_done = false;       // a4q2's +5: the 90 s step
+    bool last_portal_made = false;         // a4q2's +0x40 == 2: Tyrael's portal made this game (InitFn 78)
     // S->C 0x61 (FUN_0053d940): the cinematic the client plays now (its
     // table 0x721d9c: 7 D2X_OUT), -1 none; after the game's save
     // (FUN_0052e2a0: every player).
@@ -685,48 +684,8 @@ struct World {
     // Every item of the character has a unit id (new ones get theirs).
     void item_ids();
 
-    // At --start-cam-x/y, else the town start (Level::start), else the
-    // map's middle; then the nearest free spot so we never start inside a
-    // tent.
-    World(const GameData* loaded_data, int start_x, int start_y) : game_data(loaded_data), level(loaded_data ? &loaded_data->town : nullptr) {
-        act_as(add_player());
-        loot.gold_sharers = [this] {
-            std::vector<Character*> others;
-            for (const auto& player : players)
-                if (player.get() != actor && player->pmode != kModeDT && player->pmode != kModeDD) others.push_back(&player->character);
-            return others;
-        };
-        loot.class_voice = [this](std::string_view name, std::uint32_t now_ms) { fight.class_voice(name, now_ms); };
-        const bool have_world = level && !level->dt1s.empty();
-        actor->player.x = (start_x >= 0 ? float(start_x) : have_world ? float(level->ds1.width() / 2) : 0.f) + 0.5f;
-        actor->player.y = (start_y >= 0 ? float(start_y) : have_world ? float(level->ds1.height() / 2) : 0.f) + 0.5f;
-        if (have_world && start_x < 0 && start_y < 0 && level->start.first >= 0)
-            std::tie(actor->player.x, actor->player.y) = level->start;
-        if (have_world) std::tie(actor->player.x, actor->player.y) = level->nearest_free(actor->player.x, actor->player.y);
-        if (game_data) npc_states = npc_start(*level);
-        if (game_data) fight.new_game(0);
-        actor->target_x = actor->player.x; actor->target_y = actor->player.y;
-        actor->player.dir = 4;                    // south, facing the viewer
-        // Its monsters open its doors (monster_door).
-        fight.open_door = [this](const Monster& monster, std::uint32_t now_ms) { return monster_door(monster, now_ms); };
-        // The character's skill levels for the fight, the skill shrine's
-        // +all skills (item_allskills) while its boost lasts, and a self
-        // state's (Battle Command's aurastat1: its stats on the player,
-        // FUN_00644180 adding item_allskills to every skill).
-        fight.skill_base = [this](int id) { return skill_base_level(*game_data, actor->character, id); };
-        fight.skill_level = [this](int id) {
-            if (fight.from_charges(id)) return actor->item_charge.level;   // a charged entry's own level: no +skills (the entry's, SKILLS_AddOrRemoveItemSkill)
-            std::vector<d2d::d2s::ItemProp> extra;
-            if (now < actor->boost.until)
-                for (const auto& [stat, value] : actor->boost.stats) if (stat == d2d::d2s::kAllSkills) extra.push_back({ .stat = d2d::d2s::kAllSkills, .value = value });
-            for (const auto& state : actor->self_states)
-                if (const auto* skill = game_data->skills.get(state.skill); skill && now < state.until)
-                    for (std::size_t k = 0; k < skill->aurastat.size(); ++k)
-                        if (skill->aurastat[k] == d2d::d2s::kAllSkills)
-                            extra.push_back({ .stat = d2d::d2s::kAllSkills, .value = d2d::rules::eval_calc(game_data->skills, skill->aura_calc[k], {}, skill->id, state.level) });
-            return skill_level(*game_data, actor->character, id, extra);
-        };
-    }
+    // A new game: the player at (start_x, start_y) cells, or the town's start when they're negative.
+    World(const GameData* loaded_data, int start_x, int start_y);
     World(const World&) = delete;
 
     // What the client is told (View).
@@ -758,21 +717,23 @@ struct World {
         using namespace d2d::rules::operate_fn;
         return std::ranges::contains(std::array{ kCasket, kShrine, kUrn, kChest, kBarrel, kExplodingBarrel, kCorpse, kArmorStand, kWeaponRack, kWell, kBookshelf, kTrapObject, kWirtBody,
                                                  kCubeChest, kScrollChest, kShaftChest, kTeleportPad, kLamTome, kHellgate, kGidbinnAltar, kKhalimHeart, kKhalimEye, kKhalimBrain,
-                                                 kSewerLever, kSewerStairs, kCompellingOrb, kHellforge, kSeal, kSealInfector, kSealDeSeis, kSealVizier, kLastPortal }, operate_fn)
+                                                 kSewerLever, kSewerStairs, kStairs, kDuranceStairs, kCompellingOrb, kHellforge, kSeal, kSealInfector, kSealDeSeis, kSealVizier, kLastPortal }, operate_fn)
             || is_door(operate_fn);
     }
     // The quests' objects a click walks up to and operates (the quest says
     // what they do): the Cairn Stones, the Gibbet, the Inifuss Tree, the Sun
-    // Altar, the Orifice, Horazon's Journal, the Sanctuary's portal.
+    // Altar, the Orifice, Horazon's Journal, the Sanctuary's portal; Act 5's
+    // altar, its stairs, frozen Anya, Baal's portals and the last portal.
     static bool quest_object(int operate_fn) {
         using namespace d2d::rules::operate_fn;
-        return std::ranges::contains(std::array{ kCairnStone, kGibbet, kInifussTree, kSunAltar, kOrifice, kJournal, kSanctuaryPortal }, operate_fn);
+        return std::ranges::contains(std::array{ kCairnStone, kGibbet, kInifussTree, kSunAltar, kOrifice, kJournal, kSanctuaryPortal,
+                                                 kAncientsAltar, kAncientsDoor, kFrozenAnya, kBaalsPortal, kHomePortal }, operate_fn);
     }
     static bool is_door(int operate_fn) {
         using namespace d2d::rules::operate_fn;
-        return operate_fn == kDoor || operate_fn == kTrapDoor || operate_fn == kSecretDoor || operate_fn == kSlimeDoor;
+        return operate_fn == kDoor || operate_fn == kTrapDoor || operate_fn == kSecretDoor || operate_fn == kSlimeDoor || operate_fn == kGate;
     }
-    // A door, trap door, secret door or slime door (rules::door_mode): its new mode,
+    // A door, trap door, secret door, slime door or gate (rules::door_mode): its new mode,
     // footprint and sound.
     void operate_door(int npc_index, std::uint32_t now_ms);
     // A door to `mode` (0 shut, 1 opening, 2 open...): its footprint and sound.
@@ -859,6 +820,8 @@ struct World {
     // Taking a warp (a cave mouth): a click by one walks there; close to it, the player goes to the level it
     // leads to and stands at that level's warp back, at its ExitWalk.
     void use_warp();
+    // Through `warp` now (FUN_005550b0): to the level it leads to, at that level's warp back and its ExitWalk.
+    void travel_warp(const Level::Warp& warp);
     // A click at (x, y) cells is on the warp (FUN_00466870 case 5 ->
     // FUN_00463ee0): its world pixel within LvlWarp's Select box from the
     // tile unit's subtile ((x - y) * 16, (x + y) * 8, FUN_00643260), edges in.
@@ -961,6 +924,8 @@ struct World {
     void take_carried(std::string_view code);
     void open_act(int act);                                    // FUN_00538680: the save's progression
     void class_cue(std::string_view line, std::uint32_t at_ms);   // the class's voice: <class>_<line>
+    void orb_mist(const Monster& orb, std::uint32_t now_ms);      // the compelling orb's break: its mist to object 386 (FUN_005dfee0)
+    void place_camp_cain();                                        // camp Cain made by his start object (FUN_00592960)
     void music_cue(std::string_view sound);                       // one-shot quest music
     void music_cue_near(std::string_view sound, float x, float y);   // to each player whose room or one next to it holds (x, y)
     void give_item(std::string_view code, std::uint32_t now_ms, int ilvl = 1, int quality = 2);
@@ -978,6 +943,7 @@ struct World {
     // records are new and clear (0x55536f -> FUN_005348c0 -> FUN_00621f90 ->
     // FUN_0065c430).
     void item_event(std::string_view code, std::uint32_t now_ms, bool corpse = false);
+    void item_drop_event(std::string_view code);   // event 5: an item the player dropped (0x543db0)
     void set_waypoint(int index) { if (index >= 0 && index < 40) actor->character.header.waypoints[std::size_t(actor->character.header.active_difficulty())][std::size_t(index >> 3)] |= std::uint8_t(1 << (index & 7)); }
 
     // Dying, killed by a monster: - experience: DifficultyLevels DeathExpPenalty % of the.

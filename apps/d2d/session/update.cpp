@@ -19,14 +19,14 @@
 #include "party.hpp"
 #include "platform.hpp"
 #include "scene.hpp"
-#include "skill_tree_close.hpp"
-#include "skillpad.hpp"
-#include "skilltree.hpp"
+#include "skills/pad.hpp"
+#include "skills/tree.hpp"
+#include "skills/tree_close.hpp"
 #include "speech_sound.hpp"
 #include "spinner_step.hpp"
 #include "storage_close.hpp"
 #include "store.hpp"
-#include "touch_input.hpp"
+#include "touch/input.hpp"
 #include "ui.hpp"
 
 #include <chat_commands.hpp>
@@ -1073,7 +1073,8 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
                 }
         }
         // Waypoint panel: tabs switch acts, cancel (or the row of the
-        // level you're in) closes it.
+        // level you're in) closes it. A row goes through send(): a joined
+        // game's host moves us by its C->S 0x49 (the local World doesn't).
         if (waypoint.open) {
             const int panel_x = touch_store_panel_x();
             const bool on_cancel = mouse.x >= panel_x + 0x111 && mouse.x < panel_x + 0x111 + 0x24
@@ -1082,7 +1083,7 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
             if (mouse.press_this_frame) {
                 if (const int tab = waypoint_tab_at(character.header, character.expansion, mouse.x, mouse.y); tab >= 0) waypoint.tab = tab;
                 else if (const int row = waypoint_row_at(*scene, waypoint, character.header, mouse.x, mouse.y); row >= 0) {
-                    net.send(cmd::Waypoint{ waypoint.npc, scene->waypoint_levels[std::size_t(waypoint.tab)][std::size_t(row)].level });
+                    send(cmd::Waypoint{ waypoint.npc, scene->waypoint_levels[std::size_t(waypoint.tab)][std::size_t(row)].level });
                     waypoint = {};
                 }
             }

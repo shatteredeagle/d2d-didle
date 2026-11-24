@@ -3,6 +3,7 @@
 #include "fight.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "cues.hpp"
 #include "gamedata.hpp"
@@ -499,7 +500,7 @@ auto Fight::strafe_shot(const d2d::rules::Skill& skill, std::uint32_t now_ms) ->
         actor->player.dir = direction16(target_x - actor->player.x, target_y - actor->player.y);
         auto& arrow = launch(missile_info, skill, lvl, actor->player.x, actor->player.y, target_x - actor->player.x, target_y - actor->player.y, missile_info.range + missile_info.lev_range * lvl, now_ms);
         arrow.ed_pct = calc(skill, skill.calc[1], lvl);
-        arrow.to = std::pair{ target_x, target_y };                      // its flight's aim (FUN_0059fa30), as a cast arrow's
+        arrow.aim_at = std::pair{ target_x, target_y };                      // its flight's aim (FUN_0059fa30), as a cast arrow's
         if (--actor->strafe_left <= 0) return;
         actor->strafe_at = d2d::rules::ring_pick(strafe_reach(skill, lvl), target);
         if (actor->strafe_at < 0) actor->strafe_left = 0;
@@ -511,9 +512,8 @@ auto Fight::calc(const d2d::rules::Skill& skill, const d2d::rules::Calc& calc_ro
 
 // The missiles leave the caster at their velocity for Range + LevRange x
 // level ticks: one toward the cast point; do 8 (FUN_005db410) calc1 of
-// them at points a step apart across the line to it (the step: the
-// line's direction turned a right angle and halved to at most ~1.7
-// subtiles, FUN_0056d3b0), centred on it; do 17 (FUN_005c9300) calc1
+// them at subtiles a step apart across the line to it, calc3 in the
+// middle (rules::missile_fan); do 17 (FUN_005c9300) calc1
 // toward it, each wandering (FUN_005c9290); do 22 (FUN_005c9b50 ->
 // FUN_0056d400) 64 all round, for Range + calc1 ticks.
 // Do 10 (FUN_005db6d0: Guided Arrow, Bone Spirit): one at the monster
@@ -543,17 +543,23 @@ auto Fight::fire(const d2d::rules::Skill& skill, std::uint32_t now_ms, const Cas
         auto send = [&](float ddx, float ddy, int reach) -> Missile& {
             auto& missile = launch(missile_info, skill, lvl, caster.x, caster.y, ddx, ddy, reach, now_ms);
             missile.target_x = caster.to_x; missile.target_y = caster.to_y;                    // where it was sent (Molten Boulder's roll)
-            missile.to = { caster.x + ddx, caster.y + ddy };                         // its flight's aim (FUN_0059fa30)
+            missile.aim_at = { caster.x + ddx, caster.y + ddy };                         // its flight's aim (FUN_0059fa30)
             return missile;
         };
         if (skill.srvdofunc == ServerDoFunction::kMissileFan) {
-            const int count = std::max(calc1, 1);
-            float side_x = dy * 5, side_y = -dx * 5;                 // subtiles, turned a right angle
-            while (side_x * side_x + side_y * side_y > 3) { side_x = std::trunc(side_x / 2); side_y = std::trunc(side_y / 2); }
-            if (side_x == 0 && side_y == 0) side_x = 1;
-            for (int k = 0; k < count; ++k) {
-                const float spread = float(k) - float(count) / 2;
-                send(dx + spread * side_x / 5, dy + spread * side_y / 5, range);
+            // FUN_005db410: calc1 of them across the line from the caster's subtile to the point's, calc3 in the
+            // middle (rules::missile_fan), each aimed at its subtile's centre.
+            // ponytail: a side one's flag 0x10000 (Multiple Shot's) skips the shooter's domissiledamage events in
+            // game.exe (0x59fe8d -> hit flag 0x80 -> 0x57c7bd: no Crushing Blow, Open Wounds or chance to cast from
+            // it); calc2's activation delay and srvmissileb for a crossbow (FUN_00623c60) aren't modelled either.
+            const int from_x = int(std::floor(caster.x * 5)), from_y = int(std::floor(caster.y * 5));
+            for (const auto& shot : d2d::rules::missile_fan(from_x, from_y, int(std::floor(caster.to_x * 5)), int(std::floor(caster.to_y * 5)), calc1,
+                                                            calc(skill, skill.calc[2], lvl))) {
+                const float aim_x = (float(shot.x) + 0.5f) / 5, aim_y = (float(shot.y) + 0.5f) / 5;
+                // One at the caster's own subtile: FUN_0059fa30 aims it a subtile on (+1, +1), as missile_fly does;
+                // it needs a direction to launch.
+                const bool own = shot.x == from_x && shot.y == from_y;
+                send(own ? 0.2f : aim_x - caster.x, own ? 0.2f : aim_y - caster.y, range).aim_at = std::pair{ aim_x, aim_y };
             }
         } else if (skill.srvdofunc == ServerDoFunction::kScatteredBolts) {
             for (int k = 0; k < std::max(calc1, 1); ++k) send(dx, dy, range).bolt = k;   // each wandering (FUN_005c9290)
@@ -564,7 +570,7 @@ auto Fight::fire(const d2d::rules::Skill& skill, std::uint32_t now_ms, const Cas
                 const auto [aim_x, aim_y] = d2d::rules::kNovaRing[std::size_t(k)];
                 auto& shot = send(float(aim_x), float(aim_y), skill.srvdofunc == ServerDoFunction::kWarCry ? missile_info.range : missile_info.range + calc1);
                 // FUN_0056d400 passes an explicit target offset in subtiles.
-                shot.to = { (std::floor(caster.x * 5) + float(aim_x) + 0.5f) / 5,
+                shot.aim_at = { (std::floor(caster.x * 5) + float(aim_x) + 0.5f) / 5,
                             (std::floor(caster.y * 5) + float(aim_y) + 0.5f) / 5 };
                 shot.struck = shared;
             }
@@ -605,7 +611,7 @@ auto Fight::fire(const d2d::rules::Skill& skill, std::uint32_t now_ms, const Cas
             for (const int side : { 1, -1 }) {
                 const float aim_x = (float(point_x + side * across_x) + 0.5f) / 5, aim_y = (float(point_y + side * across_y) + 0.5f) / 5;
                 const float start_x = (float(point_x) + 0.5f) / 5, start_y = (float(point_y) + 0.5f) / 5;
-                launch(missile_info, skill, lvl, start_x, start_y, aim_x - start_x, aim_y - start_y, range, now_ms).to = std::pair{ aim_x, aim_y };
+                launch(missile_info, skill, lvl, start_x, start_y, aim_x - start_x, aim_y - start_y, range, now_ms).aim_at = std::pair{ aim_x, aim_y };
             }
             if (const auto found = game_data->missiles.find(skill.srvmissileb); found != game_data->missiles.end())
                 launch(found->second, skill, lvl, around_x, around_y, 0, 0, found->second.range + found->second.lev_range * lvl, now_ms);
@@ -681,8 +687,8 @@ auto Fight::land_range(const GameData::MissileInfo& missile_info, float dx, floa
 // 256ths a frame (FUN_004cc7c0).
 // Also Strafe's queued arrows and Inferno's flames.
 // A guided one cast at nothing (do 10) flies to the point and ends there.
-// ponytail: a burner hits a monster once a frame however many overlap
-// (by skill).
+// ponytail: a burner takes the newest monster in its footprint; across rooms game.exe walks
+// the near list's rooms in order (FUN_00641cb0), which d2d's one list doesn't keep.
 // The acting player's own shots this frame: Strafe's arrows due, a
 // channelled skill's (Inferno, Blade Fury).
 auto Fight::player_shots(std::uint32_t now_ms) -> void {
@@ -741,11 +747,31 @@ auto Fight::breath_again(const d2d::rules::Skill& skill, float target_x, float t
         return true;
     }
 
+// Holy Bolt's party heal (hit 7, FUN_005a9fb0): TargetAlly (FUN_00554d20, the same party: local
+// co-op's one) on another player its flight crossed this frame (a player is size 2, FUN_00620510),
+// sHitPar1 set: calc1 whole points in 256ths plus a draw below (calc2 - calc1) x 256 on the
+// missile's seed, capped at max life, and the row's ProgOverlay on it. True: the bolt ends there
+// (it returns 1) and strikes nothing. Asked in the flight's collision, before the monsters.
+auto Fight::bolt_heals_ally(Missile& missile, std::uint32_t now_ms) -> bool {
+        using namespace d2d::d2s;
+        const auto* skill = game_data->skills.get(missile.skill);
+        if (!skill || !missile.info || missile.info->hit_func != 7 || !skill->target_ally || missile.info->hit_par1 == 0 || missile.by_merc || heroes.size() < 2) return false;
+        for (Hero* ally : heroes) {
+            if (ally->id == missile.caster || ally->character.stats.values[kLife] <= 0 || !missile_struck(*level, missile, ally->player.x, ally->player.y, 2)) continue;
+            const int low_points = calc(*skill, skill->calc[0], missile.level), high_points = calc(*skill, skill->calc[1], missile.level);
+            const int amount = (missile.seed ? (*missile.seed)((high_points << 8) - (low_points << 8)) : 0) + (low_points << 8);
+            auto& life = ally->character.stats.values[kLife];
+            if (amount > 0) life = std::min(life + amount, ally->character.stats.values[kMaxLife]);
+            if (const int overlay = game_data->overlay_row(missile.info->prog_overlay); overlay > 0) d2d::rules::add_one_shot(ally->one_shots, overlay, now_ms);
+            return true;
+        }
+        return false;
+    }
+
 auto Fight::missile_tick(std::uint32_t now_ms) -> void {
         const int frame = int(now_ms / 40);
         if (frame == missile_frame) return;
         missile_frame = frame;
-        burned.clear();
         // The player's side's are seeded as made (launch); a visual-only one takes none: some are
         // the server's (the Cairn Stones', seeded where made), others the client's (do 55's clouds, the ice).
         // A monster's are seeded as its think returns (Fight::world); here only what neither seeded.
@@ -834,11 +860,14 @@ auto Fight::missile_tick(std::uint32_t now_ms) -> void {
                 const auto damage = missile.fixed >= 0 ? d2d::rules::MissileDamage{ .etype = 0, .elo = missile.fixed, .ehi = missile.fixed }
                                   : missile_info.skill.empty() ? row_damage(missile_info, missile.level, calc_env(), missile.skill)
                                                                : d2d::rules::missile_damage(game_data->skills, *skill, calc_env(), missile.level);
-                for (std::size_t i = 0; i < monsters.size(); ++i)
-                    if (monsters[i].targetable() && standing_struck(missile, monsters[i].unit.x, monsters[i].unit.y, game_data->monsters.types[std::size_t(monsters[i].type)].size)
-                        && !std::ranges::contains(burned, std::pair{ int(i), missile.skill })) {
-                        burned.emplace_back(int(i), missile.skill);
+                // Each flame its own (FUN_005ae1f0 -> FUN_00641cb0): the first unit its footprint finds, then
+                // FUN_005adf10 on it and no other this frame; overlapping flames each burn (no list across
+                // missiles: FUN_0064a470 is the missile's own last unit, for LastCollide rows, none of these).
+                // A room's units run newest first (its list's head, FUN_0064c2c0); monsters is oldest first.
+                for (std::size_t i = monsters.size(); i-- > 0;)
+                    if (monsters[i].targetable() && standing_struck(missile, monsters[i].unit.x, monsters[i].unit.y, game_data->monsters.types[std::size_t(monsters[i].type)].size)) {
                         burn(i, damage, now_ms, soft_hit(missile, rng));
+                        break;
                     }
             }
             // 13 (FUN_005aeda0, Bone Wall's maker): while it has pieces left and the first piece
@@ -861,7 +890,7 @@ auto Fight::missile_tick(std::uint32_t now_ms) -> void {
             // Param2 on.
             if (missile_info.srv_do == 15 && sub != game_data->missiles.end() && age % std::max(missile_info.param1, 1) == 0) {
                 const auto [aim_x, aim_y] = d2d::rules::kNovaRing[std::size_t(missile.turn & 63)];
-                launch(sub->second, *skill, missile.level, missile.x, missile.y, float(aim_x), float(aim_y), sub->second.range, now_ms).to
+                launch(sub->second, *skill, missile.level, missile.x, missile.y, float(aim_x), float(aim_y), sub->second.range, now_ms).aim_at
                     = offset_target(missile.x, missile.y, aim_x, aim_y);   // FUN_0059fa30 flag 2, from the orb
                 missile.turn += missile_info.param2;
             }
@@ -964,7 +993,8 @@ auto Fight::skill_missile_hits(Missile& missile, std::size_t monster_index, std:
         // TargetAlly (bit 0x1a, FUN_00554d20). TargetPet is a monster whose
         // owner is that player: here, one of the caster's pets. TargetAlly
         // needs the same party (FUN_00540710 is -1 with no party, and that
-        // fails), so a solo caster is not healed. The amount is calc1 whole
+        // fails), so a solo caster is not healed; another player is
+        // (missile_tick: players aren't among the monsters here). The amount is calc1 whole
         // points (skill +0x138) in 256ths plus a draw below (calc2 - calc1)
         // x 256 (FUN_00646ca0, FUN_0045c3e0), capped at max life. At 0 or
         // less, FUN_005a8910 of missile stats 0x16 and 0x15; those stats are
@@ -1088,7 +1118,7 @@ auto Fight::skill_missile_hits(Missile& missile, std::size_t monster_index, std:
                 const auto& next_target = monsters[std::size_t(best)];
                 auto& hop = launch(missile_info, *skill, missile.level, missile.x, missile.y, next_target.unit.x - missile.x, next_target.unit.y - missile.y, missile_info.range, now_ms);
                 hop.hops = missile.hops - 1;
-                hop.to = { next_target.unit.x, next_target.unit.y };
+                hop.aim_at = { next_target.unit.x, next_target.unit.y };
             }
         }
         if (missile_info.hit_func == 2 || missile_info.hit_func == 4 || missile_info.hit_func == 9 || missile_info.hit_func == 20 || missile_info.hit_func == 47) {
@@ -1340,7 +1370,7 @@ auto Fight::burst(Missile& missile, std::uint32_t now_ms, int struck) -> void {
                 if (sub)
                     for (int k = 0; k < 64; k += std::max(missile_info.hit_par1, 1)) {
                         const auto [aim_x, aim_y] = d2d::rules::kNovaRing[std::size_t(k)];
-                        sub_at(missile.x, missile.y, float(aim_x), float(aim_y)).to = offset_target(missile.x, missile.y, aim_x, aim_y);   // FUN_005abb00: flag 2
+                        sub_at(missile.x, missile.y, float(aim_x), float(aim_y)).aim_at = offset_target(missile.x, missile.y, aim_x, aim_y);   // FUN_005abb00: flag 2
                     }
                 break;
             case 48: if (sub) sub_at(missile.x, missile.y, missile.target_x - missile.x, missile.target_y - missile.y); break;

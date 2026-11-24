@@ -5,7 +5,7 @@
 // potions and regeneration, monster sounds.
 #pragma once
 
-#include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "combat_journal.hpp"
 #include "cues.hpp"
@@ -401,7 +401,6 @@ struct Fight {
     // Material 1.
     [[nodiscard]] int floor_material_at(float x, float y) const;
     std::vector<Missile> pending;          // made this frame, joining `missiles` after its update
-    std::vector<std::pair<int, int>> burned;             // this frame's burns: monster, skill
     std::vector<int> told;                 // skills logged as not built yet
     // The stats as a save keeps them: the maxima without items or Battle Orders.
     [[nodiscard]] d2d::d2s::Stats own_stats() const;
@@ -772,6 +771,7 @@ struct Fight {
     void breath_do(const d2d::rules::Skill& skill, std::uint32_t now_ms);   // one do of Inferno's channel (FUN_005c8ca0)
     bool breath_again(const d2d::rules::Skill& skill, float target_x, float target_y, std::uint32_t now_ms);   // a held re-cast while it burns
     void inferno_client_start(const d2d::rules::Skill& skill, std::uint32_t now_ms);   // cltstfunc 15's list (LAB_004e3060)
+    bool bolt_heals_ally(Missile& missile, std::uint32_t now_ms);   // Holy Bolt on another player it crossed this frame
     int missile_frame = -1;                // the frame missile_tick last ran
     void missile_tick(std::uint32_t now_ms);
     // An element in 256ths a frame on monster i (a burner's): less its resistance, gathered until whole points

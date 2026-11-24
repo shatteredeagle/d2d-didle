@@ -3,6 +3,7 @@
 #include "fight.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "gamedata.hpp"
 #include "internal.hpp"
@@ -304,7 +305,7 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
                     const auto& missile_info = game_data->missiles.at("arrow");
                     const float speed = missile_speed(missile_info, actor->merc_st.level);
                     Missile missile{ &missile_info, unit.x, unit.y, dx / distance * speed, dy / distance * speed, missile_facing(unit.x, unit.y, dx, dy), now_ms, now_ms + std::uint32_t(missile_info.range) * 40, {} };
-                    missile.to = { target.unit.x, target.unit.y };
+                    missile.aim_at = { target.unit.x, target.unit.y };
                     const auto fighter = merc_fighter();                    // its bow's damage and attack rating with its gear
                     missile.min = fighter.min; missile.max = fighter.max; missile.attack_rating = fighter.attack_rating; missile.level = actor->merc_st.level; missile.friendly = true; missile.caster = actor->id; missile.by_merc = true;
                     seed_pierce(missile, true);                             // FUN_0059f940: the maker's, for every missile of a Pierce row
@@ -333,10 +334,14 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
             }
         }
         if (actor->merc->mode == "WL" || actor->merc->mode == "RN") {                    // velocitypercent: the move's pace
-            // MonStats Velocity in WL and RN (FUN_00621360, +0x32) x the walk %, at least 25 (FUN_00623f50).
+            // MonStats Velocity in WL and RN (FUN_00621360, +0x32) x the walk %, at least 25 (FUN_00623f50): its
+            // velocitypercent, which starts at 75 as any monster unit's (FUN_00555230's type-1 case, 0x5553a0 ->
+            // FUN_00574250 -> FUN_00573cb0's SetStat(0x43, 0x4b) at 0x573f16), + its think's pace, + its gear's
+            // faster run/walk (stat 96, FUN_00621740's 150 v / (150 + v)).
             const int velocity = type_info ? type_info->velocity : 6;
             const UnitState* foe = actor->merc_chase && actor->merc_target >= 0 ? &monsters[std::size_t(actor->merc_target)].unit : nullptr;
-            if (walk_on(*level, unit, path_velocity(velocity, std::max(100 + actor->merc->move_pct, 25)), crowd, foe)) return;
+            const int frw = d2d::rules::effective_speed(int(merc_gear().sum[d2d::d2s::kFasterMoveVelocity]), 150);
+            if (walk_on(*level, unit, path_velocity(velocity, std::max(kMonsterVelocityPct + actor->merc->move_pct + frw, 25)), crowd, foe)) return;
             set("NU");
             actor->merc_chase = false;
             actor->merc->next_act = now_ms;                                      // a walk's end thinks at once (FUN_005a8030)

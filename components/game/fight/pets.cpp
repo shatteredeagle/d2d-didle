@@ -3,6 +3,7 @@
 #include "fight.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "cues.hpp"
 #include "gamedata.hpp"
@@ -256,27 +257,36 @@ auto Fight::shadow_nova(Pet& pet, std::uint32_t now_ms) -> void {
             Missile x{ &missile_info, shadow.unit.x, shadow.unit.y, float(aim_x) / distance * speed, float(aim_y) / distance * speed,
                        missile_facing(shadow.unit.x, shadow.unit.y, float(aim_x), float(aim_y)), now_ms, now_ms + std::uint32_t(std::max(missile_info.range, 1)) * 40, {} };
             x.friendly = true; x.caster = actor->id; x.level = lvl; x.skill = nova->id; x.striker = shadow.id; x.struck = ring;
-            x.to = offset_target(shadow.unit.x, shadow.unit.y, aim_x, aim_y);   // FUN_0056d400
+            x.aim_at = offset_target(shadow.unit.x, shadow.unit.y, aim_x, aim_y);   // FUN_0056d400
             pending.push_back(std::move(x));
         }
         d2d::log::info("{} goes up in a nova (level {})", shadow.npc.name, lvl);
     }
 
-// A pet's own swing (FUN_0057b420 on its stats 21 / 22): its damagepercent, stat 25, is one sum of its own
-// (summons.cpp, baked into A1 on the unscaled range) and a curse's (Weaken), floored at -90 (0x57b5a8), and
-// scales both ends before the roll (0x57b5c1..0x57b5dc), so the record's physical (+8) carries it.
-// ponytail: game.exe scales in 256ths, x + MulDiv(x, pct, 100) on one sum, and rolls on the pet's own seed;
-// here whole points, its own percent already in A1 and the curse's x unscaled / 100 truncated on top, rolled on
-// the fight's rng (base 8, own +25 %, Weaken -33 %: 7.36 points there, 8 here).
+// A pet's own swing (FUN_0057b420 on its stats 21 / 22, disassembled 0x57b420..0x57b62b): the range in
+// 256ths (no weapon: at least 1 and 2 points, 0x57b499 / 0x57b4b2), stat 111 added to both (none on a
+// pet), the low under 1 made 0x100 and a high not above it the low + 0x100 (0x57b4d8..0x57b4f4); one %
+// sum, stat 25 (its own damagepercent, summons.cpp, and a curse's: Weaken) floored at -90 (0x57b5a8),
+// and each end + MulDiv(end, sum, 100) (stats 18 / 17 add to the low's / high's sum, none on a pet),
+// then low + rand(high - low) (0x57b5f7): player_blow's roll on these 256ths.
+// ponytail: the draw is on the pet's own seed (+0x20, FUN_0045c3e0) in game.exe, the fight's rng here
+// (player_blow rolls the to-hit and block on the same rng); approximation 18.
 auto Fight::pet_swing(const Pet& pet) const -> d2d::rules::Fighter {
         const auto swung = pet.monster.classic_stats();
         const int curse = std::max(pet_buff_stat(pet, d2d::d2s::kDamagePercent), -90 - pet.damage_pct);
-        // The curse's base is the unscaled A1 through the same classic cut (classic_swing) as the swing's.
+        // The unscaled A1 through the same classic cut (classic_swing) as the swing's; with none kept,
+        // the swing's own (its percent already in it), the curse's alone on top.
         auto unscaled = pet.monster.stats;
         unscaled.a1_min = pet.a1_unscaled[0]; unscaled.a1_max = pet.a1_unscaled[1];
         if (pet.monster.classic) d2d::rules::classic_swing(unscaled, pet.monster.difficulty, pet.monster.row_align);
-        const auto base = pet.a1_unscaled[1] > 0 ? std::array<int, 2>{ unscaled.a1_min, unscaled.a1_max } : std::array<int, 2>{ swung.a1_min, swung.a1_max };
-        return d2d::rules::simple_fighter(std::max(swung.a1_min + base[0] * curse / 100, 0), std::max(swung.a1_max + base[1] * curse / 100, 0), swung.to_hit);
+        const bool own_range = pet.a1_unscaled[1] > 0;
+        auto fighter = d2d::rules::simple_fighter(own_range ? unscaled.a1_min : swung.a1_min, own_range ? unscaled.a1_max : swung.a1_max, swung.to_hit);
+        int low = fighter.min << 8, high = fighter.max << 8;
+        if (low < 1) low = 0x100;
+        if (high <= low) high = low + 0x100;
+        fighter.phys_lo = low; fighter.phys_hi = high;
+        fighter.phys_pct = (own_range ? pet.damage_pct : 0) + curse;
+        return fighter;
     }
 
 // A Shadow's blow is its owner's Fighter (its copied gear) with its own
@@ -361,7 +371,7 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                         Missile x{ missile_info, unit.x, unit.y, 0, 0, 0, now_ms, now_ms + std::uint32_t(std::max(missile_info->range, 1)) * 40, {} };
                         const float dx = monsters[monster_index].unit.x - unit.x, dy = monsters[monster_index].unit.y - unit.y, distance = std::max(std::hypot(dx, dy), 0.01f);
                         x.velocity_x = dx / distance * missile_speed(*missile_info, pet.ranged_level); x.velocity_y = dy / distance * missile_speed(*missile_info, pet.ranged_level);
-                        x.dir = missile_facing(unit.x, unit.y, dx, dy); x.to = { monsters[monster_index].unit.x, monsters[monster_index].unit.y };
+                        x.dir = missile_facing(unit.x, unit.y, dx, dy); x.aim_at = { monsters[monster_index].unit.x, monsters[monster_index].unit.y };
                         x.friendly = true; x.caster = actor->id; x.level = pet.ranged_level; x.skill = pet.ranged;
                         if (const auto* missile_skill_row = skill_named(missile_info->skill)) x.skill = missile_skill_row->id;   // 'hydra' carries the Hydra skill's damage
                         pending.push_back(std::move(x));
@@ -378,6 +388,13 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 set_mode(*game_data, monster, "NU", now_ms);
             }
             if (monster.mode == "GH" && now_ms < monster.mode_until) continue;
+            if (monster.mode == "GH") {   // its end (FUN_005a8030) goes to NU, whose start (FUN_005a73e0) files the think aidel on
+                set_mode(*game_data, monster, "NU", now_ms);
+                if (monster.next_act <= now_ms) {
+                    const int aidel = game_data->monsters.types[std::size_t(monster.type)].diff[std::size_t(monster.difficulty)].aidel;
+                    monster.next_act = now_ms + std::uint32_t(now_ms < monster.stunned_until ? 0x2d : aidel > 0 ? aidel : 15) * 40;
+                }
+            }
             if (ai_name == "NecroPet") { necropet_turn(pet, now_ms, elapsed, crowd); continue; }
             if (traced) { pet_think_turn(pet, now_ms, elapsed, crowd); continue; }
             // Only a revived monster gets here (Revive, do 58). game.exe raises
@@ -398,7 +415,7 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 const auto sub = [](float cells) { return int(std::floor(cells * 5)); };
                 const int own_x = sub(unit.x), own_y = sub(unit.y), owner_x = sub(actor->player.x), owner_y = sub(actor->player.y);
                 const int gap = d2d::rules::near_distance(owner_x - own_x, owner_y - own_y, kind.size);
-                const auto walk_speed = cells_per_sec(float(kind.velocity)) * float(100 + pet.speed_pct) / 100;
+                const auto walk_speed = cells_per_sec(float(kind.velocity)) * float(std::max(kMonsterVelocityPct + pet.speed_pct, 25)) / 100;   // its walk %: 75 + its stats' (FUN_00573cb0)
                 const int stride = int(std::lround(walk_speed * elapsed * 5 * 4096));
                 if (pet.homing && !unit.path.empty()) {       // the walk the step set going: on to its end
                     if (!walk_on(*level, unit, stride, crowd)) pet.homing = false;
@@ -438,11 +455,13 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                     Foe& foe = foes.emplace_back();
                     foe.x = other.unit.x; foe.y = other.unit.y; foe.level = other.stats.level;
                     foe.alive = other.targetable() && other.mode != "DT";
-                    foe.size = other_type.size; foe.threat = other_type.threat; foe.of = &other; foe.id = other.id; foe.room_stamp = other.unit.room_stamp;
+                    foe.size = other_type.size; foe.threat = other_type.threat; foe.monster = &other; foe.id = other.id; foe.room_stamp = other.unit.room_stamp;
                 }
                 pet.target = search_foe(*game_data, *level, monster, foes, crowd);
             }
             const auto& type_info = game_data->monsters.types[std::size_t(monster.type)];
+            // ponytail: the revived monster's stand-in chase (its own MonStats think isn't run for a pet) keeps its old
+            // pace from 100; a real think's would come from 75 (FUN_00573cb0) as pet_walking's does.
             const float speed = cells_per_sec(float(std::max(type_info.run, type_info.velocity))) * float(100 + pet.speed_pct) / 100;
             if (speed <= 0) {                                // a Hydra: it stands and shoots what comes in range
                 if (pet.target >= 0 && std::hypot(monsters[std::size_t(pet.target)].unit.x - unit.x, monsters[std::size_t(pet.target)].unit.y - unit.y) > 6.f) pet.target = -1;
@@ -510,7 +529,8 @@ auto Fight::pet_walking(Pet& pet, std::uint32_t now_ms, float /* elapsed: a turn
                         velocity = game_data->walk_velocity[cls];
                         if (monster.mode == "RN") run_pct = d2d::rules::run_percent(game_data->walk_velocity[cls], game_data->run_velocity[cls]);
                     }
-                const int sum = 100 + run_pct + monster.move_pct + pet.speed_pct + pet_buff_stat(pet, d2d::d2s::kVelocityPercent);   // Burst of Speed's on a Shadow
+                // The walk %: velocitypercent from 75, as any monster unit's (FUN_00573cb0, 0x573f16; merc_turn), + the rest.
+                const int sum = kMonsterVelocityPct + run_pct + monster.move_pct + pet.speed_pct + pet_buff_stat(pet, d2d::d2s::kVelocityPercent);   // Burst of Speed's on a Shadow
                 const UnitState* walk_at = pet.to_owner ? &actor->player : pet.chase ? &monsters[std::size_t(pet.target)].unit : nullptr;
                 if (walk_on(*level, unit, path_velocity(velocity, std::max(sum, 25)), crowd, walk_at)) return true;
             }
@@ -1288,7 +1308,7 @@ auto Fight::pet_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd) -> void
             Missile x{ missile_info, monster.unit.x, monster.unit.y, 0, 0, 0, now_ms, now_ms + std::uint32_t(std::max(missile_info->range, 1)) * 40, {} };
             const float dx = foe.unit.x - monster.unit.x, dy = foe.unit.y - monster.unit.y, distance = std::max(std::hypot(dx, dy), 0.01f);
             x.velocity_x = dx / distance * missile_speed(*missile_info, pet.ranged_level); x.velocity_y = dy / distance * missile_speed(*missile_info, pet.ranged_level);
-            x.dir = missile_facing(monster.unit.x, monster.unit.y, dx, dy); x.to = { foe.unit.x, foe.unit.y };
+            x.dir = missile_facing(monster.unit.x, monster.unit.y, dx, dy); x.aim_at = { foe.unit.x, foe.unit.y };
             x.friendly = true; x.caster = actor->id; x.level = pet.ranged_level; x.skill = pet.ranged;
             if (const auto* missile_skill_row = skill_named(missile_info->skill)) x.skill = missile_skill_row->id;
             pending.push_back(std::move(x));

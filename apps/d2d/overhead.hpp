@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,6 +78,29 @@ struct OverheadRect { int left = 0, top = 0, right = 0, bottom = 0; };
 // (nullopt), no slot taken. The table reads as four (x, y) pairs, but each
 // dword scales both axes (0049e152..0049e165), so only down-right and
 // up-left are tried (bugs.md #119; d2d matches).
+// A frame's first slots (FUN_004a0e70): the NPC speech box while one is up
+// (0x7bf1c0 == 1), in the overhead buffer's own pixels; none else.
+[[nodiscard]] inline std::vector<OverheadRect> overhead_frame_slots(const std::optional<OverheadRect>& speech_box) {
+    std::vector<OverheadRect> slots;
+    if (speech_box) slots.push_back(*speech_box);
+    return slots;
+}
+
+// game.exe's speech slot on an 800-wide screen: x 0x7bf278 = (W - 0x145) / 2,
+// top 0x7225fc = 12, 0x145 by 0x70 (npc-talk.md "Box").
+[[nodiscard]] constexpr OverheadRect speech_slot(int screen_w) { return { (screen_w - 0x145) / 2, 12, (screen_w - 0x145) / 2 + 0x145, 12 + 0x70 }; }
+
+// The units whose text goes up this frame, in FUN_004a0e70's order: the
+// players' table (d2d_unit_each_table_a_player), then the monsters' (the
+// objects' carry none here); each table's own order is `units`' (not traced).
+template <class Unit, class Speaks, class IsPlayer>
+[[nodiscard]] std::vector<const Unit*> overhead_order(std::span<const Unit> units, Speaks&& speaks, IsPlayer&& is_player) {
+    std::vector<const Unit*> out;
+    for (const auto& unit : units) if (speaks(unit)) out.push_back(&unit);
+    std::ranges::stable_partition(out, [&](const Unit* unit) { return is_player(*unit); });
+    return out;
+}
+
 [[nodiscard]] inline std::optional<OverheadRect> place_overhead(std::vector<OverheadRect>& placed, const OverheadRect& box, int screen_w, int screen_h) {
     static constexpr std::array<int, 8> kSteps = { 1, 1, -1, 1, 1, -1, -1, -1 };
     if (placed.size() >= 16) return box;

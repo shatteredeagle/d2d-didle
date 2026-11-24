@@ -4,6 +4,7 @@
 #include "fight.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "cues.hpp"
 #include "gamedata.hpp"
@@ -16,6 +17,7 @@
 #include <d2s_items.hpp>
 #include <leap.hpp>
 #include <monsters.hpp>
+#include <pets.hpp>
 #include <rules.hpp>
 #include <sequences.hpp>
 #include <shrines.hpp>
@@ -162,6 +164,7 @@ auto Fight::player_fighter(d2d::rules::Fighter* kick ,
                                                             int(actor->character.panel.defense), res, boots).ar_base;
             kick->ar_base = fighter.ar_base; kick->ar_pct = fighter.ar_pct; kick->attack_rating = fighter.attack_rating;
             kick->kick_pct = fighter.kick_pct;
+            kick->item_slow = fighter.item_slow;   // its gear's item_slow events read the unit's whole stat, the weapon's in
         }
         return fighter;
     }
@@ -374,6 +377,7 @@ auto Fight::update_fighters(std::uint32_t now_ms) -> void {
                 }
             }
         }
+        panel.block = actor->player_combat.block;                          // FUN_00622720, for the defence hover
         const auto panel_env = skill_text::with_missiles(*game_data, env);   // FUN_00646d00: SkillDesc calcs with their missiles' operands
         const std::uint32_t chosen[2] = { actor->character.header.left_skill, actor->character.header.right_skill };
         for (std::size_t k = 0; k < 2; ++k) {
@@ -425,7 +429,20 @@ auto Fight::auras_at(float x, float y, bool enemy, const Monster* taker) const -
         for (const auto& pet : actor->pets)
             if (pet.monster.alive() && pet.where == level)
                 add(pet.aura, pet.aura_level, { skill_base, skill_level, no_skills, int(actor->character.stats.get(kLevel)), nullptr }, pet.monster.unit.x, pet.monster.unit.y);
-        return out;
+        // FUN_005cedc0 puts an aura's state through FUN_0056e970 (do 65 on allies; do 66's FUN_005cf2a0, 0x5cf349, and Holy
+        // Freeze's FUN_005d07c0, 0x5d0885, on enemies): a unit holds one list per state, a second source failing under a
+        // higher stored level and only extending an equal one. So of two sources of one aura (the player's and the merc's
+        // Holy Freeze) one's stats count, the higher level's; each caster's pulse still hits (aura_pulse).
+        // At an equal level game.exe keeps the first list but each pulse rewrites its stats (FUN_00627150, 0x5cef1e); here the first
+        // listed (the player's). ponytail: that differs only for a caster-dependent value at one level (no Act 2 merc aura has one).
+        std::vector<AuraOn> one_each;
+        const auto state = [](const AuraOn& aura) { return !aura.skill->auratarget.empty() ? aura.skill->auratarget : aura.skill->aurastate; };
+        for (auto& aura : out) {
+            const auto held = std::ranges::find_if(one_each, [&](const AuraOn& other) { return state(other) == state(aura); });
+            if (held == one_each.end()) one_each.push_back(std::move(aura));
+            else if (aura.level > held->level) *held = std::move(aura);
+        }
+        return one_each;
     }
 
 auto Fight::merc_calc_env() -> d2d::rules::CalcEnv {
@@ -707,7 +724,7 @@ auto Fight::land(std::size_t monster_index, const d2d::rules::Blow& blow, bool b
         if (blow.blocked && !blow.hit) { journal.note(now_ms, CombatEvent::Kind::block, note_source, target.id, note_skill, 0, target.hit_points, by_player); block_anim(*game_data, target, now_ms); return false; }
         if (!blow.hit) { journal.note(now_ms, CombatEvent::Kind::miss, note_source, target.id, note_skill, 0, target.hit_points, by_player); return false; }
         target.hit_class = blow.hit_class;
-        if (by_player) {
+        if (by_player && striker != merc_foe_id()) {   // the merc's own blows (its skill missiles too) leech for it alone (below)
             auto& life = actor->character.stats.values[kLife];
             auto& mana = actor->character.stats.values[kMana];
             const auto life_before = life, mana_before = mana;
@@ -717,6 +734,12 @@ auto Fight::land(std::size_t monster_index, const d2d::rules::Blow& blow, bool b
             if (life > life_before) cues.cue_on(unit_key(kSoundOnPlayer, actor->id), "impact_steal_life", now_ms, actor->player.x, actor->player.y);
             if (mana > mana_before) cues.cue_on(unit_key(kSoundOnPlayer, actor->id), "impact_steal_mana", now_ms, actor->player.x, actor->player.y);
         }
+        // The merc's own leech (FUN_0057c420: a hireling striker, 0x57c58a..0x57c597, takes the player's path without
+        // the steal divisors: merc_strike, plain_missile_hits) heals it through FUN_0057a980: not when it's dying, up to its max.
+        // ponytail: its mana half (FUN_0057aa00): d2d keeps no merc mana; state 0x5c (death_delay) isn't kept; its skill
+        // missiles' blows (Fight::strike on merc_target, missiles.cpp) still take the divisors.
+        if (striker == merc_foe_id() && blow.life > 0 && actor->merc && actor->merc->alive())
+            actor->merc->set_life_fine(int(std::min<std::int64_t>(std::int64_t(merc_max_life()) << 8, std::int64_t(actor->merc->life_fine()) + blow.life)));
         // One poison at a time, the stronger wins (FUN_0057ac50); at 0 life
         // the monster dies to it, the kill the poisoner's (FUN_005a6920).
         if (const double rate = double(blow.poison) / (std::max(blow.poison_ticks, 1) * 40.0);
@@ -746,6 +769,15 @@ auto Fight::land(std::size_t monster_index, const d2d::rules::Blow& blow, bool b
             blow.stun_ticks > 0 && (!stun_type || (!stun_type->boss_column && stun_type->velocity != 0))) {
             const bool special = target.boss != d2d::rules::Boss::none && target.boss != d2d::rules::Boss::minion;
             if (!special || rng(100) >= 90) target.stun_until = target.stunned_until = now_ms + std::uint32_t(std::min(blow.stun_ticks, 250)) * 40;
+        }
+        // Its striker's gear item_slow (ItemStatCost item_slow's events, func 19, FUN_005c0310; FUN_0057c6c0 raises
+        // domeleedamage / domissiledamage on the striker as the hit lands, event 5 / 6): state 0x18 on the target,
+        // held to 50 on a champion, unique, superunique or MonStats boss, 90 on another (rules::item_slow).
+        // ponytail: a fan's side missile (flag 0x10000, rules::missile_fan) skips event 6 in game.exe; not here.
+        if (const auto* slow_type = target.type >= 0 ? &game_data->monsters.types[std::size_t(target.type)] : nullptr; blow.slow != 0 && slow_type) {
+            const bool special = target.boss != d2d::rules::Boss::none && target.boss != d2d::rules::Boss::minion;
+            if (const int slow = d2d::rules::item_slow(blow.slow, 1, special, slow_type->boss_column, false, target.boss == d2d::rules::Boss::superunique))
+                put_slow(*game_data, target, slow, now_ms);
         }
         if (blow.bleed) {
             target.bleed_rate = blow.bleed_fine / (256.0 * 40);                   // 256ths a frame, 40 ms a frame
@@ -1069,7 +1101,7 @@ auto Fight::strike_bolts(const d2d::rules::Skill& skill, std::size_t monster_ind
             const float to_x = (float(2 * subtile(x) - subtile(actor->player.x)) + 0.5f) / 5, to_y = (float(2 * subtile(y) - subtile(actor->player.y)) + 0.5f) / 5;
             for (int k = 0; k < calc(skill, skill.calc[0], lvl); ++k) {
                 auto& bolt = launch(found->second, skill, lvl, x, y, to_x - x, to_y - y, found->second.range + found->second.lev_range * lvl, now_ms);
-                bolt.to = { to_x, to_y }; bolt.bolt = k;
+                bolt.aim_at = { to_x, to_y }; bolt.bolt = k;
                 bolt.struck->push_back(int(monster_index));
             }
             return;

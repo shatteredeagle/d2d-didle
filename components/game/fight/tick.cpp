@@ -4,6 +4,7 @@
 #include "fight.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "cues.hpp"
 #include "gamedata.hpp"
@@ -324,7 +325,10 @@ auto Fight::melee_reach_to(const Monster& target, bool blow) const -> bool {
 
 auto Fight::crowd(Crowd& crowd_out) -> void {
         for (auto& monster : monsters)
-            if (monster.targetable() && std::abs(monster.unit.x - actor->player.x) < 12 && std::abs(monster.unit.y - actor->player.y) < 12) crowd_out.units.push_back(&monster.unit);
+            if (monster.targetable() && std::abs(monster.unit.x - actor->player.x) < 12 && std::abs(monster.unit.y - actor->player.y) < 12) {
+                crowd_out.units.push_back(&monster.unit);
+                crowd_out.held.emplace_back(&monster.landing_mark, &monster.leaping);   // its landing while it leaps (FUN_005d9d50), one taken this frame too
+            }
         for (auto& pet : actor->pets)                                 // pets stand in the way too (Bone Wall)
             if (pet.monster.alive() && pet.where == level) crowd_out.units.push_back(&pet.monster.unit);
     }
@@ -333,7 +337,10 @@ auto Fight::crowd(Crowd& crowd_out) -> void {
 // grid holds every unit's stamp, wherever the acting player stands).
 auto Fight::crowd_around(Crowd& crowd_out, float x, float y) -> void {
         for (auto& monster : monsters)
-            if (monster.targetable() && std::abs(monster.unit.x - x) < 12 && std::abs(monster.unit.y - y) < 12) crowd_out.units.push_back(&monster.unit);
+            if (monster.targetable() && std::abs(monster.unit.x - x) < 12 && std::abs(monster.unit.y - y) < 12) {
+                crowd_out.units.push_back(&monster.unit);
+                crowd_out.held.emplace_back(&monster.landing_mark, &monster.leaping);   // its landing while it leaps (FUN_005d9d50), one taken this frame too
+            }
         for (auto* hero : heroes)
             for (auto& pet : hero->pets)
                 if (pet.monster.alive() && pet.where == level) crowd_out.units.push_back(&pet.monster.unit);
@@ -415,7 +422,17 @@ auto Fight::zealots_spare() const -> bool {
 // A LastCollide row passes the unit it struck last (FUN_005a8730); a
 // Pierce row with a charge left flies on, as skill_missile_hits'.
 auto Fight::plain_missile_hits(Missile& missile, std::size_t monster_index, std::uint32_t now_ms) -> bool {
-        auto blow = d2d::rules::player_blow(d2d::rules::simple_fighter(missile.min, missile.max, missile.attack_rating), target_of(monster_index), missile.level, rng);
+        // The merc's plain shot (a missile row with no Skill, so the owner's weapon damage x SrcDamage / 128, FUN_0064b860)
+        // as its swing's blow (merc_strike): its gear's elements, leech, Crushing Blow (halved), Open Wounds, item_slow,
+        // which a record with SrcDamage carries into the owner's event 6 (record flag 0x20, 0x5ad893).
+        // ponytail: game.exe's roguehire shoots RogueMissile (do 110, FUN_005ce1b0): rogue1, MinDamage / MaxDamage 1 (a
+        // point more than arrow), or magicarrow / explodingarrow from its stats 157 / 158 (FUN_00645f00); d2d flies arrow.
+        d2d::rules::Swing flight{ .srcdam = missile.info ? missile.info->src_damage : 128 };
+        flight.missile = true;
+        auto struck = missile.by_merc ? merc_target(monster_index) : target_of(monster_index);
+        struck.life_steal_divisor = struck.mana_steal_divisor = 1;   // a hireling's leech: no divisor (merc_strike)
+        auto blow = missile.by_merc && actor->merc ? d2d::rules::player_blow(merc_fighter(), struck, actor->merc_st.level, rng, flight)
+                                                   : d2d::rules::player_blow(d2d::rules::simple_fighter(missile.min, missile.max, missile.attack_rating), struck, missile.level, rng);
         if (missile.info) blow.hit_class = missile.info->hit_class;   // an arrow's, not hand to hand's (as a skill's missile, Missiles.txt HitClass)
         land(monster_index, blow, false, now_ms, merc_foe_id());
         monster_return_fire(monster_index, missile, true, now_ms);
@@ -501,7 +518,7 @@ auto Fight::world(bool in_moor, std::uint32_t now_ms, float elapsed, const Crowd
                     for (std::size_t k = 0; k < 4; ++k) fighter.res[k] = std::min(target.res[2 + k], 95);
                     const auto& type_info = game_data->monsters.types[std::size_t(monster.type)];
                     Foe& foe = foes.emplace_back(Foe{ monster.unit.x, monster.unit.y, monster.stats.level, monster.targetable() && monster.mode != "DT", monster.unit.walking, fighter });
-                    foe.size = type_info.size; foe.threat = type_info.threat; foe.of = &monster; foe.id = monster.id; foe.room_stamp = monster.unit.room_stamp;
+                    foe.size = type_info.size; foe.threat = type_info.threat; foe.monster = &monster; foe.id = monster.id; foe.room_stamp = monster.unit.room_stamp;
                     monster_foe_props(*game_data, monster, foe);
                     foe.pick = unit_pick(*game_data, { target.res[0], target.res[1], target.res[2], target.res[3], target.res[4] }, monster.aura, monster.aura_lvl,
                                          d2d::rules::swing_max_damage(monster.swing_stats(), monster.swing_mode));
@@ -624,6 +641,7 @@ auto Fight::world(bool in_moor, std::uint32_t now_ms, float elapsed, const Crowd
                 if (Hero* caster = hero_of(missile.caster)) act_as(*caster);
                 merc_blow = casting_merc = missile.by_merc;
                 const bool moving = missile.velocity_x != 0 || missile.velocity_y != 0;
+                if (missile.skill >= 0 && bolt_heals_ally(missile, now_ms)) return true;   // Holy Bolt on a party member: spent
                 for (std::size_t i = 0; i < monsters.size(); ++i) {
                     auto& monster = monsters[i];
                     if (!monster.targetable()) continue;
@@ -654,6 +672,7 @@ auto Fight::world(bool in_moor, std::uint32_t now_ms, float elapsed, const Crowd
                 merc_blow = casting_merc = missile.by_merc;
                 burst(missile, now_ms);
             });
+            war_cry_reach(*game_data, *level, missiles, monsters, now_ms);   // a monster's nova on its allies (hit 18): the subtiles it just crossed
             merc_blow = casting_merc = false;
             for (auto& foe : foes)                               // the shooters' hit hooks: MonProp's events (knock, crush), Cursed
                 for (const int owner : foe.shot_by)

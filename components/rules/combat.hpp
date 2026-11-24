@@ -60,6 +60,7 @@ struct Fighter {
     int cold_len = 0, poison_len = 0;               // ticks
     int stun_len = 0;                               // stat 66 (gear), ticks
     int crushing = 0, deadly = 0, critical = 0, open_wounds = 0;   // chances, %
+    int item_slow = 0;                    // item_slow (stat 150): gear's event 19 (FUN_005c0310) slows the unit a landed hit strikes
     int mastery_crit = 0;                           // stat 344, the weapon's mastery (FUN_00645830)
     int weapon_block = 0;                           // stat 348, two claws only (FUN_0057dca0)
     bool knockback = false;
@@ -113,6 +114,10 @@ int frame_tick(int frame, int start, int speed);
 int attack_ticks(int frames, int rate, int ias, int wsm, int sias = 0, int start = 0);
 // The tick a swing strikes on: its action frame (the AnimData flag byte), the same clock as attack_ticks.
 int attack_action_tick(int action, int rate, int ias, int wsm, int sias = 0, int start = 0);
+// The char panel's hover percentages: the chance to hit (FUN_004a7340: the player's attack rating against
+// the monster's defence, the player's level first) and to be hit (FUN_004a74a0: the monster's rating
+// against the player's defence, its level first), the inputs as the caller scaled them; held to 5..95.
+int panel_hit_chance(int rating, int defense, int attacker_level, int defender_level);
 
 // The frame a player's A1 or A2 swing starts on (FUN_00623b10, 0x623b88 .. 0x623bfa; every other mode and a monster start on frame 0):
 // the weapon in hand (FUN_00623990) gives its class key (FUN_00629fe0: the weapons.txt wclass through the map at 0x7446a0), which picks
@@ -318,6 +323,7 @@ struct Target {
 struct Blow {
     bool hit = false, blocked = false, crushing = false, deadly = false, bleed = false, knockback = false;
     int bleed_fine = 0;                  // Open Wounds' life regeneration if `bleed`, 256ths a frame, for kOpenWoundsFrames (open_wounds_fine)
+    int slow = 0;                        // the striker's item_slow when it landed (gear's event 19, FUN_005c0310): Fight::land slows the target
     int damage = 0, poison = 0, poison_ticks = 0, chill_ticks = 0;
     int life = 0, mana = 0;              // leeched life and mana in 256ths (FUN_0057c420), what the attacker gains
     int phys = 0;                        // the physical rolled, before resistance (Dragon Tail's fire is a share of it)
@@ -465,6 +471,7 @@ int chill_length(const Fighter& defender, int len);
 // `raw`: the physical before the reduction, in 256ths (what absorbs take from first, StruckBlow::raw).
 // `element_raw` / `element_dealt`: per element type (0 fire, 1 lightning, 2 cold, 4 magic) the rolls summed and what they dealt, whole points.
 struct Taken { bool hit = false, blocked = false, dodged = false; int damage = 0, poison = 0, poison_ticks = 0, chill_ticks = 0, physical = 0, elemental = 0, frac = 0, raw = -1;
+             int physical_fine = 0;   // the physical after the reduction, 256ths (signed): the record's +8 when no absorb took from it (Frozen Armor's gate, FUN_005cac50 0x5cac80)
              std::array<int, 5> element_raw{}, element_dealt{}, element_fine{}, element_took{};   // element_took: what the gear's absorb took off each field (256ths, signed)
              std::optional<int> sum; };   // element_fine: each field after the reduction in 256ths, under 0 kept; sum: the record total before the clamp; `damage` / `frac` are it clamped   // by element type: the rolls before the resistance and what they dealt after it (whole points)
 enum class Motion : std::uint8_t { standing, walking, running };

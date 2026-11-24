@@ -124,6 +124,7 @@ Fighter make_fighter(const Tables& tables, const d2d::d2s::Item* weapon, const d
     fighter.crushing = int(stat(kCrushingBlow)); fighter.deadly = int(stat(kDeadlyStrike) + stat(kDeadlyStrikePerLevel) * clvl / 8); fighter.critical = int(stat(kPassiveCriticalStrike));
     fighter.mastery_crit = int(stat(kPassiveMasteryMeleeCritical)); fighter.weapon_block = int(stat(kPassiveWeaponBlock));
     fighter.open_wounds = int(stat(kOpenWounds));
+    fighter.item_slow = int(stat(kItemSlow));
     fighter.knockback = stat(kKnockback) > 0;
     fighter.prevent_heal = stat(kPreventHeal) > 0;
     fighter.life_steal = int(stat(kLifeDrainMinDamage)); fighter.mana_steal = int(stat(kManaDrainMinDamage));
@@ -180,6 +181,19 @@ int attack_ticks(int frames, int rate, int ias, int wsm, int sias, int start) {
 
 int attack_action_tick(int action, int rate, int ias, int wsm, int sias, int start) {
     return frame_tick(action, start, attack_speed(rate, ias, wsm, sias));
+}
+
+// FUN_004a7340 / FUN_004a74a0's shared arithmetic (tools/emu/hit_chance.py runs the first): a
+// negative defence moves to the rating's side and a negative rating to the defence's; both 0 is 100 %;
+// else rating x 100 / (rating + defence), then x 2 x the attacker's level / (both levels), truncated
+// (idiv); FUN_004a7340 and FUN_004a7180 (the be-hit's caller) hold it to 5..0x5f.
+int panel_hit_chance(int rating, int defense, int attacker_level, int defender_level) {
+    if (defense < 0) { rating -= defense; defense = 0; }
+    if (rating < 0) { defense -= rating; rating = 0; }
+    const int pct = rating == 0 && defense == 0 ? 100 : rating * 100 / (rating + defense);
+    const int both = attacker_level + defender_level;
+    const int result = both == 0 ? pct : attacker_level * pct * 2 / both;
+    return std::clamp(result, 5, 0x5f);
 }
 
 int attack_start_frame(int player_class, std::string_view wclass) {
@@ -764,6 +778,7 @@ Blow player_blow(const Fighter& fighter, const Target& target, int clvl, Rng& rn
     // The stun: the skill's, else the gear's stat 66 x the share (FUN_0057b7d0: [0x11] when 0).
     const int stun = swing.stun_ticks > 0 ? swing.stun_ticks : fighter.stun_len * swing.srcdam / 128;
     if (swing.smite) {
+        blow.slow = fighter.item_slow;   // a Smite is a melee record too: event 5 carries item_slow's func 19
         blow.damage = phys;
         blow.knockback = swing.knockback;
         blow.stun_ticks = std::min(stun, 250);
@@ -812,6 +827,7 @@ Blow player_blow(const Fighter& fighter, const Target& target, int clvl, Rng& rn
     blow.life = leech_fine(fine, after_crush, fighter.life_steal, target.life_steal_divisor);
     blow.mana = leech_fine(fine, after_crush, fighter.mana_steal, target.mana_steal_divisor);
     blow.bleed = fighter.open_wounds > 0 && rng(100) < fighter.open_wounds;
+    blow.slow = fighter.item_slow;   // its gear's domeleedamage / domissiledamage (event 5 / 6) carry item_slow's func 19
     if (blow.bleed) blow.bleed_fine = open_wounds_fine(clvl, target.special);
     blow.knockback = fighter.knockback || swing.knockback;
     blow.stun_ticks = std::min(stun, 250);
@@ -893,6 +909,7 @@ Taken monster_blow(const Fighter& defender, int dlvl, Motion motion, const MonSt
     // (+0x4c), which is clamped once (0057c852). A type's rows are one field of the record.
     const int physical_fine = reduce_fine_signed(taken.raw, defender.dr_pct, defender.dr_flat);
     taken.physical = std::max(physical_fine, 0) >> 8;
+    taken.physical_fine = physical_fine;
     std::int64_t total = physical_fine;
     for (const auto& element : attacker.elements) {
         if (element.type < 0 || element.mode != (second_attack ? "A2" : "A1") || (element.pct < 100 && rng(100) >= element.pct)) continue;

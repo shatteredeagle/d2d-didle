@@ -5,6 +5,7 @@
 #include "gamedata.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "game.hpp"
 #include "log.hpp"
 
@@ -27,6 +28,7 @@
 #include <tile_pick.hpp>
 #include <txt.hpp>
 #include <unit_size.hpp>
+#include <wav_length.hpp>
 
 #include <algorithm>
 #include <array>
@@ -105,6 +107,19 @@ const GameData::AnimTiming& timing_of(const GameData& game_data, std::map<Key, G
     return found->second;
 }
 // A monster's or object's COF timing for a mode, cached by the COF it names.
+std::uint32_t GameData::sound_ms(int index) const {
+    if (index < 0 || std::size_t(index) >= sounds.size()) return 0;
+    if (const auto found = sound_lengths.find(index); found != sound_lengths.end()) return found->second;
+    std::uint32_t length = 0;
+    for (const char* folder : { R"(data\global\sfx\)", R"(data\local\sfx\)" })
+        if (const auto file = mpqs.try_read(std::string(folder) + sounds[std::size_t(index)].file)) {
+            length = d2d::rules::wav_ms(*file).value_or(0);
+            break;
+        }
+    sound_lengths.emplace(index, length);
+    return length;
+}
+
 const GameData::AnimTiming& GameData::npc_timing(const Npc& npc, std::string_view mode) const {
     auto key = npc.root + "/" + npc.code + "/" + std::string(mode) + "/" + std::string(cof_weapon_class(npc, mode));
     for (const auto& component : npc.comp) key += "/" + component;
@@ -174,7 +189,8 @@ Npc monster_npc(const GameData& game_data, const d2d::txt::Table& monstats, cons
                  std::atoi(std::string(ms2.get(row2, "Utrans(H)")).c_str()) };
     if (const auto velocity = monstats.get(row, "Velocity"); !velocity.empty()) npc.velocity = float(std::atoi(std::string(velocity).c_str()));
     const auto ai_name = monstats.get(row, "AI");
-    npc.town_ai = ai_name == "Npc" ? TownAi::npc : ai_name == "Towner" ? TownAi::towner : ai_name == "Vendor" ? TownAi::vendor : ai_name == "JarJar" ? TownAi::jarjar : TownAi::none;
+    npc.town_ai = ai_name == "Npc" ? TownAi::npc : ai_name == "Towner" ? TownAi::towner : ai_name == "Vendor" ? TownAi::vendor : ai_name == "JarJar" ? TownAi::jarjar
+                : ai_name == "Navi" ? TownAi::navi : TownAi::none;
     npc.modes = (ms2.get(row2, "mWL") == "1" ? 1u << 2 : 0u) | (ms2.get(row2, "mS1") == "1" ? 1u << 8 : 0u) | (ms2.get(row2, "mS2") == "1" ? 1u << 9 : 0u);
     // Hover name: MonStats' string key, only for units MonStats2 marks
     // selectable (isSel) — not the chicken or the camp's guard rogues,
@@ -779,25 +795,22 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
     npc.env_effect = objects.get(row, "EnvEffect") == "1";
     npc.base_w = "hth";
     for (std::size_t mode = 0; mode < 8; ++mode) npc.lit[mode] = std::uint8_t(std::atoi(std::string(objects.get(row, "Lit" + std::to_string(mode))).c_str()));
-    const bool lit_mode = npc.preoperated || (objects.get(row, "Mode2") == "1" && !objects.get(row, "Lit2").empty()
-                 && objects.get(row, "Lit2") != "0" && npc.operate_fn != d2d::rules::operate_fn::kShrine && npc.operate_fn != d2d::rules::operate_fn::kChest   // shrines / chests: NU until used
-                 && npc.operate_fn != d2d::rules::operate_fn::kCairnStone && npc.operate_fn != d2d::rules::operate_fn::kGibbet   // Cairn stones / the Gibbet: mode 0 until touched (InitFn 6 / 7)
-                 && npc.operate_fn != d2d::rules::operate_fn::kSunAltar   // the Tainted Sun's altar: its quest's mode, 0 till used (InitFn 20)
-                 && npc.operate_fn != d2d::rules::operate_fn::kCubeChest && npc.operate_fn != d2d::rules::operate_fn::kScrollChest
-                 && npc.operate_fn != d2d::rules::operate_fn::kShaftChest   // the Horadric Staff's chests: shut till opened (InitFns 31..33 do nothing)
-                 && (npc.operate_fn != d2d::rules::operate_fn::kWaypoint || d2d::rules::level_ids::is_town(into.id))   // waypoints: on in towns (InitFn 17)
-                 && oid != d2d::rules::object_ids::kHellgate   // the hellgate: a3q6's mode, 0 till Mephisto's dead (InitFn 44)
-                 && npc.operate_fn != d2d::rules::operate_fn::kHellforge   // the Hellforge: a4q3's mode, 0 till the soulstone's set (InitFn 48)
-                 && npc.operate_fn != d2d::rules::operate_fn::kSeal && npc.operate_fn != d2d::rules::operate_fn::kSealInfector   // the seals: shut (InitFn 56)
-                 && npc.operate_fn != d2d::rules::operate_fn::kSealDeSeis && npc.operate_fn != d2d::rules::operate_fn::kSealVizier);
-    npc.mode   = init_mode && !npc.preoperated ? init_mode : lit_mode ? "ON" : "NU";
-    // Hover name when selectable in its start mode (Selectable0 = NU,
-    // 2 = ON): objects.txt Name through the string tables.
-    if (objects.get(row, lit_mode ? "Selectable2" : "Selectable0") == "1") {
-        const std::string key(objects.get(row, "Name"));
-        auto name_found = lookup_string(game_data, key);
-        npc.name = name_found ? u16_to_latin1(*name_found) : key;
+    // Its start mode: a preset object is made in mode 0 (the DS1 loader, FUN_00665950: drlg ds1_units),
+    // as one an object group lays (FUN_00555230); then its InitFn (table 0x731bc0) may set one
+    // (FUN_00624690), read in each: 8 (0x5500c0) 2; 10 (FUN_0054f860) 2 outside the town; 12
+    // (FUN_0054fe70) and 59 (FUN_0054fe10) 1 from mode 0; 14 (0x5500d0) 1; and 22, 26, 28, 34
+    // above. 13 (FUN_00594020) sets 2 only when FUN_00543640 finds no quest record, which a game has. A PreOperate one is ON. Every other
+    // InitFn sets none here (1..3, 5, 24, 27, 57, 58: none at all) or sets its quest's (the stones,
+    // the Gibbet, the altars, the seals, the portals, ...: their World code). The town's waypoint is
+    // on (InitFn 17 activates it where the player has it: game.exe's list, d2d's town rule).
+    const int init_fn = std::atoi(std::string(objects.get(row, "InitFn")).c_str());
+    if (!init_mode) {
+        if (init_fn == 8 || (init_fn == 10 && into.id != d2d::rules::level_ids::kRogueEncampment)) init_mode = "ON";
+        else if (init_fn == 12 || init_fn == 14 || init_fn == 59) init_mode = "OP";
+        else if (init_fn == 17 && d2d::rules::level_ids::is_town(into.id)) init_mode = "ON";
     }
+    const bool lit_mode = npc.preoperated || (init_mode && std::string_view(init_mode) == "ON");
+    npc.mode   = init_mode && !npc.preoperated ? init_mode : lit_mode ? "ON" : "NU";
     // Where it blocks walking, by mode (stamp_footprints takes its start mode's).
     npc.object_id = oid;
     npc.name_offset = std::atoi(std::string(objects.get(row, "NameOffset")).c_str());
@@ -817,6 +830,13 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
         npc.loop_from[mode] = std::uint8_t(std::atoi(std::string(objects.get(row, "Start" + std::to_string(mode))).c_str()));
         npc.frame_delta[mode] = std::uint16_t(std::atoi(std::string(objects.get(row, "FrameDelta" + std::to_string(mode))).c_str()));
     }
+    // Hover name: objects.txt Name through the string tables, for one Selectable in any mode; the
+    // hover takes it in the modes it's Selectable in (Selectable0..7 by the mode it's in, ingame.cpp).
+    if (npc.selectable != 0) {
+        const std::string key(objects.get(row, "Name"));
+        auto name_found = lookup_string(game_data, key);
+        npc.name = name_found ? u16_to_latin1(*name_found) : key;
+    }
     npc.sync = objects.get(row, "Sync") == "1";
     npc.size_x = std::atoi(std::string(objects.get(row, "SizeX")).c_str());
     npc.size_y = d2d::rules::unit_size_y(int(d2d::rules::UnitType::kObject), std::atoi(std::string(objects.get(row, "SizeY")).c_str()));   // FUN_006205a0
@@ -826,6 +846,29 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
     npc.x = (float(spot_x) + 0.5f) / 5;
     npc.y = (float(spot_y) + 0.5f) / 5;
     into.npcs.push_back(std::move(npc));
+}
+
+// An Animate preset's tiles (Act 4's lava): FUN_0066d440 lists frames 1..n-1 after the room's other tiles, hidden
+// (+0x14 | 8: the floor draw at 0x4dee52 skips 0x408), with a record {frames, n, position, speed, next}; the speed
+// is its LvlPrest row's +0x24, which no column fills (0x61ec90's field table: Expansion +0x20, SizeX +0x28), so 0:
+// 0x50. Each tick (FUN_0066d410 from 0x61aefd) FUN_0066d3b0 hides the shown frame, steps the position by the speed
+// mod n << 8 and shows frame position >> 8; every room starts at 0, so all run in step.
+// ponytail: the shown frame is drawn in frame 0's place. game.exe adds frames 1..n-1 to the room's list unchained
+// (0x66d6a1: edx 0), and where its floor draw puts them against the rock after them isn't read. The tick is one a
+// game frame (40 ms), also not read.
+const d2d::dt1::Tile* animated_tile(std::span<const Level::Pick> picks, std::size_t index, std::uint32_t elapsed_ms) {
+    const auto& pick = picks[index];
+    if (pick.frames == 0) return pick.tile;
+    if (pick.frame != 0) return nullptr;
+    const auto showing = std::uint8_t(std::uint64_t(elapsed_ms / 40) * 0x50 / 256 % pick.frames);
+    if (showing == 0) return pick.tile;
+    // The nth animated tile of its layer in the cell that has this frame owns the nth pick of it after them all.
+    std::size_t nth = 0;
+    for (std::size_t other = 0; other < index; ++other)
+        if (picks[other].frames > showing && picks[other].frame == 0 && picks[other].layer == pick.layer) ++nth;
+    for (const auto& other : picks)
+        if (other.frames && other.layer == pick.layer && other.frame == showing && nth-- == 0) return other.tile;
+    return pick.tile;
 }
 
 // A level's tile lookup and collision grid, once its ds1 and dt1s are in.
@@ -1069,7 +1112,7 @@ std::vector<d2d::drlg::BuiltRoom> lay_tiles(Level& level, const std::vector<d2d:
             cell_picks.push_back(
                 { std::uint8_t(tile.layer), std::uint8_t(tile.orient), drawn,
                   tile.layer != 2 && (tile.word & 0x80000000u) != 0,
-                  cell, stamp, Level::never_fades(tile.word, drawn->material_flags) });
+                  cell, stamp, Level::never_fades(tile.word, drawn->material_flags), tile.frame, tile.frames });
         }
     return built;
 }

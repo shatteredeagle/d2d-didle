@@ -23,13 +23,13 @@
 #include "roster.hpp"
 #include "scene.hpp"
 #include "scroll.hpp"
-#include "skillbar.hpp"
-#include "skillpad.hpp"
+#include "skills/bar.hpp"
+#include "skills/pad.hpp"
 #include "store.hpp"
 #include "teleport_aim.hpp"
 #include "tile_blit.hpp"
-#include "touch_gestures.hpp"
-#include "touch_input.hpp"
+#include "touch/gestures.hpp"
+#include "touch/input.hpp"
 #include "ui.hpp"
 #include "unit_slide.hpp"
 #include "use_item.hpp"
@@ -667,7 +667,7 @@ struct ClientSession {
     std::uint32_t amb_next = 0, amb_last = 0;
     d2d::rules::Rng sound_rng{ 0x5eed5u };
     std::vector<int> gossip_pick;          // per world NPC: chosen gossip topic, -1 = not yet
-    SkillBar skillbar{ scene, character };        // the skill buttons, picker and hotkeys (skillbar.hpp)
+    SkillBar skillbar{ scene, character };        // the skill buttons, picker and hotkeys (skills/bar.hpp)
     int skillbar_set = -1;                        // the weapon set the buttons' skills are for
     // Each local player's charged entries on their hands and hotkeys (the
     // items' ids, -1 none), by Hero::id, while the screen's skillbar is
@@ -679,6 +679,10 @@ struct ClientSession {
     std::map<int, HandItems> hand_items;
     void load_hands(int id);                      // the skillbar's items from hand_items[id] (none yet: -1)
     int   hovered_npc = -1;                // Level::npcs index under the cursor (last frame); <= -10: monster -10 - i
+    // The char panel's hover monsters (FUN_00466de0, as the cursor takes a unit): a monster not a MonStats
+    // npc, Align not 1, MonStats2 isAtt sets the to-hit one (0x711f90), not inert as well the be-hit one
+    // (0x711f94); a new game starts both at 0x13 (FUN_00467a00).
+    int   panel_tohit_class = 0x13, panel_behit_class = 0x13;
     std::uint32_t now_ms = 0;              // this frame's ms (devctl)   // shrines / chests used: when
     bool  player_walked = false;           // `walking` as of the last frame
     bool skip_draw = false;                // lockstep stepping: run the frame, do not draw it

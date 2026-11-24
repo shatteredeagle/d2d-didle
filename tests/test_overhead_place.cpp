@@ -11,8 +11,11 @@
 #include <cstdio>
 #include <exception>
 #include <optional>
+#include <span>
 #include <vector>
 
+using d2d::client::overhead_frame_slots;
+using d2d::client::overhead_rects_meet;
 using d2d::client::OverheadRect;
 using d2d::client::place_overhead;
 
@@ -41,6 +44,18 @@ int main() try {
     std::vector<OverheadRect> sixteen(16, OverheadRect{ 0, 0, 800, 600 });
     const auto unchecked = place_overhead(sixteen, first, 800, 600);
     assert(unchecked && unchecked->left == 100 && sixteen.size() == 16);
+    // With the NPC speech up the frame starts with its box (FUN_004a0e70): 0x145 x 0x70 at ((W - 0x145) / 2, 12),
+    // so an overhead text there moves off it; with none the frame starts empty.
+    assert(overhead_frame_slots(std::nullopt).empty());
+    auto speech = overhead_frame_slots(d2d::client::speech_slot(800));
+    assert(speech.size() == 1 && speech[0].left == 237 && speech[0].top == 12 && speech[0].right == 562 && speech[0].bottom == 124);
+    const auto off_box = place_overhead(speech, { 300, 50, 380, 71 }, 800, 600);
+    assert(off_box && !overhead_rects_meet(*off_box, speech[0]));
+    // The players' table before the monsters' (FUN_004a0e70), each in its own order; a silent unit takes no slot.
+    struct Speaker { int id; bool player, speaks; };
+    const std::vector<Speaker> crowd{ { 1, false, true }, { 2, true, true }, { 3, false, false }, { 4, false, true }, { 5, true, true } };
+    const auto order = d2d::client::overhead_order(std::span<const Speaker>(crowd), [](const Speaker& unit) { return unit.speaks; }, [](const Speaker& unit) { return unit.player; });
+    assert(order.size() == 4 && order[0]->id == 2 && order[1]->id == 5 && order[2]->id == 1 && order[3]->id == 4);
     std::puts("overhead place ok");
     return 0;
 } catch (const std::exception& error) {

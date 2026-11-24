@@ -10,7 +10,7 @@
 #include "scene.hpp"
 #include "store.hpp"
 #include "tile_blit.hpp"
-#include "touch_input.hpp"
+#include "touch/input.hpp"
 #include "ui.hpp"
 #include "watchdog.hpp"
 #include "world_view.hpp"
@@ -195,8 +195,9 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
             if (std::abs(x - cam_x) >= 14 || std::abs(y - cam_y) >= 14) continue;
             const auto& anim = scene.npc_anim(npc, state && state->walking ? std::string_view("WL") : state && !state->mode.empty() ? state->mode : std::string_view(npc.mode));
             static const std::string none;
-            // An object in a new mode keeps its name where it's Selectable in it (an open door).
-            const bool unselectable = state && !state->mode.empty() && npc.root == "objects" && !(npc.selectable >> game::mode_index(state->mode) & 1);
+            // An object's name shows in the modes it's Selectable in: its start mode, or the one it's in now (an open door).
+            const std::string_view object_mode = state && !state->mode.empty() ? std::string_view(state->mode) : std::string_view(npc.mode);
+            const bool unselectable = npc.root == "objects" && !(npc.selectable >> game::mode_index(object_mode) & 1);
             units.push_back({ x, y, &anim, state ? state->dir : 0, unselectable ? &none : &npc.name, state ? state->mode_ms : 0, int(i) });
             if (state && state->alert) {
                 units.back().overlay = &scene.npc_alert;
@@ -264,14 +265,32 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
         // 0x12 + 15 a line (the first lines in the last slots). Before
         // both, FUN_0049e070 moves a box clear of the frame's earlier ones
         // (place_overhead), or drops it.
-        // ponytail: game.exe's frame starts with the NPC menu in slot 0
-        // (FUN_004a0e70, 0x7bf1c0 == 1) and walks its unit tables in an
-        // order not traced; d2d starts empty and goes in `units` order.
-        std::vector<OverheadRect> overhead_slots;
+        // FUN_004a0e70 starts the frame's slots with the NPC speech box while
+        // one is up (0x7bf1c0 == 1): its x (0x7bf278, (W - 0x145) / 2), its
+        // top (0x7225fc, 12), 0x145 by 0x70 (npc-talk.md "Box"), so no box
+        // lands on it; then the players', the monsters' and the objects' tables.
+        // ponytail: each table's own order isn't traced; within each d2d goes in `units` order.
+        // The speech box in the world buffer's pixels (the screen's start at `off`); the touch layout's box
+        // is where draw_speech paints it there (a d2d layout, no game.exe slot of its own).
+        std::optional<OverheadRect> speech_box;
+        if (speech && speech->npc >= 0) {
+            OverheadRect box = speech_slot(int(kScreenWidth));
+            if (hud.touch_compact) {
+                const int box_h = touch_speech_box_height(int(speech->lines.size()), touch::safe_inset.top, touch::safe_inset.bottom);
+                const int box_x = int(touch::safe_inset.left + (800.f - touch::safe_inset.left - touch::safe_inset.right - 0x145) * .5f);
+                const int top = touch_speech_box_top(box_h, touch::safe_inset.top, touch::safe_inset.bottom);
+                box = { box_x, top - 5, box_x + 0x145, top - 5 + box_h };
+            }
+            box.left += off; box.right += off;
+            speech_box = box;
+        }
+        auto overhead_slots = overhead_frame_slots(speech_box);
+        const auto speakers = overhead_order(std::span<const Unit>(units), [](const Unit& unit) { return unit.says || !unit.said.empty(); },
+                                             [](const Unit& unit) { return unit.npc == -1 || unit.npc <= -4000; });
         const auto& chat_font = scene.font_chat.line_height() > 0 ? scene.font_chat : scene.font;
         const auto& says_pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
-        for (const auto& unit : units) {
-            if (!unit.says && unit.said.empty()) continue;
+        for (const Unit* speaker : speakers) {
+            const auto& unit = *speaker;
             const bool player = unit.npc == -1 || unit.npc <= -4000;
             const int point_x = world_w / 2 + int(std::lround(((unit.x - cam_x) - (unit.y - cam_y)) * (kIsoW / 2)));
             const int point_y = kFloorViewY + int(std::lround(((unit.x - cam_x) + (unit.y - cam_y)) * (kIsoH / 2))) - (player ? 0x1e : 10);
@@ -441,7 +460,7 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                     }
                 }
                 draw_inventory(framebuffer, scene, layout, *inventory,
-                               mouse_x, mouse_y, hover_wearer, &sell_price, hud.weapon_set_two, hud.header, hud.uninterruptable);
+                               mouse_x, mouse_y, hover_wearer, &sell_price, hud.weapon_set_two, hud.header, hud.uninterruptable, hud.item_tip);
                 if (hud_stats) draw_gold(framebuffer, scene, *hud_stats, false);
             }
         };
@@ -453,20 +472,24 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                 if (hud_stats) draw_gold(framebuffer, scene, *hud_stats, true);
             }
         };
-        if (char_stats) draw_char_panel(framebuffer, scene, *char_stats, panel ? *panel : PanelStats{}, name, class_idx, stat_pressed);
-        // Each panel draws its own hover text: the one under the mouse goes last so
+        if (char_stats) {
+            draw_char_panel(framebuffer, scene, *char_stats, panel ? *panel : PanelStats{}, name, class_idx, stat_pressed);
+            draw_char_tooltips(framebuffer, scene, *char_stats, panel ? *panel : PanelStats{}, hud, mouse_x, mouse_y);
+        }
+        // The store draws its own hover text: the panel under the mouse goes last so
         // the other doesn't cover it (the store on the left, the inventory right).
+        // The inventory's and storage's go to hud.item_tip when set, drawn after every panel.
         if (mouse_x < int(kScreenWidth) / 2) { draw_inventory_panel(); draw_store_panel(); }
         else                                 { draw_store_panel(); draw_inventory_panel(); }
         if (stash) {
             const int expansion_index = stash_expansion ? 1 : 0;
             if (cube_open)
                 draw_storage(framebuffer, scene, *stash, scene.cube_panel, scene.cube_layout, d2d::d2s::item_panel::kCube, mouse_x, mouse_y,
-                             hover_wearer, cube_open == 2);
+                             hover_wearer, cube_open == 2, hud.item_tip);
             else
             {
                 draw_storage(framebuffer, scene, *stash, scene.stash_panel[std::size_t(expansion_index)], scene.stash_layout[std::size_t(expansion_index)], d2d::d2s::item_panel::kStash,
-                             mouse_x, mouse_y, hover_wearer);
+                             mouse_x, mouse_y, hover_wearer, false, hud.item_tip);
                 if (hud_stats) draw_stash_gold(framebuffer, scene, *hud_stats, mouse_x, mouse_y, stash_expansion);
             }
         }

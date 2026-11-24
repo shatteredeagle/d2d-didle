@@ -4,9 +4,9 @@
 
 #include "common.hpp"
 #include "scene.hpp"
-#include "touch_quest_notice.hpp"
+#include "touch/quest_notice.hpp"
 
-#include <ai.hpp>
+#include <ai/units.hpp>
 #include <automap_cells.hpp>
 #include <d2s.hpp>
 #include <d2s_items.hpp>
@@ -31,6 +31,11 @@
 
 namespace d2d::client {
 
+// An item's hover text kept for the frame's late draw, over every panel
+// (FUN_00502280's one buffer: the last kept wins). No lines: none kept.
+struct KeptHover { std::vector<TextLine> lines; int left = 0, right = 0, top = 0, bottom = 0; };
+void draw_kept_hover(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const KeptHover& kept);
+
 // The inventory panel (inventory.txt "<Class>2" layout, invchar6.dc6):
 // grid items (panel 1) centred in their w x h cell block, equipped items
 // centred in their body slot's box. Palette: the act's, like the world.
@@ -45,7 +50,8 @@ void draw_inventory(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
                     const std::vector<d2d::d2s::Item>& items, int mouse_x = -1, int mouse_y = -1, const d2d::rules::Wearer* wearer = nullptr,
                     const std::function<std::string(const d2d::d2s::Item&)>* price = nullptr, bool weapon_set_two = false,
                     const d2d::d2s::Header* header = nullptr,    // the player's quest words (tint_cells)
-                    bool player_state_36 = false);               // the player in state 0x36 (View::uninterruptable): every grid item red
+                    bool player_state_36 = false,                // the player in state 0x36 (View::uninterruptable): every grid item red
+                    KeptHover* tip = nullptr);                   // set: the hover text goes here (draw_kept_hover); null: drawn at once
 
 // The grid's items sit on a colour (FUN_00483ff0 -> FUN_004839d0): each cell
 // filled at 25 % over what's there (draw mode 0). Red (kind 0) when the wearer
@@ -169,7 +175,7 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
 // The maxima include what's worn (Fight::item_max).
 // The shown life / mana / stamina glide (FUN_00496dd0: rules::glide) on
 // the client's frame (`frame`, 25 a second).
-// The skill buttons' icons aren't this draw's: SkillBar (skillbar.hpp)
+// The skill buttons' icons aren't this draw's: SkillBar (skills/bar.hpp)
 // draws them, as FUN_004a9870 (skills.md "Skill HUD").
 struct HudHover { int centre = 0, bottom = 0; TextLine line; };   // a bar's hover text, centred on `centre`
 struct Hud { bool poisoned = false, running = false, run_down = false, weapon_set_two = false, hidden = false, left_open = false, right_open = false, stamina_blue = false, stamina_shrine = false;
@@ -183,8 +189,14 @@ struct Hud { bool poisoned = false, running = false, run_down = false, weapon_se
              int holy_shield = 0;                        // effective Holy Shield level while state 0x65 is on, else 0 (FUN_00485be0)
              std::array<std::string, 2> run_keys{};      // Toggle Run's keys by name, slot 1 then slot 0; empty: unbound (FUN_00497300)
              bool touch_inv_anchor = false, touch_store_right = false, touch_compact = false;     // touch: classic panel X (flags stay off)
-             bool uninterruptable = false; };            // View::uninterruptable: the player in state 0x36 (the grid's tint)
+             bool uninterruptable = false;               // View::uninterruptable: the player in state 0x36 (the grid's tint)
+             KeptHover* item_tip = nullptr;              // set: the inventory's and storage's item hover text goes here, for the frame's late draw
+             int tohit_class = 0x13, behit_class = 0x13; };   // the char panel's hover monsters (0x711f90 / 0x711f94, FUN_00466de0)
 void draw_hud_hovers(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<HudHover>& hovers);
+// The char panel's hover percentages under the mouse (FUN_004a7ae0: the chance to hit by attack line;
+// FUN_004a7180: to block and to be hit, on the defence), against the client's hover monsters (Hud).
+void draw_char_tooltips(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const d2d::d2s::Stats& stats,
+                        const PanelStats& panel, const Hud& hud, int mouse_x, int mouse_y);
 void draw_hud(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const d2d::d2s::Stats& stats,
               const Hud& hud = {}, int mouse_x = -1, int mouse_y = -1);
 // The run button's hit box (FUN_00497440): x W/2-145..W/2-128 by
@@ -227,7 +239,8 @@ std::array<int, 4> grid_rect(const Scene& scene, const Scene::InvLayout& layout,
 // The Cube's also has its Transmute button (FUN_0048edf0, state 0xe).
 void draw_storage(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<d2d::d2s::Item>& items,
                   const d2d::dc6::Sprite& art, const Scene::InvLayout& layout, int panel,
-                  int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer, bool transmute_down = false);
+                  int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer, bool transmute_down = false,
+                  KeptHover* tip = nullptr);    // as draw_inventory's
 // Over the Cube's Transmute button (FUN_0048a000)?
 bool transmute_at(const Scene& scene, int mouse_x, int mouse_y);
 

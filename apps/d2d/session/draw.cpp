@@ -16,9 +16,9 @@
 #include "platform.hpp"
 #include "roster.hpp"
 #include "scene.hpp"
-#include "skill_tree_close.hpp"
-#include "skillpad.hpp"
-#include "skilltree.hpp"
+#include "skills/pad.hpp"
+#include "skills/tree.hpp"
+#include "skills/tree_close.hpp"
 #include "storage_close.hpp"
 #include "store.hpp"
 #include "tile_blit.hpp"
@@ -342,6 +342,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             belt_names = { name(pad::Action::Belt1), name(pad::Action::Belt2), name(pad::Action::Belt3), name(pad::Action::Belt4) };
         }
         std::vector<HudHover> hud_hovers;   // the bars' hover texts, drawn after the mini-panel as FUN_00503000 does
+        KeptHover item_tip;                 // the inventory's / stash's / cube's hovered item, drawn as late
         int holy_shield = 0;
         if (const auto skill = scene->skills.by_name.find("Holy Shield"); skill != scene->skills.by_name.end() && std::ranges::contains(view.buffs, skill->second))
             holy_shield = d2d::game::skill_level(*scene, character, skill->second, {});
@@ -358,7 +359,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                       !(pmode == kModeDD && !view.corpses.empty()),    // dead, the corpse lies there instead
                       &player_look, alt_held || pad_show_items || function_held(keys::kShowItems),   // Alt, or a slot bound to Show Items
                       Hud{ view.poisoned, view.running, run_down, character.header.weapon_set != 0, coop_hud_hidden() || touch_compact,
-                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes);
+                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes);
         for (const auto& body : view.bodies)                       // local co-op: a body being raised
             if (body.raisers > 0 || body.raised > 0) {
                 const float dx = body.x - cam_x, dy = body.y - cam_y;
@@ -400,6 +401,18 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             }
         }
         if (pad_target) hovered_npc = pad_hover_npc(pad_action_pick());
+        if (const int hovered = hovered_monster(); hovered >= 0 && scene) {        // FUN_00466de0: the unit the cursor took,
+            // picked this frame against this view (a later publish can refill the index)
+            const int hover_class = view.monsters[std::size_t(hovered)].type;
+            if (hover_class >= 0 && std::size_t(hover_class) < scene->monsters.types.size()) {
+                const auto& type_info = scene->monsters.types[std::size_t(hover_class)];
+                const bool npc = std::size_t(hover_class) < scene->mon_is_npc.size() && scene->mon_is_npc[std::size_t(hover_class)];
+                if (!npc && type_info.align != 1 && type_info.is_att) {
+                    panel_tohit_class = hover_class;
+                    if (!type_info.inert) panel_behit_class = hover_class;
+                }
+            }
+        }
         view_overlays(framebuffer, *scene, view, hovered_monster(), cam_x, cam_y, unit.x, unit.y, &light);
         draw_hold_cue(framebuffer);
         if ((!coop_hud_hidden() || skillbar.picking) && (!touch_hides_classic_hud() || skillbar.picking != 0))
@@ -475,6 +488,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                 const int bottom = int(kScreenHeight) - 0x32 - 0x1a;
                 draw_hover_text(framebuffer, *scene, { { std::move(tip), kTxtWhite } }, button_x - 3, button_x - 3, bottom, bottom);
             }
+        draw_kept_hover(framebuffer, *scene, item_tip);   // over the panels' gold and close buttons and the stash (FUN_00503000)
         draw_hud_hovers(framebuffer, *scene, hud_hovers);
         if (game_menu.open) game_menu.draw(framebuffer, *scene);
         if (pad_playing && pad_config.skill_buttons) {

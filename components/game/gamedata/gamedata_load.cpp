@@ -257,6 +257,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
             type_info.critter = ms2.get(monstats2_row, "critter") == "1";
             type_info.small = ms2.get(monstats2_row, "small") == "1"; type_info.large = ms2.get(monstats2_row, "large") == "1";
             type_info.is_att = ms2.get(monstats2_row, "isAtt") == "1";
+            type_info.inert = ms2.get(monstats2_row, "inert") == "1";
             type_info.hit_class = num(ms2.get(monstats2_row, "HitClass"));
             type_info.pieces = num(ms2.get(monstats2_row, "TotalPieces"));
             type_info.spawn_col = num(ms2.get(monstats2_row, "spawnCol"));
@@ -335,7 +336,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     }
     // A second pass loads the ExplosionMissile rows the first pass's name
     // (Missiles.txt +0x16: fireexplode after a fire bolt) and their
-    // CltSubMissile1 (+0x1e: lightninghit, client do 8's trail).
+    // CltSubMissile1 / 2 (+0x1e: lightninghit, client do 8's trail; +0x20: client do 26's rocks).
     std::unordered_set<std::string> explosions;
     for (int pass = 0; pass < 2; ++pass)
     for (std::size_t row_index = 0; row_index < missiles_table.size(); ++row_index) {
@@ -343,6 +344,9 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         const std::string name(missiles_table.get(row_index, "Missile"));
         bool used = name == "arrow" || name == "denofevillight" || skill_missiles.contains(name)    // the rogue merc's, the Den's light beams, skills',
                  || name == "cairnstones"                                                    // the Cairn Stones' dip frames (0x46aee0)
+                 || name == "orbmist"                                                        // the compelling orb's break (FUN_005dfee0, row 0x170)
+                 || name == "radamentdeath" || name == "radamenthandofgod"                  // Radament's death (FUN_0056ede0) and its client do 32's (row 0x15c)
+                 || name == "mephistodeathcontrol" || name == "mephistofirewallmaker"       // Mephisto's death (FUN_005dfdb0), its maker's fire (do 27)
                  || name == "ancient death center" || name == "ancient death cloud"           // an Ancient's death (FUN_0058c8d0) and its trail
                  || std::ranges::contains(d2d::rules::kTrapMissile, std::string_view(name))    // chest traps
                  || std::ranges::contains(d2d::rules::kBossMissile, std::string_view(name))    // a unique's mods
@@ -351,7 +355,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         if (pass == 1) used = explosions.contains(name) && !game_data.missiles.contains(name);
         if (!used) continue;
         if (pass == 0)
-            for (const char* column : { "ExplosionMissile", "CltSubMissile1" })
+            for (const char* column : { "ExplosionMissile", "CltSubMissile1", "CltSubMissile2" })
                 if (const std::string named(missiles_table.get(row_index, column)); !named.empty()) explosions.insert(named);
         GameData::MissileInfo missile_info;
         missile_info.name = name;
@@ -373,6 +377,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         missile_info.next_hit = number("NextHit") == 1; missile_info.next_delay = number("NextDelay"); missile_info.last_collide = number("LastCollide") == 1;
         missile_info.sub = missiles_table.get(row_index, "SubMissile1"); missile_info.sub2 = missiles_table.get(row_index, "SubMissile2"); missile_info.hit_sub = missiles_table.get(row_index, "HitSubMissile1");
         missile_info.clt_sub = missiles_table.get(row_index, "CltSubMissile1"); missile_info.init_steps = number("InitSteps");
+        missile_info.clt_sub2 = missiles_table.get(row_index, "CltSubMissile2");
         missile_info.explosion_name = missiles_table.get(row_index, "ExplosionMissile"); missile_info.always_explode = number("AlwaysExplode") == 1;
         static constexpr std::array<std::string_view, 6> kEl = { "fire", "ltng", "cold", "pois", "mag", "frze" };
         if (const auto element = std::ranges::find(kEl, missiles_table.get(row_index, "EType")); element != kEl.end()) missile_info.etype = *element == "frze" ? 2 : int(element - kEl.begin());
@@ -395,7 +400,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     for (auto& [name, missile_info] : game_data.missiles)
         for (auto [wanted, into] : { std::pair{ &missile_info.explosion_name, &missile_info.explosion }, std::pair{ &missile_info.sub, &missile_info.subs[0] },
                                   std::pair{ &missile_info.sub2, &missile_info.subs[1] }, std::pair{ &missile_info.hit_sub, &missile_info.hit_sub_info },
-                                  std::pair{ &missile_info.clt_sub, &missile_info.clt_sub_info } })
+                                  std::pair{ &missile_info.clt_sub, &missile_info.clt_sub_info }, std::pair{ &missile_info.clt_sub2, &missile_info.clt_sub2_info } })
             if (const auto found = game_data.missiles.find(*wanted); found != game_data.missiles.end()) *into = &found->second;
     // SuperUniques.txt: name (string key), Class, minions. Replaceable and
     // EClass are never read by game.exe (docs/research/re/superuniques.md).
@@ -766,8 +771,7 @@ void load_npcs(GameData& game_data, const d2d::mpq::Stack& mpqs) {
 
     // Type-2 objects: id -> objects.txt Id through game.exe's own preset
     // table (obj_preset.hpp), then that row's Token and layer flags. Start
-    // mode: ON for things with a light in ON (torches, fires, the camp
-    // waypoint), else NU. ponytail: D2 sets it per object in its InitFn.
+    // mode: mode 0 as made, then what its InitFn sets (add_object).
     const auto objects = txt("objects");
     // Shrines.txt, and each level's area level (chests' treasure class).
     const auto shr = txt("Shrines"), lvs = txt("Levels");
@@ -825,9 +829,9 @@ void load_npcs(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     // keeps its x / y at +0x84 / +0x88). FUN_00592960 finds a size-2 spot
     // there (FUN_00545340(2, 0x100, .., 100) at 0x5929fe), then makes him
     // within 5 of it (FUN_005b2f20 at 0x592a2e).
-    // ponytail: the radius-5 placement (FUN_005b2f20 -> FUN_005b2a00, on the
-    // room's seed) and its retries are taken as the spot itself. A camp
-    // without the object keeps the town start + 3 subtiles (game.exe makes none).
+    // The radius-5 placement on the room's seed and its retries run as he
+    // comes (World::place_camp_cain); this is the free spot they start from.
+    // A camp without the object keeps the town start + 3 subtiles (game.exe makes none).
     const auto cain_start = std::ranges::find_if(game_data.town.ds1.objects(), [](const auto& object) {
         return object.type == d2d::rules::unit_type::kObject && object.id >= 0 && object.id < 150
             && kObjPreset[0][std::size_t(object.id)] == d2d::rules::object_ids::kCainStart;

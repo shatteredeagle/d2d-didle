@@ -5,6 +5,7 @@
 #include "world.hpp"
 
 #include "ai.hpp"
+#include "ai/units.hpp"
 #include "character.hpp"
 #include "cues.hpp"
 #include "fight.hpp"
@@ -17,11 +18,13 @@
 #include <level_ids.hpp>
 #include <light.hpp>
 #include <monster_ids.hpp>
+#include <obj_preset.hpp>
 #include <object_ids.hpp>
 #include <quest_clock.hpp>
 #include <quests.hpp>
 #include <replenish.hpp>
 #include <rules.hpp>
+#include <skills.hpp>
 #include <uniques.hpp>
 
 #include <algorithm>
@@ -36,6 +39,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -54,6 +58,48 @@ int waypoint_index(const GameData& game_data, int level_id) {
     for (const auto& act_levels : game_data.waypoint_levels)
         if (const auto found = std::ranges::find(act_levels, level_id, &GameData::WaypointLevel::level); found != act_levels.end()) return found->waypoint;
     return -1;
+}
+
+// At --start-cam-x/y, else the town start (Level::start), else the map's middle; then
+// the nearest free spot, so a game never starts inside a tent.
+World::World(const GameData* loaded_data, int start_x, int start_y) : game_data(loaded_data), level(loaded_data ? &loaded_data->town : nullptr) {
+    act_as(add_player());
+    loot.gold_sharers = [this] {
+        std::vector<Character*> others;
+        for (const auto& player : players)
+            if (player.get() != actor && player->pmode != kModeDT && player->pmode != kModeDD) others.push_back(&player->character);
+        return others;
+    };
+    loot.class_voice = [this](std::string_view name, std::uint32_t now_ms) { fight.class_voice(name, now_ms); };
+    const bool have_world = level && !level->dt1s.empty();
+    actor->player.x = (start_x >= 0 ? float(start_x) : have_world ? float(level->ds1.width() / 2) : 0.f) + 0.5f;
+    actor->player.y = (start_y >= 0 ? float(start_y) : have_world ? float(level->ds1.height() / 2) : 0.f) + 0.5f;
+    if (have_world && start_x < 0 && start_y < 0 && level->start.first >= 0)
+        std::tie(actor->player.x, actor->player.y) = level->start;
+    if (have_world) std::tie(actor->player.x, actor->player.y) = level->nearest_free(actor->player.x, actor->player.y);
+    if (game_data) npc_states = npc_start(*level);
+    if (game_data) fight.new_game(0);
+    actor->target_x = actor->player.x; actor->target_y = actor->player.y;
+    actor->player.dir = 4;                    // south, facing the viewer
+    // Its monsters open its doors (monster_door).
+    fight.open_door = [this](const Monster& monster, std::uint32_t now_ms) { return monster_door(monster, now_ms); };
+    // The character's skill levels for the fight, the skill shrine's
+    // +all skills (item_allskills) while its boost lasts, and a self
+    // state's (Battle Command's aurastat1: its stats on the player,
+    // FUN_00644180 adding item_allskills to every skill).
+    fight.skill_base = [this](int id) { return skill_base_level(*game_data, actor->character, id); };
+    fight.skill_level = [this](int id) {
+        if (fight.from_charges(id)) return actor->item_charge.level;   // a charged entry's own level: no +skills (the entry's, SKILLS_AddOrRemoveItemSkill)
+        std::vector<d2d::d2s::ItemProp> extra;
+        if (now < actor->boost.until)
+            for (const auto& [stat, value] : actor->boost.stats) if (stat == d2d::d2s::kAllSkills) extra.push_back({ .stat = d2d::d2s::kAllSkills, .value = value });
+        for (const auto& state : actor->self_states)
+            if (const auto* skill = game_data->skills.get(state.skill); skill && now < state.until)
+                for (std::size_t k = 0; k < skill->aurastat.size(); ++k)
+                    if (skill->aurastat[k] == d2d::d2s::kAllSkills)
+                        extra.push_back({ .stat = d2d::d2s::kAllSkills, .value = d2d::rules::eval_calc(game_data->skills, skill->aura_calc[k], {}, skill->id, state.level) });
+        return skill_level(*game_data, actor->character, id, extra);
+    };
 }
 
 auto World::act_as(Player& player) -> void {
@@ -195,13 +241,16 @@ auto World::quests() -> d2d::rules::QuestBits& { return actor->character.header.
 // Its congratulations bits (the save's +0x2E5: rules::NpcReturns).
 auto World::congrats() -> std::uint64_t& { return actor->character.header.congrats[std::size_t(std::clamp(actor->character.header.active_difficulty(), 0, 2))]; }
 
+// New items take the game's next item id (loot.next_id: game +0xa0,
+// FUN_00552ee0 from FUN_00555230); one dropped or picked up is the same
+// unit (FUN_00563c00, FUN_00563560 make none) and keeps its id.
 auto World::item_ids() -> void {
-        // An item made by a lab or vault verb (item create) is numbered from the carried ids; the next pick-up must not take the
-        // same number (a duplicate id moved the worn cap onto the cursor: card recallsorc).
-        for (const auto& item : actor->character.items) if (item.id >= next_item_id) next_item_id = item.id + 1;
-        if (actor->held && actor->held->id >= next_item_id) next_item_id = actor->held->id + 1;
-        for (auto& item : actor->character.items) if (item.id < 0) item.id = next_item_id++;
-        if (actor->held && actor->held->id < 0) actor->held->id = next_item_id++;
+        // An item made by a lab or vault verb (item create) is numbered from the carried ids; the game's one counter (loot.next_id) must
+        // step past it, or the next pick-up takes the same number (a duplicate id moved the worn cap onto the cursor: card recallsorc).
+        for (const auto& item : actor->character.items) if (item.id >= loot.next_id) loot.next_id = item.id + 1;
+        if (actor->held && actor->held->id >= loot.next_id) loot.next_id = actor->held->id + 1;
+        for (auto& item : actor->character.items) if (item.id < 0) item.id = loot.next_id++;
+        if (actor->held && actor->held->id < 0) actor->held->id = loot.next_id++;
     }
 
 // What the client is told (View).
@@ -233,6 +282,7 @@ auto World::take_character(const Character& entering) -> void {
         actor->character.appearance = entering.appearance; actor->character.items = entering.items; actor->character.stats = entering.stats; actor->character.panel = entering.panel;
         actor->character.expansion = entering.expansion; actor->character.header = entering.header; actor->character.merc_items = entering.merc_items;
         actor->character.fresh = entering.fresh;
+        for (auto& item : actor->character.items) item.id = -1;   // made anew in this game, each a new unit (FUN_00558cb0)
         const int kept = d2d::rules::wield_settle(game_data->rules, actor->character.items);
         item_ids();                                    // the kept weapon is its unit id (FUN_006233a0)
         actor->kept_weapon = kept >= 0 ? actor->character.items[std::size_t(kept)].id : 0;
@@ -279,6 +329,7 @@ auto World::lay_save_corpse(const Character& entering) -> void {
         };
         const auto [spot_x, spot_y] = corpse_spot(int(std::floor(town->start.first * 5)), int(std::floor(town->start.second * 5)), flags);
         actor->corpses.push_back({ town, (float(spot_x) + 0.5f) / 5, (float(spot_y) + 0.5f) / 5, 4, entering.corpse, 0, entering.appearance ? *entering.appearance : game_data->starting_gear[std::size_t(entering.header.cls % 7)] });
+        for (auto& item : actor->corpses.back().items) item.id = loot.next_id++;   // made anew in this game, as the bags' are
     }
 
 // Another player joins the game under way (docs/design/local-coop.md):
@@ -352,6 +403,7 @@ auto World::enter(const Character& entering) -> void {
         players.resize(1);
         fight.heroes.assign(1, &lead());
         lead().portal_pair = 0;
+        loot.next_id = 1;                             // a new game's counters start at 0 (FUN_00530930: game +0x90 .. +0xa4)
         take_character(entering);
         stocks.clear();
         kept_gambles.clear();
@@ -520,6 +572,53 @@ auto World::stones_portal() -> void {
     }
 
 // Lut Gholein's palace NPCs as the quests stand (rules::palace_spots).
+// Camp Cain made (FUN_00592960, from the start object's InitFn 54, FUN_005940e0): from the start
+// object's spot (+0x84 / +0x88), stepped a subtile down-right at a time (0x15 tries) till it's inside
+// its room's rect less a subtile on the far sides; a size-2 spot free of 0x100 near it
+// (FUN_00545340); then MonStats 0x109 within 5 of it (FUN_005b2f20 -> FUN_005b2a00, on the room's
+// seed: spawn_spot); failing, 20 tries a subtile further down-right, each in the room there with a
+// new free spot, within 10; at last within 15 of the start spot itself.
+// ponytail: all failing, game.exe makes no Cain; d2d keeps the free spot it had (gamedata_load).
+// The camp's room seeds are keep_camp_seeds' (its own ponytail on the room1 seed).
+auto World::place_camp_cain() -> void {
+        auto& town = const_cast<Level&>(game_data->town);              // GameData owns its levels mutable
+        const auto start = std::ranges::find_if(town.ds1.objects(), [](const auto& object) {
+            return object.type == d2d::rules::unit_type::kObject && object.id >= 0 && object.id < 150
+                && kObjPreset[0][std::size_t(object.id)] == d2d::rules::object_ids::kCainStart;
+        });
+        const auto camp_cain = std::ranges::find_if(town.npcs, [](const Npc& npc) { return npc.hc_idx == d2d::rules::monster_ids::kCampCain; });
+        auto& in_play = fight.spawning.levels[&town];
+        if (start == town.ds1.objects().end() || camp_cain == town.npcs.end() || !keep_camp_seeds(*game_data, town, in_play)) return;
+        if (in_play.up.size() < in_play.room_seeds.size()) in_play.up.assign(in_play.room_seeds.size(), true);
+        const Crowd crowd;
+        const auto room_at = [&](int x, int y) { return room_of(town, (float(x) + 0.5f) / 5, (float(y) + 0.5f) / 5); };
+        const auto try_at = [&](int x, int y, int radius, int room) -> bool {
+            int out_x = 0, out_y = 0;
+            if (room < 0 || !spawn_spot(*game_data, town, crowd, &in_play, d2d::rules::monster_ids::kCampCain, x, y, radius, room, out_x, out_y)) return false;
+            camp_cain->x = (float(out_x) + 0.5f) / 5; camp_cain->y = (float(out_y) + 0.5f) / 5;
+            return true;
+        };
+        const int start_x = start->x, start_y = start->y;
+        const int room = room_at(start_x, start_y);
+        int x = start_x, y = start_y;
+        if (const auto rect = room >= 0 ? level_room(town, std::size_t(room)) : std::nullopt) {
+            const int left = rect->x * 5, top = rect->y * 5, width = rect->width * 5, height = rect->height * 5;
+            int step = 0;
+            for (; step < 0x15 && !(left <= x && top <= y && x < left + width - 1 && y < top + height - 1); ++step) { ++x; ++y; }
+            if (step == 0x15) x = y = start_y;                       // none inside: local_14 = param_3 (0x5929e4), as game.exe
+        }
+        if (const auto spot = town.free_area(x, y, 2, 0x100, 100)) std::tie(x, y) = *spot;
+        if (try_at(x, y, 5, room)) return;
+        for (int tries = 0; tries < 20; ++tries) {
+            ++x; ++y;
+            int here = room_at(x, y);
+            if (here < 0) { x = start_x; y = start_y; here = room; }
+            if (const auto spot = town.free_area(x, y, 2, 0x100, 100)) std::tie(x, y) = *spot;
+            if (try_at(x, y, 10, here)) return;
+        }
+        (void)try_at(start_x, start_y, 15, room);
+    }
+
 auto World::show_palace() -> void {
         const auto spots = d2d::rules::palace_spots(game_bits, tombs.open, tombs.state);
         for (std::size_t i = 0; i < level->npcs.size() && i < npc_states.size(); ++i)

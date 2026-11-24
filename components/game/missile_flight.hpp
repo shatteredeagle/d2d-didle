@@ -40,8 +40,8 @@ bool missile_fly(const Level& level, Missile& missile, Reach&& reach) {
         const int from_x = origin_x + subtile(missile.x), from_y = origin_y + subtile(missile.y);
         const int path_velocity = int(std::lround(std::hypot(missile.velocity_x, missile.velocity_y) * 4096 / 5));
         const int max_velocity = missile.info ? missile.info->max_vel << 8 : path_velocity, accel = missile.info ? missile.info->accel : 0;
-        const bool aimed = missile.to.has_value();
-        int to_x = aimed ? origin_x + subtile(missile.to->first) : from_x, to_y = aimed ? origin_y + subtile(missile.to->second) : from_y;
+        const bool aimed = missile.aim_at.has_value();
+        int to_x = aimed ? origin_x + subtile(missile.aim_at->first) : from_x, to_y = aimed ? origin_y + subtile(missile.aim_at->second) : from_y;
         if (to_x == from_x && to_y == from_y) { ++to_x; ++to_y; }   // FUN_0059fa30: target = start moves + (1, 1)
         missile.flight = d2d::rules::MissileFlight::launch(from_x, from_y, to_x, to_y, path_velocity, max_velocity, accel);
         if (!missile.route.empty()) missile.flight.points = missile.route;
@@ -135,10 +135,98 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
             const float from_x = std::floor(missile.x * 5) + float(seed.next() & 1) - 1, from_y = std::floor(missile.y * 5) + float(seed.next() & 1) - 1;
             Missile cloud = missile_from(missile, *missile.sub, (from_x + 0.5f) / 5, (from_y + 0.5f) / 5, 0, 0, now_ms);
             cloud.visual_only = true;
-            cloud.to = std::pair{ (from_x + float(off_x) + 0.5f) / 5, (from_y + float(off_y) + 0.5f) / 5 };
+            cloud.aim_at = std::pair{ (from_x + float(off_x) + 0.5f) / 5, (from_y + float(off_y) + 0.5f) / 5 };
             const float speed = missile_speed(*missile.sub, 0), dx = float(off_x), dy = float(off_y), length = std::max(std::hypot(dx, dy), 0.01f);
             cloud.velocity_x = dx / length * speed; cloud.velocity_y = dy / length * speed;
             laid.push_back(std::move(cloud));
+        }
+        // The client's do 32 (FUN_004d6c00, radamentdeath): its frames left (FUN_0064a380), the first
+        // entry of 0x6db848 under them {300, 25}, {250, 10}, {100, 8}, {75, 6}, {30, 4} (the walk past the
+        // end reads {0, 100}), and on a frame left that its period divides, a radamenthandofgod (row 0x15c,
+        // `sub`) where it stands (FUN_004cd540, flags 1).
+        if (missile.info && missile.info->clt_do == 32 && missile.sub && missile.frame != frame) {
+            missile.frame = frame;
+            static constexpr std::array<std::array<int, 2>, 6> kHands{ { { 300, 25 }, { 250, 10 }, { 100, 8 }, { 75, 6 }, { 30, 4 }, { 0, 100 } } };
+            const int left = int((missile.dies - std::min(now_ms, missile.dies)) / 40);
+            const auto entry = std::ranges::find_if(kHands.begin(), kHands.end() - 1, [&](const auto& row) { return row[0] < left; });
+            if (left % (*entry)[1] == 0) {
+                Missile hand = missile_from(missile, *missile.sub, missile.x, missile.y, 0, 0, now_ms);
+                hand.visual_only = true;
+                laid.push_back(std::move(hand));
+            }
+        }
+        // The client's do 26 (FUN_004d4f20, mephistodeathcontrol), n its CltParam3: when its CltSubMissile1
+        // count (data +0x28) is out, one (FUN_004ce530, flags 2) aimed n-ish subtiles off, rand(2n + 1) - n
+        // on each axis on its client seed (both 0: x rand(n - 1) + 1), its way that offset, the count CltParam1;
+        // likewise its CltSubMissile2 (data +0x2c, flags 0x102: a rand(5) + 1 drawn first, the offset, then its
+        // data +0x28 rand(5) once made), the count CltParam2; each count steps down a frame.
+        // ponytail: the rocks' client hit 33 (CltHitSubMissile1: the small rocks) isn't ported.
+        const auto client_seed = [&]() -> d2d::rules::Rng& {
+            if (!missile.client_seeded) {
+                missile.client_seed = client_unit_seed(level, room_of(level, missile.x, missile.y));
+                missile.client_seeded = true;
+            }
+            return missile.client_seed;
+        };
+        const auto aimed = [&](const GameData::MissileInfo& info, int off_x, int off_y) {
+            const float length = std::max(std::hypot(float(off_x), float(off_y)), 0.01f), speed = missile_speed(info, missile.level);
+            Missile made = missile_from(missile, info, missile.x, missile.y, float(off_x) / length * speed, float(off_y) / length * speed, now_ms);
+            made.visual_only = true;
+            made.aim_at = std::pair{ missile.x + float(off_x) / 5, missile.y + float(off_y) / 5 };
+            made.way_x = off_x; made.way_y = off_y;
+            made.subtile_x = int(std::floor(missile.x * 5)); made.subtile_y = int(std::floor(missile.y * 5));
+            return made;
+        };
+        if (missile.info && missile.info->clt_do == 26 && missile.frame != frame) {
+            missile.frame = frame;
+            auto& seed = client_seed();
+            const int spread = missile.info->clt_params[2];
+            const auto offset = [&] {
+                int off_x = int(seed(2 * spread + 1)) - spread;
+                const int off_y = int(seed(2 * spread + 1)) - spread;
+                if (off_x == 0 && off_y == 0) off_x = int(seed(spread - 1)) + 1;
+                return std::pair{ off_x, off_y };
+            };
+            if (const auto* maker = missile.info->clt_sub_info) {
+                if (missile.clt_count[0] <= 0) {
+                    const auto [off_x, off_y] = offset();
+                    laid.push_back(aimed(*maker, off_x, off_y));
+                    missile.clt_count[0] = missile.info->clt_params[0];
+                }
+                --missile.clt_count[0];
+            }
+            if (const auto* rock = missile.info->clt_sub2_info) {
+                if (missile.clt_count[1] <= 0) {
+                    (void)seed(5);                                  // record +0x30
+                    const auto [off_x, off_y] = offset();
+                    laid.push_back(aimed(*rock, off_x, off_y));
+                    (void)seed(5);                                  // the rock's data +0x28
+                    missile.clt_count[1] = missile.info->clt_params[1];
+                }
+                --missile.clt_count[1];
+            }
+        }
+        // The client's do 27 (FUN_004d5090, mephistofirewallmaker): on a frame it entered a new subtile its
+        // CltSubMissile1 there (mephistofirewall); every CltParam1 frames of its age a client seed step turns
+        // its way: & 3 == 0 to ((x - y) x 3 / 4, (y + x) x 3 / 4), == 2 to ((x + y) x 3 / 4, (y - x) x 3 / 4)
+        // (each truncated toward 0), else on; either way the flight re-aimed at its subtile plus the way
+        // (FUN_00648ad0, FUN_00649970: `retarget`).
+        if (missile.info && missile.info->clt_do == 27 && missile.frame != frame) {
+            missile.frame = frame;
+            const int at_x = int(std::floor(missile.x * 5)), at_y = int(std::floor(missile.y * 5));
+            if (const auto* fire = missile.info->clt_sub_info; fire && (at_x != missile.subtile_x || at_y != missile.subtile_y)) {
+                missile.subtile_x = at_x; missile.subtile_y = at_y;
+                Missile flame = missile_from(missile, *fire, (float(at_x) + 0.5f) / 5, (float(at_y) + 0.5f) / 5, 0, 0, now_ms);
+                flame.visual_only = true;
+                laid.push_back(std::move(flame));
+            }
+            if (int(now_ms - missile.born) / 40 % std::max(missile.info->clt_params[0], 1) == 0) {
+                const std::uint32_t pick = client_seed().next() & 3;
+                const int way_x = missile.way_x, way_y = missile.way_y;
+                if (pick == 0) { missile.way_x = (way_x - way_y) * 3 / 4; missile.way_y = (way_y + way_x) * 3 / 4; }
+                else if (pick == 2) { missile.way_x = (way_x + way_y) * 3 / 4; missile.way_y = (way_y - way_x) * 3 / 4; }
+                missile.retarget = std::pair{ (float(at_x + missile.way_x) + 0.5f) / 5, (float(at_y + missile.way_y) + 0.5f) / 5 };   // FUN_00648ad0, FUN_00649970
+            }
         }
         if (missile.visual_only || (missile.info && int(now_ms - missile.born) < missile.info->activate * 40)) return false;
         if (missile.friendly) return hits_monster(missile);
@@ -205,14 +293,18 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                 Missile fire = missile;
                 fire.info = missile.sub; fire.sub = nullptr; fire.velocity_x = fire.velocity_y = 0; fire.born = now_ms;
                 fire.dies = now_ms + std::uint32_t(std::max(missile.sub->range + missile.sub->lev_range * missile.level, 1)) * 40;
+                fire.struck = std::make_shared<std::vector<int>>();   // each flame its own (FUN_005ae1f0 keeps nothing across missiles)
                 laid.push_back(std::move(fire));
                 return false;
             }
             if (missile.info->srv_do != 5) return false;
             std::erase_if(*missile.struck, [&](int key) { return key / 16 < frame; });
+            // FUN_005ae1f0 -> FUN_00641cb0: the first unit its footprint finds (standing_struck, by the
+            // unit's size), that one alone this frame (FUN_005adf10); overlapping flames each burn.
+            // ponytail: the first is the foes' order, not the near rooms' unit lists (newest first).
             for (auto& foe : foes) {
                 const int key = frame * 16 + int(&foe - foes.data());
-                if (!foe.alive || std::hypot(foe.x - missile.x, foe.y - missile.y) > 0.5f || std::ranges::contains(*missile.struck, key)) continue;
+                if (!foe.alive || !standing_struck(missile, foe.x, foe.y, foe.size) || std::ranges::contains(*missile.struck, key)) continue;
                 missile.struck->push_back(key);
                 const auto& row = *missile.row;
                 const int burn = d2d::rules::resisted_fine(rng.range(row.elo, row.ehi) - d2d::rules::frame_rate_flat(foe.fighter.mdr, missile.info->damage_rate),
@@ -228,6 +320,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                 // A soft hit sets unit flag 0x8000, so S->C 0x0c and the struck sound.
                 foe.hit_class = missile.info->hit_class;
                 if (soft_hit(missile, rng)) ++foe.soft_hits;
+                break;
             }
             return false;
         }
@@ -285,7 +378,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
             const float to_x = float(spot_x) + 0.5f, to_y = float(spot_y) + 0.5f;
             const float dx = to_x / 5 - missile.x, dy = to_y / 5 - missile.y, span = std::max(std::hypot(dx, dy), 0.01f);
             laid.push_back(missile_from(missile, *sub, missile.x, missile.y, dx / span * speed, dy / span * speed, now_ms));
-            laid.back().to = { missile.x + dx, missile.y + dy };
+            laid.back().aim_at = { missile.x + dx, missile.y + dy };
             return;
         }
         const auto ring = [&](int first, int step, int velocity) {
@@ -296,7 +389,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                 const float speed = missile_speed((velocity << 7) * 75 / 100);   // flags 0x14: the velocity as is
                 laid.push_back(missile_from(missile, *sub, missile.x, missile.y, float(dx) / span * speed, float(dy) / span * speed, now_ms));
                 // FUN_005a9370 flags 0x17 include flag 2: this offset is the target, relative to the start.
-                laid.back().to = { (float(at_x + dx) + 0.5f) / 5.f, (float(at_y + dy) + 0.5f) / 5.f };
+                laid.back().aim_at = { (float(at_x + dx) + 0.5f) / 5.f, (float(at_y + dy) + 0.5f) / 5.f };
             }
         };
         ring(0, 2, sub->param1);

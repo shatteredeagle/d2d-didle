@@ -87,8 +87,8 @@ struct UnitShape {
 };
 
 // The town AIs (MonAI 32 Npc FUN_005e7130, 41 Towner FUN_005e7540, 42
-// Vendor FUN_005e9e00; town-npcs.md).
-enum class TownAi { none, npc, towner, vendor, jarjar };
+// Vendor FUN_005e9e00; town-npcs.md), 81 JarJar, 58 Navi (Flavie).
+enum class TownAi { none, npc, towner, vendor, jarjar, navi };
 
 // Things the DS1 places (its object list): NPCs (type 1, from
 // data\global\monsters) and objects (type 2 — torches, fires, the
@@ -225,7 +225,8 @@ struct Level {
     // `stamp`: what collision took of it (set_level_tiles): the tile as it
     // was when the room it lies in came up, none if that was before its own.
     // no_fade: the tile's flag 4 (never_fades): a wall in front stays opaque.
-    struct Pick { std::uint8_t layer, orient; const d2d::dt1::Tile* tile; bool hidden = false; std::uint8_t cell = 0; const d2d::dt1::Tile* stamp = nullptr; bool no_fade = false; };
+    // frame / frames: an Animate preset's frame (drlg::PlacedTile), 0 frames when not animated.
+    struct Pick { std::uint8_t layer, orient; const d2d::dt1::Tile* tile; bool hidden = false; std::uint8_t cell = 0; const d2d::dt1::Tile* stamp = nullptr; bool no_fade = false; std::uint8_t frame = 0, frames = 0; };
     // A tile's flag 4 as the DRLG makes it (FUN_0066dc50): the DS1 word's bit 3
     // or bit 26, or the DT1 tile's material flags bit 0; FUN_004dd180 then
     // never fades it (walls.md).
@@ -786,6 +787,10 @@ struct GameData {
                    bool defer = false, stop_inst = false, solo = false;
                    int compound = 0, priority = 0, group_base = 0; };
     std::unordered_map<std::string, int> sound_index;   // Sounds.txt Sound -> Index
+    // How long Sounds.txt row `index` plays, in ms (its WAV under data\global\sfx, else
+    // data\local\sfx: rules::wav_ms); 0 when it can't be read. Cached.
+    std::uint32_t sound_ms(int index) const;
+    mutable std::unordered_map<int, std::uint32_t> sound_lengths;
     // MonSounds.txt by Id (MonStats MonSound): per attack mode (A1, A2) the
     // attack and weapon sounds, their delays in ticks and the attack sound's
     // chance; the get-hit and death sounds and delays.
@@ -858,6 +863,7 @@ struct GameData {
                          // The client's: CltSubMissile1 (+0x1e) and InitSteps (+0x135), the row client do 8 lays
                          // and from what age (FUN_004d38d0; game.exe's column table FUN_00661b20).
                          std::string clt_sub; const MissileInfo* clt_sub_info = nullptr; int init_steps = 0;
+                         std::string clt_sub2; const MissileInfo* clt_sub2_info = nullptr;   // CltSubMissile2 (+0x20): client do 26's second
                          // ExplosionMissile (+0x16): played where it hits a unit or a wall,
                          // and at its range's end too when AlwaysExplode (+0x18c) (FUN_004d2d70).
                          std::string explosion_name; const MissileInfo* explosion = nullptr; bool always_explode = false;
@@ -1293,6 +1299,9 @@ std::pair<int, int> drop_spot(const std::vector<std::uint8_t>& field, int x, int
 void add_object(const GameData& game_data, const d2d::txt::Table& objects, const std::unordered_map<std::string, std::size_t>& obj_row,
                 Level& into, int oid, int spot_x, int spot_y, d2d::rules::Rng& rgn);
 void finish_level(Level& level);
+// The tile to draw for `picks[index]` at `elapsed_ms`: an animated one's frame showing now (FUN_0066d3b0), in
+// frame 0's place; null for a later frame's own pick. A plain pick's own tile.
+[[nodiscard]] const d2d::dt1::Tile* animated_tile(std::span<const Level::Pick> picks, std::size_t index, std::uint32_t elapsed_ms);
 // A town of any act: no monsters, no running drain, no town portal.
 [[nodiscard]] inline bool in_town(const Level* level) { return level && d2d::rules::level_ids::is_town(level->id); }
 // A town's spawn spots from its DS1 specials: Level::start, portal_spot.
