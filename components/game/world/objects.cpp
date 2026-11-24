@@ -235,16 +235,7 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
         // size 3), a joined game's by the host (0x15). Used every time.
         if (object.operate_fn == d2d::rules::operate_fn::kTeleportPad) {
             if (fight.remote_monsters) return;
-            auto pad_in = [&](int room) {
-                for (std::size_t index = 0; index < level->npcs.size(); ++index) {
-                    const auto& other = level->npcs[index];
-                    if (int(index) != npc_index && other.root == "objects" && other.object_id == object.object_id && other.room == room) return int(index);
-                }
-                return -1;
-            };
-            int target = pad_in(object.room);
-            for (const auto& [room_level, room] : near_rooms(*game_data, *level, object.x, object.y))
-                if (target < 0 && room_level == level && room != object.room) target = pad_in(room);
+            const int target = teleport_pad_target(*game_data, *level, npc_index);
             if (target < 0) return;
             const auto [spot_x, spot_y] = level->nearest_free(level->npcs[std::size_t(target)].x, level->npcs[std::size_t(target)].y);
             actor->player.x = spot_x; actor->player.y = spot_y;

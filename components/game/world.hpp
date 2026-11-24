@@ -864,9 +864,24 @@ struct World {
     // tile unit's subtile ((x - y) * 16, (x + y) * 8, FUN_00643260), edges in.
     [[nodiscard]] static bool warp_clicked(const Level::Warp& warp, float x, float y) {
         const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
-        const float pixel_x = (x - y) * 80 - float((unit_x - unit_y) * 16), pixel_y = (x + y) * 40 - float((unit_x + unit_y) * 8);
+        // game.exe compares whole pixels (FUN_00463ee0: signed integer compares); the cells here are floats, so the
+        // pixel is rounded to the nearest whole one. A box of 0 x 0 (LvlWarp rows 19, 50, 60, 61, 64, 79, 80: Kurast to
+        // the Ruined Temple among them) is that one pixel and no subtile centre ever lands on it (warp_click_point).
+        const int pixel_x = int(std::lround((x - y) * 80 - float((unit_x - unit_y) * 16))), pixel_y = int(std::lround((x + y) * 40 - float((unit_x + unit_y) * 8)));
         const auto [select_x, select_y, select_dx, select_dy] = warp.select;
-        return pixel_x >= float(select_x) && pixel_x <= float(select_x + select_dx) && pixel_y >= float(select_y) && pixel_y <= float(select_y + select_dy);
+        return pixel_x >= select_x && pixel_x <= select_x + select_dx && pixel_y >= select_y && pixel_y <= select_y + select_dy;
+    }
+    // A cell point that warp_clicked accepts at the middle of the Select box (for a 0 x 0 box: on its one pixel):
+    // `cmd move x y` there walks to the warp and takes it. Solved from warp_clicked's transform; nullopt when it
+    // does not land (never for LvlWarp's rows).
+    [[nodiscard]] static std::optional<std::pair<float, float>> warp_click_point(const Level::Warp& warp) {
+        const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
+        const auto [select_x, select_y, select_dx, select_dy] = warp.select;
+        const float diff = (float(select_x) + float(select_dx) / 2 + float((unit_x - unit_y) * 16)) / 80;
+        const float sum = (float(select_y) + float(select_dy) / 2 + float((unit_x + unit_y) * 8)) / 40;
+        const float x = (sum + diff) / 2, y = (sum - diff) / 2;
+        if (warp_clicked(warp, x, y)) return std::pair{ x, y };
+        return std::nullopt;
     }
     // Within reach of the warp's tile unit: rules::unit_distance (the
     // player's size 2, a warp unit's 0) under rules::kWarpReach (FUN_00641530).

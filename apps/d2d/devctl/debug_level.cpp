@@ -90,10 +90,17 @@ void DebugVerbs::add_level() {
         if (!session.level) return std::nullopt;
         const int per_cell = args.size() >= 3 ? std::clamp(std::atoi(args[2].c_str()), 1, 5) : 1;
         const float step = 1.f / float(per_cell);
+        // `grid <n> raw`: the terrain itself, '#' where the subtile at the spot is blocked (the walk grid's 0x0c09 bits, no
+        // plus pattern); the default grid is where a unit can STAND, which is the plus (the subtile and its four
+        // neighbours free) and so takes a subtile off each side of a path: a corridor 5 subtiles wide shows 3, and two
+        // floors that touch at a corner show as separate only in the 4-connected reading (a unit still walks the corner).
+        const bool raw = args.size() >= 4 && args[3] == "raw";
         std::string out;
         for (int y = 0; y < session.level->ds1.height() * per_cell; ++y) {
-            for (int x = 0; x < session.level->ds1.width() * per_cell; ++x)
-                out += session.level->unit_blocked((float(x) + 0.5f) * step, (float(y) + 0.5f) * step) ? '#' : '.';
+            for (int x = 0; x < session.level->ds1.width() * per_cell; ++x) {
+                const float at_x = (float(x) + 0.5f) * step, at_y = (float(y) + 0.5f) * step;
+                out += (raw ? session.level->blocked(at_x, at_y, 0x0c09) : session.level->unit_blocked(at_x, at_y)) ? '#' : '.';
+            }
             out += '\n';
         }
         return out + "ok\n";
@@ -322,6 +329,34 @@ void DebugVerbs::add_level() {
     // `objectlist`: EVERY object row of the level incl. hidden and non-operable ones (the plain `objects` lists the operable only):
     // `<index>\t<class (objects.txt id)>\t<x>\t<y>\t<operate_fn>\t<mode>\t<hidden 0|1>\t<locked 0|1>\t<name>`; then preset rooms not laid yet as `room\t<def>\t<x>\t<y>`.
     // Added for the Maggot Lair 3 shaft chest (class 356, operate_fn 41) of the quest drill matrix note 28.
+    // `debug pads`: every teleport pad (OperateFn 27) the level has up, with the pad it takes the player to and the spot he
+    // lands on (the free spot nearest the target pad, as World::operate): `index class x y room target target_x target_y
+    // land_x land_y`, tab separated, target -1 when the rule finds none (teleport_pad_target, the one World::operate uses).
+    // Only the rooms up so far hold pads (`debug objectlist` lists the same set).
+    add("pads", [this](const Args& /*args*/) -> Reply {
+        if (!session.level || !session.world.game_data) return std::nullopt;
+        const auto& level = *session.level;
+        std::string out;
+        for (std::size_t i = 0; i < level.npcs.size(); ++i) {
+            const auto& pad = level.npcs[i];
+            if (pad.root != "objects" || pad.operate_fn != d2d::rules::operate_fn::kTeleportPad) continue;
+            const int target = d2d::game::teleport_pad_target(*session.world.game_data, level, int(i));
+            if (target < 0) { out += std::format("{}\t{}\t{:.1f}\t{:.1f}\t{}\t-1\t-1\t-1\t-1\t-1\n", i, pad.object_id, pad.x, pad.y, pad.room); continue; }
+            const auto& other = level.npcs[std::size_t(target)];
+            const auto [land_x, land_y] = level.nearest_free(other.x, other.y);
+            out += std::format("{}\t{}\t{:.1f}\t{:.1f}\t{}\t{}\t{:.1f}\t{:.1f}\t{:.2f}\t{:.2f}\n", i, pad.object_id, pad.x, pad.y, pad.room, target, other.x, other.y, land_x, land_y);
+        }
+        return out + "ok\n";
+    });
+    // `debug position`: where the hero is now, for stepped probes: `ok level=<id> x= y= sx= sy= walking= goal_x= goal_y= warp=`
+    // (cells, then subtiles, the walk's goal, the warp index being walked to or -1).
+    add("position", [this](const Args& /*args*/) -> Reply {
+        if (!session.level) return std::nullopt;
+        const auto& hero = session.hero;
+        return std::format("ok level={} x={:.3f} y={:.3f} sx={} sy={} walking={} goal_x={:.3f} goal_y={:.3f} warp={}\n", session.level->id,
+                           hero.player.x, hero.player.y, int(std::floor(hero.player.x * 5)), int(std::floor(hero.player.y * 5)),
+                           hero.player.walking ? 1 : 0, session.target_x, session.target_y, hero.take_warp);
+    });
     add("objectlist", [this](const Args& /*args*/) -> Reply {
         if (!session.level) return std::nullopt;
         std::string out;
@@ -499,8 +534,12 @@ void DebugVerbs::add_level() {
             };
             const std::string click = runs([&](float x, float y) { return d2d::game::World::warp_clicked(warp, x, y); });
             const std::string reach = runs([&](float x, float y) { return d2d::game::World::warp_close(warp, x, y); });
-            out += std::format("{}{{\"index\":{},\"to\":{},\"unit\":[{},{}],\"select\":[{},{},{},{}],\"click\":[{}],\"reach\":[{}],\"truncated\":{}}}",
-                               i ? "," : "", i, warp.destination, unit_x, unit_y, select_x, select_y, select_dx, select_dy, click, reach, truncated ? "true" : "false");
+            // `exact`: a cell point (floats) warp_clicked takes at the Select box's middle, for `cmd move x y`; null if none. A
+            // 0 x 0 box (LvlWarp rows 19, 50, 60, 61, 64, 79, 80) has an empty `click` (no subtile centre lands on its one pixel).
+            const auto exact = d2d::game::World::warp_click_point(warp);
+            const std::string exact_text = exact ? std::format("[{:.6f},{:.6f}]", exact->first, exact->second) : "null";
+            out += std::format("{}{{\"index\":{},\"to\":{},\"unit\":[{},{}],\"select\":[{},{},{},{}],\"click\":[{}],\"reach\":[{}],\"exact\":{},\"truncated\":{}}}",
+                               i ? "," : "", i, warp.destination, unit_x, unit_y, select_x, select_y, select_dx, select_dy, click, reach, exact_text, truncated ? "true" : "false");
         }
         return out + "]}\nok\n";
     });

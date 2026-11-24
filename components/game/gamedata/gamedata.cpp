@@ -482,6 +482,21 @@ std::vector<std::pair<const Level*, int>> near_rooms(const GameData& game_data, 
     return rooms;
 }
 
+int teleport_pad_target(const GameData& game_data, const Level& level, int npc_index) {
+    if (npc_index < 0 || std::size_t(npc_index) >= level.npcs.size()) return -1;
+    const auto& object = level.npcs[std::size_t(npc_index)];
+    auto pad_in = [&](int room) {
+        for (std::size_t index = 0; index < level.npcs.size(); ++index) {
+            const auto& other = level.npcs[index];
+            if (int(index) != npc_index && other.root == "objects" && other.object_id == object.object_id && other.room == room) return int(index);
+        }
+        return -1;
+    };
+    int target = pad_in(object.room);
+    for (const auto& [room_level, room] : near_rooms(game_data, level, object.x, object.y))
+        if (target < 0 && room_level == &level && room != object.room) target = pad_in(room);
+    return target;
+}
 
 // Where a missile in the room holding (x, y) cells can be: that room's rect,
 // then its near list's, act subtiles {x, y, w, h} (FUN_00463740 over room1
