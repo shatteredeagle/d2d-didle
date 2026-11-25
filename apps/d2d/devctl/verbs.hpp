@@ -22,6 +22,7 @@
 #include <hire_list.hpp>
 #include <item_verbs.hpp>
 #include "vault_verbs.hpp"
+#include "direct_equip.hpp"
 #include "world_verbs.hpp"
 #include <rules.hpp>
 
@@ -339,6 +340,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::read_combat()) list += ",read.minions,read.skillstate,read.combat-events";
         if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,item.decode,item.price,vault.stats";
+        if (DebugVerbs::item_verbs() || DebugVerbs::vault_verbs()) list += ",item.equipdirect,item.unequipdirect,item.wearset";
         if (DebugVerbs::vault_pay()) list += ",vault.paygold,vault.creditgold";
         return "caps=" + list + "\nok\n";
     });
@@ -348,6 +350,14 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // moves nothing and answers `err <code> <why>`; the commands are applied at the next tick, so read `items`.
     // Stash and stash gold only at the chest: the same 2 cell test the stash panel opens with.
     auto item_verb = [&](const std::vector<std::string>& verb_args) {
+        if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "equipdirect" || verb_args[1] == "unequipdirect" || verb_args[1] == "wearset")) {
+            if (!DebugVerbs::item_verbs() && !DebugVerbs::vault_verbs()) return std::string("err lab verbs off: item ") + verb_args[1] + " needs d2d --item-verbs\n";
+            if (DebugVerbs::measured_run()) return std::string("err measured run: item ") + verb_args[1] + " is refused\n";
+            if (!scene || !session.world.actor || !session.world.game_data || !session.world.game_data->item_tables) return std::string("err not in a game\n");
+            if (verb_args[1] == "equipdirect") return vault::direct::equip_reply(session.world, *session.world.game_data, verb_args);
+            if (verb_args[1] == "unequipdirect") return vault::direct::unequip_reply(session.world, *session.world.game_data, verb_args);
+            return vault::direct::wearset_reply(session.world, *session.world.game_data, verb_args);
+        }
         if (verb_args.size() >= 2 && verb_args[0] == "item" && (verb_args[1] == "full" || verb_args[1] == "create" || verb_args[1] == "purge" || verb_args[1] == "vault" || verb_args[1] == "decode" || verb_args[1] == "price")) {
             if (!DebugVerbs::vault_verbs()) return std::string("err vault verbs off: item ") + verb_args[1] + " needs d2d --vault-verbs\n";
             if (!scene || !session.world.actor || !session.world.game_data || !session.world.game_data->item_tables) return std::string("err not in a game\n");
