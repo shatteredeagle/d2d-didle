@@ -37,6 +37,7 @@ def vw(text):
 
 
 def worn(s):
+    time.sleep(0.3)   # `items` reads the session copy, which the next frame refreshes from the world (the verbs change the world)
     rows = {}
     for m in re.finditer(r"^\[(\w+) loc=1 slot=(\d+) .*?id=(\d+)", s.cmd("items"), re.M):
         rows[int(m.group(2))] = (m.group(1), int(m.group(3)))
@@ -128,12 +129,15 @@ plate2 = mk(s2, "plt")
 r = s2.cmd(f"item equipdirect {plate2['raw']} 3")
 check(r.startswith("err str") or r.startswith("err level"), f"plate mail at clvl 1: err str|level ({r.strip()[:60]})")
 s2.close()
-un = mk(s, "lgl")
+un = mk(s, "amu", 4)   # a magic amulet comes unidentified
 if un:
-    r = s.cmd(f"item equipdirect {un['raw']} 10")
+    r = s.cmd(f"item equipdirect {un['raw']} 2")
     if "id'd=0" in un["view"]:
-        check(r.startswith("err identified"), "an unidentified unit is refused")
-        check(s.cmd(f"item equipdirect {un['raw']} 10 identified=1").startswith("ok"), "identified=1 forces it")
+        check(r.startswith("err identified"), f"an unidentified unit is refused: {r.strip()[:60]}")
+        r = s.cmd(f"item equipdirect {un['raw']} 2 identified=1")
+        check(r.startswith("ok equipped 2"), f"identified=1 forces it: {r.strip()[:60]}")
+        mm = re.match(r"ok equipped 2 id=(\d+)", r)
+        check(mm and "id'd=1" in s.cmd(f"item full {mm.group(1)}"), "the forced unit is identified")
 check(s.cmd("item equipdirect").startswith("err parse"), "usage error")
 
 # 2f. wearset: ten pieces, one call, under one second
@@ -143,7 +147,7 @@ for slot in (1, 3, 4, 5, 8, 9, 10):
 pieces = [("3", torso), ("1", head), ("10", gloves), ("9", boots), ("8", belt), ("5", shield), ("4", sword)]
 if ring and amu:
     pieces += [("2", amu), ("6", ring), ("7", ring2)]
-cmd = "item wearset " + " ".join(f"{sl}={rec['raw']}" for sl, rec in pieces)
+cmd = "item wearset identified=1 " + " ".join(f"{sl}={rec['raw']}" for sl, rec in pieces)   # the magic rings and amulet come unidentified from `debug give`
 t0 = time.time()
 r = s.cmd(cmd)
 dt = time.time() - t0
