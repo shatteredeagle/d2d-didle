@@ -1,7 +1,7 @@
 # Monster AI — noticing the player, alerting, thinking (1.14d game.exe)
 
 How a monster finds a target and when it thinks. Placement and population
-are in monsters.md; the per-AI thinks are in `components/rules/thinks/`
+are in monsters.md; the per-AI thinks are in `components/rules/ai/thinks/`
 (a file per act, `mon_think` in `thinks.hpp` finds one by its AI name), the
 game side of each (its own target pick, a think the game runs itself, the
 inputs its think reads, how its skills start and aim) in
@@ -84,7 +84,7 @@ fastcall ECX game, EDX monster; stack: AI control, out distance, out in-melee.
 
 The unit lists at game +0x10f8 are 10 heads of {unit, ?, next +8, prev +0xc} nodes; a unit's +0xd0 holds its list (0xb: none).
 
-- Lists 0..7 are one per player: the player at the head (FUN_005b1880), its pets after it (FUN_005b1900, from the summons FUN_00573270 / FUN_005c4b00 and the merc).
+- Lists 0..7 are one per player: the player at the head (FUN_005b1880), its pets after it (FUN_005b1900, from the summons FUN_00573270 / FUN_005c4b00 and the merc). FUN_005b1900 inserts right after the head (0x5b1966..0x5b1979), so the pet that entered last is tried first, and the walk takes only a strictly nearer one (0x5dd960): on a tie the newest pet wins. A summon enters where it is made; the merc when it is hired or joins and again on a revive (FUN_00579aa0 at 0x579b43). d2d: `rules::search_order` over each pet's `listed` stamp; `tools/emu/pets_merc.py` builds the list with game.exe's own calls and checks the pick. A monster Conversion or Mind Blast turned enters the same way: `FUN_005d0350` calls `FUN_005b1900` at `0x5d0501` with ECX the game, EDX the monster (unit +0xd0 still 0xb, its list not yet set), a pushed 0 and the caster's +0xd0 (the list slot), `FUN_005d7430`'s call is the same in the decompile (asm not read), so it is the caster's newest. d2d: `Monster::pet_serial`, stamped from `Hero::list_serial` in `Fight::turn_good`, passed to `search_order` as a pet; `tests/game/test_converted_pet_order.cpp` (no emu oracle for it).
 - List 8 holds good monsters (alignment 2): FUN_0054ef50's random spawns, AIs FUN_005edc50 / FUN_005ee3c0, superuniques with flag 0x400 and alignment 2 (FUN_005424f0). FUN_005b1990 adds them, FUN_005b1a90 takes them off.
 - List 9 holds neutral monsters (alignment 1): Confuse (FUN_005c3de0), Attract (FUN_005c3b90), FUN_005aeda0, FUN_005c58b0 / FUN_005c5bc0, superuniques with alignment 1.
 - Alignment is stat 0xac (FUN_006259b0; FUN_005543b0 sets it, ECX unit, DL value, and skips 0 on a unit with +0xc4 & 0x80000000): 0 evil, 1 neutral, 2 good. Players are 2; units not players or monsters read 2.
@@ -268,6 +268,22 @@ Four MonAI rows (0x73ca18 + AI × 16, the think at +8; all search type 1, no ini
 
 - **Special AI 8.** Its think (special table 0x73d358, row 8 +8 = 0x73d3e0) is FUN_005e7dc0, the TownRogue's code again (the same instructions and call targets). No call to the AI toggle FUN_005b0e00 passes a constant 8; several pass a variable, so which monster gets it is not traced. d2d gives no monster special AI 8.
 - **The strike.** The ElementalBeast's type-0 event is the action event a mode's own frames would file (council-s1.md), filed early, so its S1 hits a frame after it starts. `mon_ais_act1.py` logs it as the `strike` effect, not as a think event; ai.cpp does not act on it (a ponytail note in thinks/act1.hpp).
+
+## Unplaced spawners and special AIs
+
+Five more MonAI rows (read from the table at 0x73ca18, row + 8) whose monsters no 1.14d table or preset places, by the same checks as above (Levels.txt mon / nmon / umon, MonPreset.txt, SuperUniques.txt, the MonStats minion and spawn columns; class ids by MonStats hcIdx, since the "Expansion" divider row shifts the file's order). demonhole's only maker, `FUN_005e9dd0` (stubs.md), has no caller. Each think's branches are in ai-control.md; aip1..3 are its "signed difficulty-indexed words" at MonStats +0x56 / +0x5c / +0x62 (aip k at +0x56 + 6k).
+
+| AI (row) | think | MonStats rows (hcIdx) |
+|---|---|---|
+| EvilHole (76) | FUN_005fb410 | evilhole1..5 (321..325; only 1 enabled), demonhole (711) |
+| InvisoSpawner (82) | FUN_005e0160 | invisospawner (332) |
+| MosquitoNest (83) | FUN_005e0260 | suckernest1..4 (334..337, not enabled) |
+| 7TIllusion (88) | FUN_005ea080 | seventombs (355) |
+| InvisoPet (103) | FUN_005ea7a0 | invisopet (414) |
+
+The special table 0x73d358 (row + 4 the init, + 8 the think): 3 (`FUN_005e5730` init, `FUN_005e5870` think: a pack's formation), 5 (`FUN_005e7ac0`, GoodNpcRanged's), 6 (`FUN_005e7c10`: an NPC's melee), 9 (`FUN_005e7f80`: a minion's retreat), 12 (`FUN_005e8340`: a stationary NPC). No call to the AI toggle `FUN_005b0e00` passes 3, 9 or 12 as a constant (its callers: `awk -F'\t' '$2=="005b0e00"' docs/research/re/game-calls.tsv`, each call read in the decompiled C); `FUN_005424f0` (a unit back from inactive) and `FUN_0056d940` (a skill's spawn) pass a record's field. The merc's think `FUN_005e52d0` passes 6, or 5 for class 0x10f (roguehire), when it has no owner or the owner isn't a player (merc-ai.md), so special 6 runs in play.
+
+d2d ports them anyway: the five rows in `rules::mon_think` and the specials in `rules::special_think` / `rules::formation_init` (thinks/unplaced.hpp). Checked: `tools/emu/ai_group2.py all 3000 20261124` runs each in game.exe (30 000 runs, all paths taken; `tests/ai_group2_cases.inc`, `test_ai_group2`). Nothing in ai.cpp gives a monster these specials yet, and the merc keeps its owner, so none runs in d2d's play.
 
 ## Act 2's thinks
 
@@ -687,6 +703,15 @@ unit's death).
   (`FUN_006417f0`, at least 1): d x Range / 12 past 9, else d x Range /
   24 + Range / 2 (`FUN_0064a2b0` / `FUN_0064a330`). The missile stands
   (Vel 0), Activate 30, NextHit 10.
+  The stock sequence has 35 rows of A2 artwork and an action at row
+  13 (zero-based, displayed frame 7). `FUN_00621260` starts at 256
+  sequence units per tick. For DeathMaul, `FUN_00623f50` changes the
+  ordinary animation rate without changing that sequence rate.
+  `FUN_005539b0` queues the action and end at ticks 13 and 35.
+  Standalone `M5A2HTH` instead has 15 frames, rate 224 and an action
+  marker at frame 8, yielding ticks 10 and 18. Reproduce both cases with
+  `tools/emu/death_maul_timing.py --animdata <local AnimData.d2>` and
+  `ctest -R '^test_death_maul_timing$'` with 1.14d data.
 - **Shout** (Madawc, do 68 `FUN_005d83e0`, SC): the nova of srvmissilea
   (`FUN_0056d400`), its hit 18 putting the state on allies, and the
   aurastate on itself for auralen frames (`FUN_005d8290`).

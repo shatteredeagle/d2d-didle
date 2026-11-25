@@ -1,6 +1,6 @@
 # Combat — damage, poison, regeneration (1.14d game.exe)
 
-Our port: `components/rules/monsters.hpp` (`Fighter`, `make_fighter`,
+Our port: `components/rules/monsters/monsters.hpp` (`Fighter`, `make_fighter`,
 `player_blow`, `monster_blow`, `attack_ticks`, `open_wounds_per_sec`),
 applied in `apps/d2d/session.hpp` (`land`, `strike`, `monster_dots`,
 `apply_regen`) and `components/game/ai.hpp` (`monster_update`, `missiles_update`).
@@ -245,6 +245,14 @@ shift-click to the hireling.
 So poison kills monsters and credits the poisoner, but never kills a player.
 d2d matches both, and the one-poison-at-a-time rule.
 
+The target kind does not gate `FUN_0057ac50`: the same state-2 stat list is
+created on a monster struck by another monster. Its stat 0x4a is the negated
+per-tick damage and its end is the current frame plus the record's poison
+length. An existing poison is replaced, including its end, when the new
+per-tick damage is equal or greater; a weaker one is left alone. d2d applies
+that record from a monster foe in `Fight::take_blows`. It does not yet retain
+the state-list owner needed to credit a later poison kill.
+
 ## To hit — FUN_0057ec10 → FUN_0057d9b0
 
 - Reach first (0x57ec7e..0x57eca6): FUN_00622c40(attacker, target, extra)
@@ -304,7 +312,9 @@ d2d matches both, and the one-poison-at-a-time rule.
   DeathMaul, so it stays blockable. Read by `monster_blow` for a missile. Checked by
   `tools/emu/missile_block.py` against `test_monster_missile --missile-block` and
   `--missile-block-skill`. Limits: the compared shooters are `mm_diff.py`'s Act 1 / 2 rows
-  (36 rows, 51 monsters) and the skill launches of `mm_launch.py` (with the Death Mauler's
+  (36 rows, 51 monsters, and since 2026-11-24 the Wills o' the Wisp's MissC rows: a cast carries the
+  owner's damage, its S1 stats 21 / 22 as FUN_005a4f50 sets them for SC, and its enchants, as any
+  shot; 3000 cases, 107 of them casts, 0 differ) and the skill launches of `mm_launch.py` (with the Death Mauler's
   maul); Act 3 to 5 shooters go through the same `monster_shot_stats` (read, not run). The
   area path (`FUN_005ad730` from `0x57e203`, a loop that copies a caller's record) uses the
   same `record + 8` rule; d2d's monster area missiles were not checked.
@@ -529,6 +539,14 @@ for seeds 1 and 7. It has no reduction and no resistance on the defender
   DamageRegen the life shifts first); FUN_005a6920 (event 3, every frame)
   adds stat 0x4a, the net of regen and poison, to life up to its max, a
   gain held back under state 0x34. d2d: `MonStats::regen`, `monster_dots`.
+  A summon is made as a monster (`FUN_00555230` type 1 → `FUN_00574250` →
+  `FUN_00573cb0`), so it regenerates too: its stat 0x4a from the life it was
+  made with, before the summoning skill's bonus (`FUN_005c4470` sets no
+  0x4a), its event 3 filed by a hurt for the next frame (`FUN_0057c6c0`
+  0x57c8fd..0x57c92f) and ended once a frame passes its max life. d2d:
+  `rules::monster_regen`, `rules::regen_frame`, `pet_regen` (fight/pets.cpp);
+  tools/emu/pet_regen.py runs `FUN_00573cb0`'s formula and `FUN_005a6920`
+  (0 of 20,011 differ, seeds 1 and 2, 2026-11-24).
 - Not in yet: skills (skills.md), the weapon swap, champions/uniques.
 
 ## Hit recovery: the length (SUnit.cpp)

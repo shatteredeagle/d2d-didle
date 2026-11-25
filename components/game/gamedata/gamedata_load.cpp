@@ -2,7 +2,9 @@
 // Definitions for gamedata_load.hpp: GameData from the MPQs.
 #include "gamedata_load.hpp"
 
+#include "cof_anim.hpp"
 #include "gamedata.hpp"
+#include "level.hpp"
 #include "log.hpp"
 
 #include <compcode.hpp>
@@ -12,6 +14,7 @@
 #include <drops.hpp>
 #include <dt1.hpp>
 #include <install.hpp>
+#include <item_gen.hpp>
 #include <level_ids.hpp>
 #include <mon_equip.hpp>
 #include <monster_ids.hpp>
@@ -26,6 +29,7 @@
 #include <skills.hpp>
 #include <sound_ids.hpp>
 #include <txt.hpp>
+#include <wear.hpp>
 
 #include <algorithm>
 #include <array>
@@ -121,15 +125,15 @@ void place_act1(GameData& game_data, d2d::mpq::Stack& mpqs, const d2d::drlg::Out
     load_town(game_data, mpqs, kTown[std::size_t(std::max(0, d2d::drlg::town_file(layout)))]);
     for (const auto& placement : layout)
         if (placement.level == 1) { game_data.town.world_x = placement.x; game_data.town.world_y = placement.y; }
-    game_data.act1_layout = layout;
-    game_data.act2_layout = d2d::drlg::act2_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
-    game_data.act3_layout = d2d::drlg::act3_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
-    game_data.act4_layout = d2d::drlg::act4_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
-    game_data.act5_layout = d2d::drlg::act5_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
+    game_data.layouts.act1_layout = layout;
+    game_data.layouts.act2_layout = d2d::drlg::act2_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
+    game_data.layouts.act3_layout = d2d::drlg::act3_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
+    game_data.layouts.act4_layout = d2d::drlg::act4_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
+    game_data.layouts.act5_layout = d2d::drlg::act5_layout(d2d::drlg::level_defs(act1.levels), d2d::drlg::act_seed(map_seed));
 }
 
 // Monster tables (MonStats, MonStats2, MonLvl), unique names and mods, and
-// every level's Levels.txt monster columns (components/rules/monsters.hpp).
+// every level's Levels.txt monster columns (components/rules/monsters/monsters.hpp).
 void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     auto txt = [&](const char* name) {
         auto bytes = mpqs.try_read(std::string(R"(data\global\excel\)") + name + ".txt");
@@ -302,6 +306,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     std::unordered_set<std::string> skill_missiles;
     for (std::size_t row_index = 0; row_index < skills_table.size(); ++row_index) {
         skill_missiles.emplace(skills_table.get(row_index, "srvmissile"));
+        skill_missiles.emplace(skills_table.get(row_index, "CltMissile"));
         for (const char* column : { "srvmissilea", "srvmissileb", "srvmissilec" }) skill_missiles.emplace(skills_table.get(row_index, column));
         const auto srvdofunc = d2d::rules::ServerDoFunction(num(skills_table.get(row_index, "srvdofunc")));
         if (const std::string missile_name(skills_table.get(row_index, "srvmissilea"));
@@ -312,6 +317,11 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     if (const auto skill_desc = txt("SkillDesc"); skill_desc.size() > 0)
         for (std::size_t row_index = 0; row_index < skill_desc.size(); ++row_index)
             for (const char* column : { "descmissile1", "descmissile2", "descmissile3" }) skill_missiles.emplace(skill_desc.get(row_index, column));
+    // A monster's MissS1 / MissC rows (the Council's S1, the Wills o' the Wisp's casts: FUN_0063e6b0's mode
+    // fields), fired as its MissA1 / MissA2 are (the first pass below takes those).
+    for (const auto& type_info : monsters.types)
+        for (const auto* fired : { &type_info.miss_s1, &type_info.miss_c })
+            if (!fired->empty()) skill_missiles.emplace(*fired);
     // Thrown weapons' rows (weapons.txt missiletype: Missiles.txt Id), for
     // Double Throw.
     std::unordered_map<int, std::string> thrown_ids;
@@ -336,7 +346,8 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     }
     // A second pass loads the ExplosionMissile rows the first pass's name
     // (Missiles.txt +0x16: fireexplode after a fire bolt) and their
-    // CltSubMissile1 / 2 (+0x1e: lightninghit, client do 8's trail; +0x20: client do 26's rocks).
+    // CltSubMissile1 / 2 (+0x1e: lightninghit, client do 8's trail; +0x20: client do 26's rocks)
+    // and CltHitSubMissile1 / 2 (Glacial Spike's impact).
     std::unordered_set<std::string> explosions;
     for (int pass = 0; pass < 2; ++pass)
     for (std::size_t row_index = 0; row_index < missiles_table.size(); ++row_index) {
@@ -351,11 +362,11 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                  || std::ranges::contains(d2d::rules::kTrapMissile, std::string_view(name))    // chest traps
                  || std::ranges::contains(d2d::rules::kBossMissile, std::string_view(name))    // a unique's mods
                  || std::ranges::contains(d2d::rules::kShatterRows, std::string_view(name));   // a shattered death's ice (FUN_004afc10)
-        for (const auto& type_info : monsters.types) used = used || type_info.miss_a1 == name || type_info.miss_a2 == name;
+        for (const auto& type_info : monsters.types) used = used || type_info.miss_a1 == name || type_info.miss_a2 == name || type_info.miss_s1 == name;
         if (pass == 1) used = explosions.contains(name) && !game_data.missiles.contains(name);
         if (!used) continue;
         if (pass == 0)
-            for (const char* column : { "ExplosionMissile", "CltSubMissile1", "CltSubMissile2" })
+            for (const char* column : { "ExplosionMissile", "CltSubMissile1", "CltSubMissile2", "CltHitSubMissile1", "CltHitSubMissile2" })
                 if (const std::string named(missiles_table.get(row_index, column)); !named.empty()) explosions.insert(named);
         GameData::MissileInfo missile_info;
         missile_info.name = name;
@@ -367,6 +378,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         missile_info.skill = missiles_table.get(row_index, "Skill"); missile_info.lev_range = number("LevRange"); missile_info.hit_func = number("pSrvHitFunc"); missile_info.hit_par1 = number("sHitPar1");
         missile_info.prog_overlay = missiles_table.get(row_index, "ProgOverlay");
         missile_info.to_hit = number("ToHit") == 1; missile_info.collide_kill = number("CollideKill") == 1; missile_info.pierce = number("Pierce") == 1; missile_info.return_fire = number("ReturnFire") == 1;
+        missile_info.collide_friend = number("CollideFriend") == 1; missile_info.client_col = number("ClientCol") == 1;
         missile_info.clt_do = number("pCltDoFunc"); missile_info.srv_do = number("pSrvDoFunc"); missile_info.param1 = number("Param1"); missile_info.param2 = number("Param2"); missile_info.param3 = number("Param3"); missile_info.param4 = number("Param4"); missile_info.hit_par2 = number("sHitPar2"); missile_info.dmg_func = number("pSrvDmgFunc"); missile_info.dmg_par1 = number("dParam1"); missile_info.dmg_par2 = number("dParam2");
         missile_info.damage_rate = number("DamageRate");
         missile_info.hit_par3 = number("sHitPar3");
@@ -378,6 +390,9 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         missile_info.sub = missiles_table.get(row_index, "SubMissile1"); missile_info.sub2 = missiles_table.get(row_index, "SubMissile2"); missile_info.hit_sub = missiles_table.get(row_index, "HitSubMissile1");
         missile_info.clt_sub = missiles_table.get(row_index, "CltSubMissile1"); missile_info.init_steps = number("InitSteps");
         missile_info.clt_sub2 = missiles_table.get(row_index, "CltSubMissile2");
+        missile_info.clt_hit = number("pCltHitFunc");
+        missile_info.clt_hit_sub_names = {std::string(missiles_table.get(row_index, "CltHitSubMissile1")),
+                                         std::string(missiles_table.get(row_index, "CltHitSubMissile2"))};
         missile_info.explosion_name = missiles_table.get(row_index, "ExplosionMissile"); missile_info.always_explode = number("AlwaysExplode") == 1;
         static constexpr std::array<std::string_view, 6> kEl = { "fire", "ltng", "cold", "pois", "mag", "frze" };
         if (const auto element = std::ranges::find(kEl, missiles_table.get(row_index, "EType")); element != kEl.end()) missile_info.etype = *element == "frze" ? 2 : int(element - kEl.begin());
@@ -400,7 +415,9 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     for (auto& [name, missile_info] : game_data.missiles)
         for (auto [wanted, into] : { std::pair{ &missile_info.explosion_name, &missile_info.explosion }, std::pair{ &missile_info.sub, &missile_info.subs[0] },
                                   std::pair{ &missile_info.sub2, &missile_info.subs[1] }, std::pair{ &missile_info.hit_sub, &missile_info.hit_sub_info },
-                                  std::pair{ &missile_info.clt_sub, &missile_info.clt_sub_info }, std::pair{ &missile_info.clt_sub2, &missile_info.clt_sub2_info } })
+                                  std::pair{ &missile_info.clt_sub, &missile_info.clt_sub_info }, std::pair{ &missile_info.clt_sub2, &missile_info.clt_sub2_info },
+                                  std::pair{ &missile_info.clt_hit_sub_names[0], &missile_info.clt_hit_subs[0] },
+                                  std::pair{ &missile_info.clt_hit_sub_names[1], &missile_info.clt_hit_subs[1] } })
             if (const auto found = game_data.missiles.find(*wanted); found != game_data.missiles.end()) *into = &found->second;
     // SuperUniques.txt: name (string key), Class, minions. Replaceable and
     // EClass are never read by game.exe (docs/research/re/superuniques.md).
@@ -586,6 +603,7 @@ void load_skills(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         skill_row.st_sound = sound("stsound"); skill_row.st_sound_class = sound("stsoundclass"); skill_row.item_cast_sound = sound("ItemCastSound");
         skill_row.do_sound = sound("dosound"); skill_row.tgt_sound = sound("tgtsound"); skill_row.prg_sound = sound("prgsound"); skill_row.clt_st_func = number("cltstfunc");
         skill_row.do_sound_a = sound("dosound a"); skill_row.do_sound_b = sound("dosound b"); skill_row.clt_do_func = number("cltdofunc");
+        skill_row.clt_missile = text("cltmissile");
         for (std::size_t prg = 0; prg < skill_row.clt_prg_func.size(); ++prg) skill_row.clt_prg_func[prg] = number("cltprgfunc" + std::to_string(prg + 1));
         skill_row.st_sound_delay = text("stsounddelay") == "1"; skill_row.weapon_sound = text("weaponsnd") == "1"; skill_row.interrupt = text("interrupt") == "1";
         skill_row.st_success_only = text("stsuccessonly") == "1";   // FUN_004c6140: a failed cltstfunc mutes the start
@@ -1152,6 +1170,16 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         for (std::size_t row = 0; row < ratio.size(); ++row) {
             auto number = [&](const std::string& column) { return std::atoi(std::string(ratio.get(row, column)).c_str()); };
             const auto which = std::size_t((number("Class Specific") ? 2 : 0) + (number("Uber") ? 1 : 0));
+            if (number("Version") <= 0) {                                   // FUN_00637910(.., 0): the last Version 0 row of the pair
+                auto& old_rows = game_data.rules.quality_ratio_classic[which];
+                old_rows[0] = { number("Unique"), number("UniqueDivisor"), number("UniqueMin") };
+                old_rows[1] = { number("Set"), number("SetDivisor"), number("SetMin") };
+                old_rows[2] = { number("Rare"), number("RareDivisor"), number("RareMin") };
+                old_rows[3] = { number("Magic"), number("MagicDivisor"), number("MagicMin") };
+                old_rows[4] = { number("HiQuality"), number("HiQualityDivisor"), 0 };
+                old_rows[5] = { number("Normal"), number("NormalDivisor"), 0 };
+                game_data.rules.has_classic_ratio[which] = true;
+            }
             if (number("Version") > 100 || number("Version") < ratio_version[which]) continue;
             ratio_version[which] = number("Version");
             auto& ratios = game_data.rules.quality_ratio[which];
@@ -1429,6 +1457,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                     d2d::rules::Affix affix{ std::string(table.get(row, "Name")), num(table.get(row, "level")), num(table.get(row, "maxlevel")),
                                          num(table.get(row, "group")), num(table.get(row, "frequency")),
                                          table.get(row, "spawnable") == "1", table.get(row, "rare") == "1", {}, {}, {} };
+                    affix.version = num(table.get(row, "version"));
                     static constexpr std::array<std::string_view, 7> kClassCodes = { "ama", "sor", "nec", "pal", "bar", "dru", "ass" };
                     if (const auto found_class = std::ranges::find(kClassCodes, table.get(row, "classspecific")); found_class != kClassCodes.end())
                         affix.class_specific = int(found_class - kClassCodes.begin());
@@ -1500,6 +1529,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                     special.ladder = table.get(row, "ladder") == "1";
                     special.index = std::string(table.get(row, "index"));
                     special.nolimit = table.get(row, "nolimit") == "1";
+                    special.version = num(table.get(row, "version"));
                     if (const auto set_row = std::ranges::find(set_names, table.get(row, "set")); set_row != set_names.end() && code_col[0] == 'i')
                         special.set = int(set_row - set_names.begin());
                     values.push_back(std::move(special));
@@ -1574,6 +1604,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                                             num(sets_table.get(row, low)), num(sets_table.get(row, high)) };
                 };
                 d2d::rules::SetBonus bonus;
+                bonus.version = num(sets_table.get(row, "version"));
                 for (int count = 2; count <= 5; ++count)
                     for (const char* side : { "a", "b" }) {
                         const auto suffix = std::to_string(count) + side;
@@ -1940,8 +1971,9 @@ void load_game_world(GameData& game_data, d2d::mpq::Stack& mpqs, std::uint32_t m
     for (const int level_id : game_data.prest_automap)               // the DT1s preset_rooms picks from
         if (!std::ranges::contains(d2d::rules::level_ids::kMiniatureTowns, level_id))
             if (const auto row = d2d::drlg::level_row(act1->levels, level_id))
-                game_data.prest_automap_dt1s[level_id] = d2d::drlg::load_room_dt1s(
+                game_data.layouts.prest_automap_dt1s[level_id] = d2d::drlg::load_room_dt1s(
                     *act1, [&](const std::string& path) { return mpqs.try_read(path); }, d2d::drlg::to_int(act1->levels.get(*row, "LevelType")));
+    lay_camp_picks(game_data, *act1);
     // The other levels build when they're first wanted (GameData::level).
     game_data.builder = std::make_shared<GameData::LevelBuilder>();
     game_data.builder->act1 = std::move(act1);
@@ -1986,6 +2018,7 @@ void set_map_seed(GameData& game_data, std::uint32_t seed, int difficulty) {
                 .event_delay = old.event_delay, .light = old.light, .rain = old.rain, .mud = old.mud, .critters = old.critters };
     game_data.town = std::move(town);
     place_act1(game_data, game_data.mpqs, *game_data.builder->act1, seed);
+    lay_camp_picks(game_data, *game_data.builder->act1);
     game_data.shrines.clear();                          // load_npcs reads Shrines.txt again
     load_npcs(game_data, game_data.mpqs);
     seed_client_units(game_data.town);

@@ -10,17 +10,21 @@
 #include "gamedata.hpp"
 #include "inventory.hpp"
 #include "item_text.hpp"
+#include "level.hpp"
 #include "log.hpp"
+#include "npc.hpp"
 
+#include <click_spot.hpp>
 #include <d2s_items.hpp>
 #include <drlg.hpp>
 #include <level_ids.hpp>
+#include <monsters.hpp>
 #include <quests.hpp>
 #include <quests_act3.hpp>
 #include <quests_act5.hpp>
 #include <replenish.hpp>
-#include <rules.hpp>
 #include <town_npcs.hpp>
+#include <wear.hpp>
 
 #include <algorithm>
 #include <array>
@@ -30,6 +34,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -51,7 +56,7 @@ auto World::cross_level() -> void {
         bool known = level->inside(actor->target_x, actor->target_y);
         for (const auto& neighbour : level->nearby) known = known || neighbour.level->inside(actor->target_x - float(neighbour.dx), actor->target_y - float(neighbour.dy));
         if (!known)
-            for (const auto& placement : game_data->layout_of(level->id))
+            for (const auto& placement : game_data->layouts.layout_of(level->id))
                 if (world_x >= float(placement.x) && world_y >= float(placement.y) && world_x < float(placement.x + placement.width) && world_y < float(placement.y + placement.height)
                     && std::ranges::find(not_there, placement.level) == not_there.end()) {
                     not_there.push_back(placement.level);
@@ -205,7 +210,7 @@ auto World::use_warp() -> void {
         travel_warp(warp);
     }
 
-auto World::travel_warp(const Level::Warp& warp) -> void {
+auto World::travel_warp(const LevelWarp& warp) -> void {
         // The sewers' stairs down (a3q2's, FUN_0059d9d0 -> FUN_005550b0): shut
         // till the lever's opened them, or once Khalim's Will's done.
         if (level->id == d2d::rules::level_ids::kKurastSewersLevel1 && warp.destination == d2d::rules::level_ids::kKurastSewersLevel1 + 1 && !khalim.stairs_open) {
@@ -222,13 +227,15 @@ auto World::travel_warp(const Level::Warp& warp) -> void {
         // The tile's linked (FUN_0066c220) to the other side's k-th slot back
         // here, k its own rank among its row's slots there; none placed: the
         // lowest slot back that is.
-        // ponytail: several tiles of one slot take the first built (game.exe:
-        // the first room of its list, newest first, then the first unit of its
-        // room): d2d keeps no room unit lists.
-        auto back = std::ranges::find_if(destination->warps, [&](const Level::Warp& other) { return other.destination == level->id && other.pair == warp.pair; });
+        // Several tiles of one slot: the first room of its list, newest first
+        // (FUN_0066ab00), then the first warp unit of its room, newest first
+        // (FUN_006195a0 on room +0x74). level->warps runs room by room as built,
+        // each room's in its tile walk (FUN_0066e1c0): the last one listed.
+        const auto paired = std::find_if(destination->warps.rbegin(), destination->warps.rend(), [&](const Level::Warp& other) { return other.destination == level->id && other.pair == warp.pair; });
+        auto back = paired == destination->warps.rend() ? destination->warps.end() : std::prev(paired.base());
         if (back == destination->warps.end())
             for (auto it = destination->warps.begin(); it != destination->warps.end(); ++it)
-                if (it->destination == level->id && (back == destination->warps.end() || it->slot < back->slot)) back = it;
+                if (it->destination == level->id && (back == destination->warps.end() || it->slot <= back->slot)) back = it;
         const float arrive_x = back == destination->warps.end() ? float(destination->ds1.width()) / 2 : back->unit_x;
         const float arrive_y = back == destination->warps.end() ? float(destination->ds1.height()) / 2 : back->unit_y;
         const auto landing = warp_arrival(*destination, arrive_x, arrive_y);
@@ -593,5 +600,37 @@ auto World::use_portal(std::uint32_t now_ms) -> void {
         if (arrival == actor->portal_pair) close_portal_pair(arrival);
         arrive(other_end.level, other_end.x, other_end.y + 0.6f, "a town portal");
     }
+
+auto World::warp_clicked(const LevelWarp& warp, float x, float y) -> bool {
+    const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
+    // game.exe compares whole pixels (FUN_00463ee0: signed integer compares); the cells here are floats, so the
+    // pixel is rounded to the nearest whole one. A box of 0 x 0 (LvlWarp rows 19, 50, 60, 61, 64, 79, 80: Kurast to
+    // the Ruined Temple among them) is that one pixel and no subtile centre ever lands on it (warp_click_point).
+    // Fork lab patch (6e1556ee2), kept on top of upstream's move of this function out of world.hpp.
+    const int pixel_x = int(std::lround((x - y) * 80 - float((unit_x - unit_y) * 16))), pixel_y = int(std::lround((x + y) * 40 - float((unit_x + unit_y) * 8)));
+    const auto [select_x, select_y, select_dx, select_dy] = warp.select;
+    return pixel_x >= select_x && pixel_x <= select_x + select_dx && pixel_y >= select_y && pixel_y <= select_y + select_dy;
+}
+
+auto World::warp_click_point(const LevelWarp& warp) -> std::optional<std::pair<float, float>> {
+    const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
+    const auto [select_x, select_y, select_dx, select_dy] = warp.select;
+    const float diff = (float(select_x) + float(select_dx) / 2 + float((unit_x - unit_y) * 16)) / 80;
+    const float sum = (float(select_y) + float(select_dy) / 2 + float((unit_x + unit_y) * 8)) / 40;
+    const float x = (sum + diff) / 2, y = (sum - diff) / 2;
+    if (warp_clicked(warp, x, y)) return std::pair{ x, y };
+    return std::nullopt;
+}
+
+auto World::warp_close(const LevelWarp& warp, float x, float y) -> bool {
+    const auto subtile = [](float cells) { return int(std::floor(cells * 5)); };
+    return d2d::rules::unit_distance(subtile(x) - subtile(warp.unit_x), subtile(y) - subtile(warp.unit_y), 2, 0) < d2d::rules::kWarpReach;
+}
+
+auto World::warp_arrival(const Level& level, float unit_x, float unit_y) -> std::optional<std::pair<float, float>> {
+    const auto spot = level.warp_spot(int(std::floor(unit_x * 5)), int(std::floor(unit_y * 5)));
+    if (!spot) return std::nullopt;
+    return std::pair{ (float(spot->first) + 0.5f) / 5, (float(spot->second) + 0.5f) / 5 };
+}
 
 }  // namespace d2d::game

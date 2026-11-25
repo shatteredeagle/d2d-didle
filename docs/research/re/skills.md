@@ -228,7 +228,7 @@ Operand-emit is via `FUN_006c19c0` / `FUN_006c1a50`: small values emit op 4 (1-b
 FUN_006119f0 and checked black-box: tools/emu can run the compiler itself
 (set `DAT_0096c8b4` = 1 before `FUN_00619300` so the .txt link tables are
 built, then call `FUN_006c1ae0(text, buf, 0x400, 0x611930, 0x6119e0,
-0x6119f0)`). `components/rules/skills.hpp` `compile_calc` is a port, and
+0x6119f0)`). `components/rules/combat/skills.hpp` `compile_calc` is a port, and
 its postfix matches game.exe's on all 1650 calc cells of Skills.txt and
 SkillDesc.txt and 4000 random strings, except the two `miss()` tooltip
 lines (missile names aren't passed in). What it does:
@@ -504,7 +504,7 @@ flag 0x2000, set by what isn't traced.
   shows `frame` of `mode`'s animation; event **1 is a hit** (the skill's
   srvdofunc runs), 3 comes before some of Jab's and Charge's hits: Jab's
   client do (cltdofunc 16) plays its dosound there (unit-sounds.md).
-- Generated into `components/rules/sequences.hpp` by
+- Generated into `components/rules/combat/sequences.hpp` by
   `tools/ghidra/gen/sequences.py` (3450 frames, 207 entries). Which skills
   use them: 1 Jab, 2 Sacrifice, 4 Charge, 5 Conviction, 6 Inferno, 8
   Impale, 9 Fend, 10 Whirlwind, 11 Double Swing / Frenzy, 12 Lightning /
@@ -665,7 +665,18 @@ flag 0x2000, set by what isn't traced.
   flight at 14 at the plain rate (bugs.md 131).
 - d2d: the player's on its sequence's events (`Fight::strike`,
   `rules::seq_step_row`, `test_dragon_flight_events`); `Fight::spot` alone
-  does both (no sequence), as does `shadow_cast` for a Shadow.
+  does both (no sequence). A Shadow Warrior's or Master's plays its
+  MonStats slot's MonSeq sequence (Sk5mode `seq_swdragonflight`, FUN_00663310's
+  monster branch through FUN_00643d00 / FUN_00659e30: SC 0..9, A1 0..12,
+  events on rows 9 and 14 as the player's) at its SQ rate
+  (`Fight::shadow_sequence`), whether its think asks for a sequence or a
+  skill (the Master's FUN_005dead0).
+- A target the kick killed is still the flight's: FUN_00553540 runs
+  FUN_00553490 first, which clears the path's target (+0x58, FUN_00648b90
+  with 0) only when FUN_00552f60 no longer finds it by its id (freed) or
+  it's an item in mode 1 or 2. A corpse is found, so the flight goes to
+  its spot (FUN_0056d2c0). d2d: the flight while the monster isn't
+  `gone`, the kick only at a live one (`Fight::spot`, `Fight::shadow_cast`).
 
 ### Choosing skills
 - The save holds them: header +0x38 sixteen hotkeys (u32 skill id,
@@ -895,6 +906,33 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
   missile (`FUN_00645f00`): magicarrow (Id 27) with stat 157, explodingarrow
   (41) with stat 158, else arrow (0) / bolt (31). It spends ammo unless
   the missile is magicarrow.
+- **The Act 1 merc's shot** (RogueMissile, Skills.txt 336, do 110,
+  `FUN_005ce1b0`; MonStats roguehire Skill1, Sk1mode A1, Sk1lvl 1): for a
+  unit not a player `FUN_00645f00` gives magicarrow at stat 157's value as
+  the level, else explodingarrow at stat 158's, else nothing, and then the
+  skill's srvmissilea, rogue1 (Id 120), at the skill's level; made through
+  `FUN_0056ecb0` (`FUN_0056ee90` with the skill row's +0x04 flag). rogue1
+  is arrow with MinDamage / MaxDamage 1 at HitShift 8: `FUN_0064af20` /
+  `FUN_0064aff0` give 256 / 256 at any level, and `FUN_0064b860` adds them
+  to the record's min / max after the weapon's part (0x64bdf7), so the
+  hit's roll (`FUN_005a89a0`) takes them with it: the missile's stat 25
+  (the record's +0x78: enhanced damage, the str / dex bonus, 0x64ae64)
+  and the demons' / undead's % scale the sum, and a crit (stat 0x8d on the
+  missile) doubles it. d2d:
+  `Fight::merc_shot`, `Swing::row_lo` / `row_hi`; tools/emu/merc_shot.py
+  runs `FUN_005ce1b0` and the row's physical (0 of 100,144 differ, seeds 1
+  and 2, 2026-11-23).
+- **A crossbow's bolts** (do 8 `FUN_005db410` 0x5db51e..0x5db53d, do 10
+  `FUN_005db6d0` 0x5db74f..0x5db76b, do 12 `FUN_005dba40`
+  0x5dbb20..0x5dbb3f): srvmissilea (+0x48), or srvmissileb (+0x4a) when it
+  is set and `FUN_00623c60` isn't 1. `FUN_00623c60` is the weapon's class:
+  `FUN_00629fe0` maps its ItemsTxt wclass (+0xc0) through the 8 pairs at
+  0x7446a0 (bow 1, 1hs 2, 1ht 3, stf 4, 2hs 5, 2ht 6, xbw 7, ht1 12), 0
+  without one. So a crossbow's Multiple Shot shoots multipleshotbolt and
+  its Strafe strafebolt; the other do 8 / 10 / 12 rows have srvmissileb
+  empty or the same row. d2d: `Fighter::bow`, `Fight::skill_missile`;
+  tools/emu/bolt_pick.py runs do 8 for each do-8 row and classes 0..13
+  (0 of 56 differ, 2026-11-23).
 - **Throw** (do 3, `FUN_0056f460`): the throwable in hand (ItemTypes
   Throwable, `FUN_0062ba80`, or stat 125) flies as its weapons.txt
   missiletype, spending one; `FUN_0056c600` then adds the skill's to-hit
@@ -912,14 +950,14 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
   differs) and calls `FUN_00580310`. It answers 0 when the quantity went
   below 0, else the new quantity + 1. V (`tools/emu/shot_spent.py`:
   20,000 cases, every callee hooked, every instruction reached).
-  d2d: `rules::shot_spent` (components/rules/ammo.hpp), from
+  d2d: `rules::shot_spent` (components/rules/items/ammo.hpp), from
   `Fight::spend_ammo` and `Fight::impale_wear`.
 - **Some left** (`FUN_0062a310`, `FUN_0056c4e0`'s answer for the item it
   picked): a quantity above 0; else an item with stat 0x7d
   (item_throwable) always has, its quantity written 0; else only an item
   whose max stack (`FUN_006295b0`) is 0 or less. V
   (`tools/emu/items_traces2.py`). d2d: `rules::quantity_left`
-  (components/rules/ammo.hpp), `Fight::ammo_index`.
+  (components/rules/items/ammo.hpp), `Fight::ammo_index`.
 - **Out of ammo** (`FUN_00580310`, after a spend and when srvstfunc 4
   refuses): hand 4's item, then hand 5's, goes to `FUN_00580030` (the item
   in EAX, the player in EBX, the game on the stack). It acts on a
@@ -1052,7 +1090,15 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
   (0x59fe8d), hit flag 0x80 (0x5ad8a0), so FUN_0057c6c0 skips the
   shooter's event 6 (domissiledamage, 0x57c7bd) for a side one; calc2 is
   the request's +0x44, its activation delay (flag 0x800). d2d: `rules::missile_fan`; V:
-  `tools/emu/missile_fan.py` (`test_missile_fan --missile-fan`). Do 17 (**FUN_005c9300**,
+  `tools/emu/missile_fan.py` (`test_missile_fan --missile-fan`). The side
+  flag's damage path is `tools/emu/fan_owner_events.py`: `FUN_005ad730`
+  copies missile flag 2 to record flag 0x80 at `0x5ad8a0`, and
+  `FUN_0057c6c0` tests its sign at `0x57c7bd`, skipping only the event-6
+  call at `0x57c7cc` while still making the target's event-2 call at
+  `0x57c7f3`. d2d tags the side missiles in `Fight::fire` and clears the
+  ported event-6 item effects (Crushing Blow, Open Wounds, item_slow and
+  item knockback) before `player_blow`; the middle missiles keep them
+  (`test_fan_owner_events`). Do 17 (**FUN_005c9300**,
   Charged Bolt): calc1 missiles at the target, each with FUN_005c9290
   steering it. Do 22 (**FUN_005c9b50** → FUN_0056d400, the novas): 64
   missiles toward the offsets in 0x6e1288 / 0x6e1388, lasting
@@ -1060,9 +1106,8 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
   calc1. A row with no Skill (Multiple
   Shot's) carries the weapon's damage at its SrcDamage (96).
   Built as `skill_missile` / `fire` (fight.hpp); a nova's missiles share
-  their struck list, so a monster takes one hit from it. Not yet: the
-  0x10000 flag's meaning (Charged Bolt's wander: missiles.md), the
-  other do functions
+  their struck list, so a monster takes one hit from it. Not yet: calc2's
+  activation delay, and the other do functions
   (Guided Arrow 10, Strafe 12, Chain Lightning 26, Meteor / Blizzard 28,
   Fire Wall, Blaze, Inferno, Bone Spirit, Blessed Hammer, ...).
 
@@ -2166,7 +2211,7 @@ and per-class base frames, not a table. What's stored:
 
 - **The formula.** `EFCR = FCR × 120 / (120 + FCR)` (integer truncated), the
   same diminishing return as `rules::effective_speed` in
-  `components/rules/combat.cpp:103`. Then
+  `components/rules/combat/combat.cpp:103`. Then
 
   ```
   frames_shown = ceil(base_frames × 256 / (256 + floor(256 × EFCR / 100)))
@@ -2374,16 +2419,31 @@ Cited from the decompile (no oracle run); re-check with
   unit), links it with `d2d_rules_socket_props(unit, list, 1)`,
   sets **stat 0x44 (attackrate) = value** (FUN_00627150) and calls
   FUN_00623f50 (the rate recompute, whose body asserts `.\UNITS\Units.cpp`)
-  with the Skills.cpp file / line 0x12ab at the call site (the decompile
-  shows three arguments; FUN_00623f50's body reads only the unit, so the
-  extra two are not confirmed from asm). Callers: Dragon Tail's kick
-  start FUN_005d7090 and Bash's start FUN_005d7ea0, both just before the
-  to-hit roll (FUN_0057ec10). d2d: **not ported** as such; the nearest is
-  the SIAS term (combat.hpp:62), which the kick/bash paths do not add.
-  This function does not free the list (kind 4, no length):
-  **unverified** whether anything removes it later; not claimed.
-- **FUN_004c7be0** (83 bytes) is the same body with line 0x9e5; callers
-  FUN_004c7cf0 and two sites at 0x4f26f3 / 0x4f2706. d2d: not ported.
+  with the unit, the Skills.cpp file and line 0x12ab (three pushes at
+  0x56e55f..0x56e569; FUN_00623f50 ends `ret 0xc`). Callers: Dragon Tail's kick
+  start FUN_005d7090 and Bash's start FUN_005d7ea0, both before the
+  to-hit roll (FUN_0057ec10). The list's flags 4 make it temporary: hanging
+  it sets flag 2 on the unit's list (FUN_00626e10), and SetMode
+  (FUN_00624690) runs FUN_006272e0 when the mode changes, which frees every
+  flags-4 list on the unit and clears that flag. The start runs after its
+  mode is set (the mode entry FUN_0057fef0: FUN_00553570, which is
+  FUN_0057c980 then SetMode, before FUN_0056faf0 -> FUN_0056f640 runs the
+  srvstfunc), so the attackrate holds for the mode the skill plays and comes
+  off at the next. Oracle: `tools/emu/skill_start_attackrate.py` (this
+  function and both starts up to their call of it). d2d:
+  `rules::start_attack_rate`, added to the swing's SIAS in `Fight::set_pmode`.
+  This function does not free the list itself; SetMode does, at the next
+  mode change (above).
+- **FUN_004c7be0** (83 bytes) is the same body with line 0x9e5 (the client's
+  list). Callers: cltstfunc 27 FUN_004c7cf0 (table 0x727a90 + 27 * 4; cltcalc1,
+  +0x114, at the skill and level; Skills.txt: Double Swing only) and cltstfunc 9
+  FUN_004f26d0 (the row's Param4, +0x154, or 0 for an id outside the table; the
+  sites 0x4f26f3 / 0x4f2706; Dragon Tail only, -40). The Bash family has no
+  cltstfunc, and the server's flags-4 list is not queued for the client (FUN_006270b0
+  queues only on a list with flag 0x80000000), so only Dragon Tail's rate is on both
+  units. Its client effect on sounds is nil (no stsounddelay or weaponsnd on its row).
+  Oracle: `tools/emu/client_attackrate.py`. d2d: not ported as a list; the draw
+  rate of KK (apps) is not traced here.
 - **FUN_0056ff10**(unit in EDI, skill in the stack arg; only caller
   FUN_005701b0) (354 bytes): returns at once unless the Skills record
   (stride 0x23c at tables +0xb98) has flag +4 & 0x20 and a valid
@@ -2454,13 +2514,15 @@ Cited from the decompile (no oracle run); re-check with
   FUN_00623f50 re-rate is the new detail (d2d does not model it).
 - **FUN_005d7ea0** (Bash start, 536 bytes): before the roll it asks
   FUN_0061ab00(FUN_00620bb0(target)) (the town test used by DiabPrison
-  above) and returns 0 (no attack) in a town room; it evaluates the
-  record's calc3 (+0x140) and then calls FUN_0056e520, so the temporary
-  attackrate list of Bash is probably calc3 (the value register is not
-  visible in the decompile: likely, not certain). d2d: skills.md
+  above) and returns 0 (no attack) in a town room; then calc3 (+0x140) at
+  the skill and level (FUN_00646ca0) goes in EDX to FUN_0056e520
+  (0x5d7f0d `MOV EDX,EAX`): the temporary attackrate list is calc3, which
+  every shipped srvstfunc 32 row (Bash, Stun, Concentrate, Conversion,
+  BearSmite) leaves empty. d2d: skills.md
   "Melee skills" and strike.cpp:481 **agree** on the roll, flags, ED
   and the aurastate list (FUN_006251f0 kind 4, FUN_0056e900 callback,
-  FUN_005c6cc0); **not ported**: the town refusal and the attackrate list.
+  FUN_005c6cc0); the attackrate list is `rules::start_attack_rate`;
+  **not ported**: the town refusal.
 - **FUN_0056e970** (`d2d_states_put_state`, 622 bytes; fastcall, ECX = a
   put-state descriptor {unit-of-caster +0, target +4, state +0x1c,
   skill +8, level +0xc, length +0x10, stat +0x14 / value +0x18, callback
@@ -2490,15 +2552,17 @@ Cited from the decompile (no oracle run); re-check with
   Cited only: the table's meaning is not read. d2d: not ported.
 - **FUN_005d7090** (Dragon Tail start, srvstfunc 27, 238 bytes, fastcall;
   only reference 0x7321ac, the srvstfunc table): returns 0 for a skill
-  outside the Skills table or without a target (FUN_00553540). Otherwise
-  FUN_0056e520 (the temporary attackrate list above), to-hit
+  outside the Skills table. Otherwise it first calls FUN_0056e520 with
+  Param4 (+0x154, Dragon Tail's -40) as it is (0x5d70d7..0x5d70e1), then
+  returns 0 without a target (FUN_00553540); with one, to-hit
   = `d2d_skills_skill_tohit` + stat 0x145 (325) into FUN_0057ec10; on a
   hit (result & 1) FUN_005d54b0 builds the kick damage, then
   FUN_0057dbf0 applies it with SrcDam, record +0x1a5 (0x80 when 0;
   HitClass is the separate field at +0x134);
   returns 1 (also on a miss). d2d: **agrees** with skills.md "Dragon Tail"
   and strike.cpp:434 on the kick at toht + stat 325 and the 0x80 default;
-  unlike Bash it has no town refusal. **Not ported**: the attackrate list.
+  unlike Bash it has no town refusal. The attackrate list:
+  `rules::start_attack_rate` (the kick plays 40 points slower).
 
 ### Skill record and skill-list accessors (work package 004c9460, cited)
 
@@ -2826,7 +2890,7 @@ No bug found in this batch; the oracles are the evidence (bugs.md unchanged).
    (Skills.txt text → the same ops) and evaluator over skillcalc.txt's
    operands; the save's left/right skills and hotkeys (F1–F8); the HUD
    buttons and picker; mana cost. Attack (srvdofunc 1) as today's swing.
-   Files: `components/rules/skills.hpp` + `tests/test_skills.cpp` (records,
+   Files: `components/rules/combat/skills.hpp` + `tests/test_skills.cpp` (records,
    calc compiler/VM, level brackets, mana cost); `load.hpp` (Skills.txt,
    skillcalc.txt); `apps/d2d/skills/bar.hpp` (buttons, picker, hotkeys, from
    the save's +0x38..0x87); `fight.hpp` (casting through `Fight`).
@@ -2998,7 +3062,7 @@ the 005dxxxx SkillAss range).
 ### Hit-recovery (FHR) and block-rate (FBR)
 
 Same shape as FCR / IAS: an effective rate on the stat, then the animation
-plays that much faster. Formula in `components/rules/combat.cpp:103`
+plays that much faster. Formula in `components/rules/combat/combat.cpp:103`
 (`effective_speed`, cap 120): `E = 120 * v / (120 + v)`. Applied at
 `components/game/fight/` for kModeGH / kModeBL / kModeSC:
 `len = base_ms * 100 / (100 + E)`. Stats read at `combat.cpp:81` are 99
@@ -3070,7 +3134,7 @@ the Run sequence's numbers):
 |---|---|---|---|
 | Nest (167, the vile mother's) | 49 FUN_005cbd10 | 91 FUN_005cbe00 | start: the point (FUN_0056e620), a free spot there (mask 0x100) stored in the unit's skill record (+0 class from MonStats spawn, x, y, mode); do: events cleared, a unit of that class at that spot (FUN_005b2f20, 1), flags 0x4020000, MonStats overlay (+0xe6) |
 | MegademonInferno (319), DiabLight (193) | 53 FUN_005cc240 | — | the breath's end frame (+ calc +0x13c, at least 1) in the skill record, state 0xc on |
-| DiabRun (198) | 54 FUN_005cd2c0 | 103 FUN_005cd380 | start: the target's id / type in the record, path to its spot; do (Params at +0x148..+0x15c): record flag 2 (the run over) → anim length Param1 (8) << 8, frame Param2 (14); at frame Param3 (5) runs (path type 1, velocity max(calc1 << 8, 0x100) × stat 0x43 / 100 via FUN_00483360 into the path's +0x7c, the unit a MonStats Velocity's; calc1 = 20); at frame Param4 (13): length Param5 (16) << 8, back to frame Param6 (6); else, with unit +0x4e 1 (the frame's event, FUN_00623e..: event 1, row 18), one hit with the skill's damage (FUN_0056e680, hit flags +0x130 \| 0x20) on the record's unit when in reach (FUN_00622c40), +0x4e cleared. Its sequence is MonSeq seq_diablorun (Sk5mode): 22 RN rows, event 2 on 5..13, event 1 on 18. d2d: `monster_update`'s DiabRun phases (2026-10-16) |
+| DiabRun (198) | 54 FUN_005cd2c0 | 103 FUN_005cd380 | start: the target's id / type in the record, path to its spot; do (Params at +0x148..+0x15c): record flag 2 (the run over) → anim length Param1 (8) << 8, frame Param2 (14); at frame Param3 (5) runs (path type 1, velocity max(calc1 << 8, 0x100) × stat 0x43 / 100 via FUN_00483360 into the path's +0x7c, the unit a MonStats Velocity's; calc1 = 20); at frame Param4 (13): length Param5 (16) << 8, back to frame Param6 (6); else, with unit +0x4e 1 (the frame's event, FUN_00623e..: event 1, row 18), one hit with the skill's damage (FUN_0056e680, hit flags +0x130 \| 0x20) on the record's unit when in reach (FUN_00622c40), +0x4e cleared. Its sequence is MonSeq seq_diablorun (Sk5mode): 22 RN rows, event 2 on 5..13, event 1 on 18. The do also sets the skill instance's flags to 1 (FUN_00644660 at 0x5cd498), so FUN_006214a0 counts SQ as a moving mode (the mode tables 0x6e8b90 / 0x6e8cd0: SQ's word 0) and FUN_00623f50 rates it walk base × walk % from then on (`tools/emu/mode_rates.py` with the flags field). d2d: `monster_update`'s DiabRun phases (2026-10-16), `ModeRateIn::skill_flags` past the wind-up |
 | DiabLight (193) | — | 152 FUN_005cc690 | a missile (srvmissilea diablight, range from Missiles +0x9a / +0x9b × level / 8) at the target; while the record's end frame is ahead and state 0xc is on, events 0 / 1 cleared and event 0 at frame + calc +0x140; else ends (FUN_005cc3b0) |
 | DiabCold (194) | — | 100 FUN_005cce80 | the caster flag 0x40; one hit at the unit (flags +0x12e | 1, +0x130, +0x134), no block when stat 6 is 0; the overlay +0x4e |
 | FingerMageSpider (196) | — | 101 FUN_005ccfa0 | one srvmissilea (type 3) from the caster to the target (or its path's end); calc +0x138 the missile's level |

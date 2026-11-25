@@ -2,7 +2,7 @@
 
 The quest scripts are D2Game's `Quests/aNqM.cpp`, linked into game.exe.
 The asserts name the files: a1q1.cpp, the Den of Evil, is at
-`0x58fd20..0x590830`. d2d's port is `components/rules/quests.hpp`
+`0x58fd20..0x590830`. d2d's port is `components/rules/quests/quests.hpp`
 (`DenQuest`, test_quests).
 
 ## Flags
@@ -51,7 +51,7 @@ patterns, guard bytes, independent simultaneous buffers, release order,
 and null header/payload paths. Every call is bounded and must return.
 Run `uv run python quest_buffer.py` from the oracle's directory.
 
-d2d's `rules::QuestBits` (`components/rules/quests.hpp`) owns 96 bytes by
+d2d's `rules::QuestBits` (`components/rules/quests/quests.hpp`) owns 96 bytes by
 value; the save's three blocks (`components/d2s/d2s.hpp`) are initialized
 with `{}`. It has no separately allocated bit-buffer header or pool
 release calls. These helpers are verified stock behavior, rather than
@@ -368,7 +368,7 @@ sends message 9 when `FUN_00599510` says so and returns 0.
 | `FUN_005b6e20` / `FUN_005b6e30` / `FUN_005b6930` | quest 39's status filter (clears the status byte, false), active filter (true for class 0xf5 until the player has spoken to it) and an empty stub |
 
 d2d has no port of these; the only one it cites is `FUN_005913c0`
-(`components/rules/quests.hpp`, the Den talk close).
+(`components/rules/quests/quests.hpp`, the Den talk close).
 
 ## Frontier accessors (stock executable)
 
@@ -576,9 +576,18 @@ The client keeps an independent start clock for each NPC's alert, so a
 new balloon begins at frame 0. Clocks reset with the level and on
 `ClientSession::enter` (the same Town is reused for the next game);
 joined alerts take their start from the host packet's arrival time,
-including a repeated packet while already showing. The joined game's
-existing local expiration after 16 * 111 ms and palace-guard handling
-remain open (`ClientSession::net_quests`). See states.md for the original-code
+including a repeated packet while already showing (`FUN_00470390`
+first removes the unit's overlay of that row, `FUN_0046f0c0`). A kind-3
+loop has no end in `FUN_00470c30`; the "!" goes when an NPC's talk
+opens: `FUN_004b6dd0` (S->C 0x28 of a unit other than our own, type 6)
+runs `FUN_004b2390` over the client's monster hash (`FUN_00464990` ->
+`FUN_00463c90`, hash `0x7a6070`), and a unit whose MonStats `+0xd` bit 0
+(npc) is set loses overlay row 0x48. d2d: `NpcAlertBoard`
+(`npc_alert.hpp`), cleared by `NetGame::npc_talk_opened`; `test_npc_alert`.
+Not ported: `FUN_004b6dd0`'s check that its unit exists client-side
+(`FUN_00463990`) before the removal, and which of a frame's 0x28 and 0x8a
+comes first (the board clears before it rings). The palace-guard harem
+check remains open (`ClientSession::net_quests`). See states.md for the original-code
 timing oracle and regression cases.
 
 ## Akara's Reset Stat/Skill Points (quest 41)
@@ -748,10 +757,15 @@ flag 1, 18 pass 0 (`FUN_00587b00`, `FUN_0058fdd0`, `FUN_00590980`,
 callback is tested after the call (`CMP AL, 1` at 0x5442af); that branch isn't read.
 
 d2d sends a quest's log as an event (`ev::QuestNews`) where its record's
-flag-1 sites are ported (`news`: a3q6, a4q2 .. a4q4, act 5's six); the client
+flag-1 sites are ported (`news`: a1q5, a3q6, a4q2 .. a4q4, act 5's six); the client
 doesn't also read a change in their View's log for a send
-(`rules::quest_log_sent_by_event`, `tests/test_quest_log_sends.cpp`). Acts 1
-and 2, a3q1 .. a3q5 and a4q1 are still a change in the View's log state (none
+(`rules::quest_log_sent_by_event`, `tests/test_quest_log_sends.cpp`). a1q5's
+sites, read in game.exe, all pass flag 1: the Moldy Tome's message heard
+(`FUN_00594960`: log 1, and log 2 when it was 3), a level change
+(`FUN_00595010`: into level 0x14 log 3 or 4, into 0x19 log 2) and the
+kill's timer (0x5954c0, state 5: log 0xd); the dead `FUN_00595160` isn't
+ported. Each goes to a player unless done without bit 13 / 14
+(`FUN_00594830`). a1q1 .. a1q4, a1q6, act 2, a3q1 .. a3q5 and a4q1 are still a change in the View's log state (none
 for a repeat or a flag-0 move that changes it, none at a game's first View).
 Not traced against d2d's records: those quests' flag-1 sites, and the act
 test above (the events and the change both skip it).

@@ -11,10 +11,12 @@
 #include "cues.hpp"
 #include "gamedata.hpp"
 #include "loot.hpp"
+#include "spawning.hpp"
 
 #include <chat_commands.hpp>
 #include <combat.hpp>
 #include <d2s_items.hpp>
+#include <hire.hpp>
 #include <hud_globe.hpp>
 #include <overlays.hpp>
 #include <rules.hpp>
@@ -107,6 +109,7 @@ struct Fight {
         UnitState player;                  // DS1 cells (x.5 = a cell centre)
         std::optional<Monster> merc;       // the save's mercenary, a monster on the player's side (merc_turn)
         const Npc* merc_npc = nullptr;
+        int list_serial = 0, merc_listed = 0;   // when each pet entered the player's list (FUN_005b1900): the merc on hire, join and revive (spawn_merc), a summon where it is made
         // The player's / merc's curse from a monster (do 30, FUN_005c37c0: one
         // at a time, the newest): a Cursed boss's Amplify Damage, the
         // Summoner's Weaken. The player's aurastats join its self states'.
@@ -176,6 +179,7 @@ struct Fight {
         struct SelfState { int skill = 0, level = 0; std::uint32_t until = 0; };
         struct Pet {
             Monster monster; int skill = 0, level = 0; int target = -1; int shot_skill = -1, shot_level = 0, shots = 0;   // level: its skill's at the cast
+            int listed = 0;                     // Hero::list_serial when it entered the player's list
             // Its sumskills d2d uses (FUN_0056deb0 at their sumsk calcs): a
             // missile it shoots (the skeletal mage's, the hydra's), an aura it
             // runs (Fire Golem's Holy Fire, the totems').
@@ -203,6 +207,10 @@ struct Fight {
             std::array<int, 3> ctrl{};                 // its AI control's +0x14 / +0x18 / +0x1c (rules::PetBrain)
             int cast = -1;                             // the skill its attack mode does (a traced think's), -1 a swing
             float cast_x = 0, cast_y = 0;              // a skill at a spot (a wolf's Teleport)
+            // A Shadow's Dragon Flight while it plays: its MonSeq sequence, the rows
+            // past, the rate it steps at (1/256 rows a tick).
+            const std::vector<GameData::MonSeqFrame>* seq = nullptr;
+            int seq_done = 0, seq_rate = 256;
             // A Shadow's skills in its list's order (pet-ai.md "Their skill lists")
             // and the Shadow Master's left skill (FUN_00643bc0; -1 none).
             std::vector<d2d::rules::ShadowListed> skill_list;
@@ -591,6 +599,7 @@ struct Fight {
     // The player's buffs as the fight goes.
     int absorb(Foe& foe, std::uint32_t now_ms);
     void buff_events(Foe& foe, std::uint32_t now_ms);
+    void frozen_armor_events(const Foe& foe, std::uint32_t now_ms);   // Frozen Armor's freeze, after the absorbs (hurt_side)
     // Chilling Armor's answer, after the frame's missiles have struck.
     void return_fire(const Foe& foe, std::uint32_t now_ms);
     // A monster's answer (its self state's srvmissilea) to the player's or
@@ -699,6 +708,10 @@ struct Fight {
     [[nodiscard]] MercGear merc_gear() const { return merc_gear(*actor); }
     // Its maximum life with its gear.
     [[nodiscard]] int merc_max_life() const;
+    // The Act 1 merc's shot (RogueMissile, do 110) at `skill_lvl`, with its gear's stats 157 / 158: the Missiles row and
+    // the level it's made at; null with no row.
+    struct MercShot { const GameData::MissileInfo* info = nullptr; int level = 0; };
+    [[nodiscard]] MercShot merc_shot(const d2d::rules::Skill& skill, int magic, int exploding, int skill_lvl) const;
 
     // The merc's turn.
     void merc_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd, bool town);
@@ -881,7 +894,8 @@ struct Fight {
     [[nodiscard]] int pet_second_foe(const Monster& searcher, int size, const Crowd& crowd, int& gap) const;
     void pet_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd);
     void shadow_give(Pet& pet, int skill, int lvl) const;
-    void shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd);
+    void shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd, int dragon_part = 3);
+    void shadow_sequence(Pet& pet, std::uint32_t now_ms);   // a Shadow's Dragon Flight: its MonSeq sequence starts
     void trap_fire(Pet& pet, std::size_t target, std::uint32_t now_ms);
     // Holy Shield: the holyshield state for auralencalc ticks, its aurastats (toblock dm56) on the player.
     bool cast(int skill, std::uint32_t now_ms);

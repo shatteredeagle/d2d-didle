@@ -189,7 +189,7 @@ Languages 6..9 move records 0 and 6 up a pixel once (0x72d844 / 0x72d88c).
 - Hover tooltips (chance to hit / be hit): FUN_004a7340, FUN_004a74a0,
   FUN_004a7ae0, FUN_004a7180.
 
-d2d: `rules::attack_line` (components/rules/skills.hpp) computes the
+d2d: `rules::attack_line` (components/rules/combat/skills.hpp) computes the
 numbers on the server in `Fight::update_fighters` from the Fighter
 (`phys_lo/hi/pct`, `elem`, `ar_base/pct`), `skill_tohit`, `skill_phys`,
 `elem_damage`; they reach the client in the View
@@ -223,12 +223,12 @@ register arguments are partly dropped), so argument order is a reading.
   to the log at `DAT_006cc837`, and exits through `FUN_00681e09(-1)`. Otherwise
   it tail-calls `FUN_00643930` (the left skill, list +8; named in
   names.tsv:122). d2d reads the same, cited from the decompile, no oracle run (`components/game/world/commands.cpp:364`,
-  `components/rules/pets.cpp:33`); it has no fatal path (its callers check the
+  `components/rules/ai/pets.cpp:33`); it has no fatal path (its callers check the
   player first, as far as read). The register that carries the argument is not in the decompile
   (a unit whose skill list `FUN_00643930` reads is likely; not seen).
 - **`FUN_006201d0` (right_skill, 56 bytes)**: the same shape as `FUN_00620190`
   with string 0x64a, tail-calling `FUN_00643960` (the right skill, list +0xc;
-  names.tsv:123). d2d reads the same, cited from the decompile, no oracle run (`components/rules/pets.cpp:33`); same note on
+  names.tsv:123). d2d reads the same, cited from the decompile, no oracle run (`components/rules/ai/pets.cpp:33`); same note on
   the fatal path.
 - **`FUN_00644140` (skill_record, 10 bytes)**: a skill entry -> the dword at
   its +0, or 0 for a null entry. `tools/emu/cast_mana.py:86` hooks it as "the
@@ -244,8 +244,8 @@ register arguments are partly dropped), so argument order is a reading.
   (the item / stat bonuses) is added. Negative -> 0, then capped at
   `FUN_00611830(0)` (a level at or past it returns that value). d2d reads the same, cited from the decompile, no oracle run,
   with the use: `components/game/skill_text.hpp:467` (flag 1 vs 0 = item
-  levels), `components/rules/monsters.cpp:236`; the cap is not modelled in
-  d2d's `skill_level` users (`grep -n FUN_006442a0 components/rules/monsters.hpp`),
+  levels), `components/rules/monsters/monsters.cpp:236`; the cap is not modelled in
+  d2d's `skill_level` users (`grep -n FUN_006442a0 components/rules/monsters/monsters.hpp`),
   probably harmless (the cap's value was not read here).
 - **`FUN_0044dcc0` (is_expansion, 6 bytes)**: returns the dword `DAT_007a04f4`.
   `tools/emu/skill_tips.py:28` sets it to 1 for "an expansion game", and
@@ -268,7 +268,7 @@ register arguments are partly dropped), so argument order is a reading.
   `FUN_004a7d00`, twice (`:181` / `:183` in the decompile), each result
   into `FUN_004a7340` (the chance-to-hit hover), then `FUN_004a7ae0`. d2d:
   not ported as a function; `rules::attack_line` computes the number only
-  for descatt 1, 2 and 5 (`components/rules/skills.cpp:281`); for descatt 3
+  for descatt 1, 2 and 5 (`components/rules/combat/skills.cpp:281`); for descatt 3
   and 4, whose handlers are listed above, it leaves the rating 0. d2d draws no chance-to-hit hover (tooltips are
   listed as not done above). The 0x48 bound is
   loose (bugs.md 65). Which register holds which argument is read from d2d's
@@ -577,8 +577,28 @@ items' part (`item_max`) and Battle Orders' (`bo_life` / `bo_mana`).
   Measured: red (42,6,6) / blue (12,6,32) over (8,8,8), i.e. RGB 25 %.
   d2d: `tint_cells` (panels.hpp). Green is the loaded palette's nearest of
   (0, 0x80, 0). The draw passes the cell under the mouse when the list has no
-  cursor item. Flag 0x4 and the two `FUN_004c2240` inputs are arguments; the
-  draw does not know the stat list or state 0x36. Cursor mode 8 is not applied.
+  cursor item. Flag 0x4 and the two `FUN_004c2240` inputs are arguments;
+  state 0x36 is `View::uninterruptable`. Cursor mode 8 is not applied.
+  The flag-2 child list (`FUN_00625760(item, 2)`) is made by `FUN_004c21f0`
+  (ECX the item): unless the item already has a list for state 0x36
+  (`FUN_006256b0`), a new one (`FUN_006251f0(0, 2, 0xc, type, id)`: flags 2,
+  expiry field 0xc) with state word 0x36 (`FUN_006252d0`) and removal callback
+  `0x4c21e0` (clears state 0x36 on the unit); it is not hung on a unit. Its
+  callers (`game-calls.tsv`): `0x487740` (the grid's click, at 0x487830 and
+  0x4878fb with ECX = the clicked item; it first returns 0 when
+  `FUN_004c2240` reports the item), `0x48a730`, `0x48b7c0`, `0x48ffe0`,
+  `0x490780`, `0x490ba0`, `0x490fc0`, `0x4912a0`, `0x498870`, `0x498a90`; the
+  other handlers were not read for what they do with it. A second click on
+  the item in `0x487740` is refused, so it shows red and is inert until the
+  list is gone. Not traced: the sweep that removes it (the
+  other flag-2 lists in `FUN_006251f0`'s callers are skill states hung on
+  units, `0x4d2d70` state 0x56, `0x4f2450` state 0xc). The grid walk only takes
+  nodes with `FUN_0063e020` == 1, so the item on the cursor (`d2s` location 4)
+  is never tinted; d2d keeps it in `View::held`, not in the list, and
+  `session/draw.cpp` passes no mouse while it is held, so no cell goes green
+  (`FUN_00487000` leaves `0x7bcbe4` clear with an item in hand). d2d: World
+  applies a pickup or move at once, so no frame has the item in the pending
+  window; `ponytail:` at `tint_cells` keeps that.
 - **800x600 border** (`FUN_00499450`, mode 2): `PANEL\800BorderFrame` frames 0..4 round a
   left panel (`FUN_00498630`), 5..9 a right one (`FUN_00498700`), before the panels.
 - **Close buttons**: `PANEL\buysellbtn` 10 (11 held): the inventory's at W - 80 - 0x12e,

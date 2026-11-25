@@ -847,6 +847,17 @@ animated tile becomes its key's candidate with rarity 0, and the ones with
 rarity 1..n−1 (the frames; n the key's candidates) follow it onto the same
 list, flagged 8, at the same spot. The pick before it still rolled the
 room seed. d2d: `level_room_tiles` (`Preset::animate`).
+Each frame is a new entry past the end of the room's wall / floor / shadow
+array (the entry at index count, count + 1: FUN_0066dc50, FUN_0066def0,
+FUN_0066df40 with a null link, so the frame joins no share chain), made from
+the same word as its key (FUN_0067c570), so it has the key's draw group. The
+floor draw (FUN_004de730, then FUN_004de410 per entry: it skips flags & 0x408)
+walks each near room's array in index order, group (flags >> 14 & 7) 1 then
+2, so the shown frame draws in its own place, after the room's other tiles of
+its group, not in frame 0's. d2d: `animated_tile` (gamedata.cpp) draws the
+shown frame at its own pick (`lay_tiles` lists a room's tiles in array order).
+Not traced: the tick (one a game frame is assumed), and cross-cell order (d2d
+draws a cell's picks cell by cell, game.exe a room's array).
 
 **FillBlanks** is the preset's own flag (LvlPrest FillBlanks, preset
 +0x1c): 34 rows have 0, Act 4's lava among them; their empty floors stay
@@ -1512,7 +1523,7 @@ status, links +0x1c / +0xe8; FUN_0061b210 moves it).
 
 d2d: a room comes up the first time a player's near list reaches it
 (`player_moved`). Its room1 seed is the first one, and it is populated
-once (`LevelState::up`). `sweep_idle_rooms` now runs the `FUN_0052d240`
+once (`LevelState::rooms_up`). `sweep_idle_rooms` now runs the `FUN_0052d240`
 schedule: every twelfth frame it resets rooms in any player's depth-1 near
 set, ages the others, and after age 10 removes their room index from the
 server and client lay orders. The population bit stays set, so returning
@@ -1643,7 +1654,7 @@ Conditions those results hold under, so they aren't overstated:
 | Doors in acts 3–5, tile word bit 4 on non-plain paths beyond what these levels hit | not ported |
 | Logical areas (FUN_0066ccb0 / FUN_0066d110; room_tiles.hpp `logic_areas`) | diffed bit-exact on every Logicals room of act 1, seeds 1-3; ids as game.exe gives them, merged across rooms (FUN_0066d040; monsters.md "Area ids"), `area_ids.py` at every tile |
 | Room collision, automap | collision: every level vs jaenster/libd2's live-engine checksums (`libd2_crc.py`, 2026-10-25), 100/131 levels match on all 200 seeds at all 3 difficulties. Of the 31 left, every sampled class (26, 28, 31, 52, 66, 92, 125) matches game.exe under the emulator: theirs differs by one tile or a few cells (0x05 vs 0x07, 0 vs 0x01 / 0x25 / 0x05), likely a capture taken later than ours (neighbour levels up?), unresolved. 111 / 112 were ours: a LvlSub stamp's shadow (FUN_0066e060 -> FUN_0066df40) lost its word, so FUN_0066db20's 0x20000 -> 0x40 (walk block) never landed; fixed, exact on all 600. Automap not diffed |
-| Monster population on these rooms (components/rules/monsters.hpp) | uses the proven room seeds; its own rolls not diffed |
+| Monster population on these rooms (components/rules/monsters/monsters.hpp) | uses the proven room seeds; its own rolls not diffed |
 | The app's use of it: d2d draws and walks the proven picks in the Blood Moor and the Den of Evil (`Level::picks`), and its warps take the player between them; where a warp puts the player is traced (below, "Taking a warp"); what counts as clicking one (2 cells, not LvlWarp's Select box) is a guess | wired up; warp arrival diffed (`tools/emu/sk_tele_spot.py warp`) |
 | What the server does with units: superunique mods and stat bonuses, minion placement, MonPlace units; objects' behaviour (shrines, chests); monster populating in general (d2d populates every room at load, in cell order, one game seed across both levels) | partly built, not diffed |
 
@@ -1979,6 +1990,13 @@ FUN_0066d3b0, FUN_00678b80, FUN_00678c10 and the allocator.
   (DrlgLogic line 0xdf), zeroes it, stores it at +0x64 and returns it;
   FUN_0066cf30 returns its +0x30 (fatal 0x2cd without it). FUN_0066d410 calls
   FUN_0066d3b0 (EAX near room) for each near room.
+- The Animate preset's tick (FUN_0066d3b0) is once a client frame: FUN_0044c790
+  calls FUN_0061aef0 (a non-null near room) -> FUN_0066d410, and FUN_0044c790 is
+  FUN_0044efa0's per-frame step. The frame's length, DAT_0070ef1c, reads 0x28 ms
+  and has no writer (4 reads, all in FUN_0044efa0), so d2d's 40 ms is read, not
+  assumed. FUN_0044efa0 calls FUN_0044c790 once a pass (one site per game-type
+  branch) and moves its frame clock DAT_007a0490 after a stall; that stall
+  handling isn't traced against d2d.
 - FUN_00670970(obj in EAX, value in EDX, a, flag): record (+0x20) = {value, a};
   a nonzero flag clears bit 1 of record +0xc, zero sets it. FUN_0067d6d0
   allocates the 0x70-byte maze record (line 0xc5) into room +0x20. FUN_0067d7a0

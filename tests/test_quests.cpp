@@ -275,7 +275,9 @@ int main() try {
     assert(CainQuest::portal_mode(0, 75) == 1 && CainQuest::portal_mode(24, 75) == 1 && CainQuest::portal_mode(25, 75) == 2);
     assert(CainQuest::portal_mode(49, 75) == 2 && CainQuest::portal_mode(50, 75) == 3 && CainQuest::portal_mode(74, 75) == 3);
     assert(CainQuest::portal_mode(75, 75) == 4 && CainQuest::portal_mode(100000, 75) == 4 && CainQuest::portal_mode(100000, 0) == 2);
-    assert(!cain.camp_cain && cain.enter(cain_bits, CainQuest::kTristram, 1, 1) && cain.camp_cain);
+    assert(!cain.camp_cain && cain.enter(cain_bits, CainQuest::kTristram, 1, 1) && !cain.camp_cain);   // due: FUN_00592960 tries
+    cain.camp_made();                                                // it found him a spot (World::place_camp_cain)
+    assert(cain.camp_cain && !cain.camp_spawn());
     assert(cain.alert(cain_bits, CainQuest::kCampCain, false, 1) && cain.talk(cain_bits, CainQuest::kCampCain, false, 1)[0].string == 123);
     cain.said(cain_bits, CainQuest::kCampCain, 123, false, 1);
     assert(!cain.alert(cain_bits, CainQuest::kCampCain, false, 1) && !cain.talk(cain_bits, CainQuest::kCampCain, false, 1)[0].greet);
@@ -300,6 +302,9 @@ int main() try {
     CainQuest next_game;
     next_game.join(cain_bits, false, false);
     assert(!next_game.active && next_game.camp_spawn() && next_game.stones_init() && !next_game.stones_init());
+    assert(next_game.camp_spawn() && !next_game.camp_cain);          // due till FUN_00592960 finds him a spot
+    next_game.camp_made();
+    assert(!next_game.camp_spawn() && next_game.camp_cain && !next_game.camp_due);
 
     // The log state sent for a record without its own (FUN_00543f90).
     QuestBits log_bits{};
@@ -638,6 +643,22 @@ int main() try {
     }
     // A cage's portal (FUN_005888d0): the dead door's subtile + 2 on x, never a free-spot search.
     assert(RescueQuest::portal_spot(100, 40) == std::pair(102.5f / 5, 40.5f / 5));
+    // Rescue on Mount Arreat's count (FUN_00588c50): five a cage not up, and the made neither freed nor dead.
+    RescueQuest soldiers;
+    assert(soldiers.left() == 15);
+    soldiers.cages[0].up = true;
+    for (int which = 0; which < RescueQuest::kPerCage; ++which) soldiers.prisoner_made(0, which, 100 + which);
+    soldiers.freed = 2; soldiers.dead = 1;
+    assert(soldiers.left() == 10 + 2);
+    // Its log line 22624 ("Rescue %d more Soldiers...") prints it (0x4a2016); at 0, 3729 in its place.
+    QuestState arreat_state{};
+    arreat_state.log[36] = 2;
+    arreat_state.arreat_left = 12;
+    const auto arreat_text = quest_text(QuestBits{}, 36, arreat_state);
+    std::printf("Mount Arreat's state 2: string %d, count %d\n", arreat_text.string, arreat_text.count);
+    assert(arreat_text.string == 22624 && arreat_text.count == 12);
+    arreat_state.arreat_left = 0;
+    assert(quest_text(QuestBits{}, 36, arreat_state).string == 3729);
     std::puts("ok");
 } catch (const std::exception& error) {
     std::fprintf(stderr, "test_quests: %s\n", error.what());

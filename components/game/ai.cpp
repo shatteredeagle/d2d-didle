@@ -6,11 +6,15 @@
 #include "ai/internal.hpp"
 #include "game.hpp"
 #include "gamedata.hpp"
+#include "level.hpp"
 #include "log.hpp"
+#include "npc.hpp"
+#include "spawning.hpp"
 
 #include <chat_commands.hpp>
 #include <combat.hpp>
 #include <d2s_items.hpp>
+#include <item_gen.hpp>
 #include <level_ids.hpp>
 #include <merc.hpp>
 #include <missiles.hpp>
@@ -19,6 +23,7 @@
 #include <monsters.hpp>
 #include <overlays.hpp>
 #include <pets.hpp>
+#include <points.hpp>
 #include <rules.hpp>
 #include <shrines.hpp>
 #include <skills.hpp>
@@ -233,6 +238,7 @@ std::vector<Monster> spawn_monsters(const GameData& game_data, std::span<const d
         for (std::size_t i = 0; i < region.types.size() && i < region.components.size(); ++i)
             if (region.types[i].first == spawn.type) sets = &region.components[i];
         monster.cage = spawn.cage;
+        monster.preset = spawn.preset;
         monster.listed = spawn.cage < 0;                              // a prisoner is in no target list (Monster::listed)
         d2d::rules::Rng unit_seed{ spawn.seed };
         const auto look = d2d::rules::monster_look(sets, type_info.choices, unit_seed);
@@ -292,6 +298,35 @@ void set_mode(const GameData& game_data, Monster& monster, std::string_view mode
     monster.seq_frame = -1;                                   // a sequence's row: drawn again as it plays
     monster.unit.mode_ms = now_ms;
     monster.unit.walking = mode == "WL" || mode == "RN";
+    monster.scheduled_action_ms.reset();
+    monster.scheduled_anim_position.reset();
+    monster.scheduled_older_think_ms.reset();
+    // FUN_005539b0 queues the action and mode end from the fixed-point
+    // rate at mode start. Chill (FUN_0057af80) refreshes the rate without
+    // replacing those events. Verified for Council S1/A1 and standalone Mauler A2.
+    constexpr std::size_t first_council_id = 345, council_count = 3;
+    const bool valid_type = monster.type >= 0 && std::size_t(monster.type) < game_data.monsters.types.size();
+    const bool council_attack = valid_type && (mode == "S1" || mode == "A1")
+        && game_data.mon_bin.size() >= first_council_id + council_count
+        && std::ranges::contains(std::span(game_data.mon_bin).subspan(first_council_id, council_count), std::size_t(monster.type));
+    const bool mauler_a2 = mode == "A2" && valid_type
+        && game_data.monsters.types[std::size_t(monster.type)].ai_name == "DeathMauler";
+    if (monster.skill < 0 && (council_attack || mauler_a2)) {
+        const auto& timing = game_data.npc_timing(monster.npc, mode);
+        const int rate = mode_rate(game_data, monster, mode);
+        if (rate > 0 && timing.action >= 0 && timing.frames > 0) {
+            const auto deadline = [now_ms, rate = std::uint32_t(rate)](std::uint32_t frame) {
+                const auto ticks = (std::uint64_t(frame) * 256 + rate - 1) / rate;
+                return now_ms + std::uint32_t(ticks * 40);
+            };
+            monster.scheduled_action_ms = now_ms + action_due_ms(game_data, monster, mode);
+            if (monster.think_pending()) monster.scheduled_older_think_ms = monster.next_act;
+            monster.scheduled_anim_position = 0;
+            monster.scheduled_anim_ms = now_ms;
+            monster.mode_until = deadline(timing.frames);
+            return;
+        }
+    }
     // A monster's FHR is its MonProp's (props.fhr): FUN_00625500 reads the
     // unit's full stat 99, but no Skills.txt aurastat / passivestat gives it.
     monster.mode_until = mode == "NU" || mode == "WL" || mode == "DD" ? 0
@@ -329,7 +364,8 @@ int mode_rate(const GameData& game_data, const Monster& monster, std::string_vie
     d2d::rules::ModeRateIn rate_in{ .mode = mon_mode(mode), .low_class = monster.type >= 0 && monster.type < 0x19a, .npc = npc_row(game_data, monster),
                                .use_attack_rate = skill && skill->use_attack_rate, .speed = anim_speed(game_data, monster, mode),
                                .velocity_pct = monster.walk_pct, .fhr = monster.props.fhr, .fcr = monster.props.fcr, .ias = monster.props.ias,
-                               .attack_rate = 100 + monster.attack_pct + monster.aura_rate, .other_rate = 100 + monster.anim_pct };
+                               .attack_rate = 100 + monster.attack_pct + monster.aura_rate, .other_rate = 100 + monster.anim_pct,
+                               .skill_flags = monster.diab_run >= 2 ? 1 : 0 };   // DiabRun's do (FUN_005cd380, 0x5cd498) sets 1
     if (known) rate_in.base = { game_data.monsters.types[std::size_t(monster.type)].walk_base, game_data.monsters.types[std::size_t(monster.type)].run_base };
     return d2d::rules::monster_mode_rate(rate_in);
 }
@@ -337,14 +373,16 @@ int mode_rate(const GameData& game_data, const Monster& monster, std::string_vie
 // Whether a mode's rate in game.exe is other than a % of its AnimData speed: a moving one (FUN_006214a0:
 // WL, RN; S1..S4 for a class under 0x19a that isn't a MonStats npc), KB, BL, DT, DD.
 
-// ponytail: FUN_006214a0 also makes SQ (and S1..S4 for a class at or above 0x19a) a moving mode when the unit's
-// skill instance has flags & 1 and not 0x1000 (FUN_006446a0: set by do-funcs such as DiabRun's, 0x5cd498); d2d
-// keeps no skill instance flags, so those play at their attack / other rate.
+// FUN_006214a0 also makes SQ (and S1..S4 for a class at or above 0x19a) a moving mode when the unit's
+// skill instance has flags & 1 and not 0x1000 (FUN_006446a0). Of the server do-funcs that set 1 (Whirlwind
+// FUN_005d8f50, Charge's end FUN_005cf900, DiabRun FUN_005cd380, FUN_005cb940, FUN_005da020), only
+// DiabRun's plays one of those modes (SQ); d2d keeps it as diab_run past its wind-up.
 bool own_rate_mode(const GameData& game_data, const Monster& monster, std::string_view mode) {
     const int index = mon_mode(mode);
-    const bool skill_mode = index >= 8 && index <= 11;
+    const bool skill_mode = index >= 8 && index <= 11, flagged = monster.diab_run >= 2;
     return index == 0 || index == 2 || index == 6 || index == 12 || index == 13 || index == 15
-        || (skill_mode && monster.type >= 0 && monster.type < 0x19a && !npc_row(game_data, monster));
+        || (skill_mode && monster.type >= 0 && monster.type < 0x19a && !npc_row(game_data, monster))
+        || ((skill_mode || index == 14) && flagged && !npc_row(game_data, monster));
 }
 
 int chill_pct(const GameData& game_data, const Monster& monster) {
@@ -366,10 +404,16 @@ int anim_rate_pct(const GameData& game_data, const Monster& monster, std::string
 // mode_rate) and files the event frame's marker on the first tick that
 // reaches it, rules::frame_tick (council-s1.md).
 // ponytail: a mode with no event frame files no marker there (flags 1, 2, 4
-// only), but a skill's mode can still cast: FUN_005a75c0, the start, runs the
-// skill path when the unit has an active skill entry (council-s1.md), and
-// stock 1.14d's ZMS1HTH (a teleporting zombie's MonTeleport) has no event. Not
-// traced which; d2d strikes such a mode halfway.
+// only): FUN_005539b0 has no fallback (only the end, type 1), FUN_005a8030
+// (the end) runs no do, and FUN_005a75c0's skill path (FUN_0056faf0 ->
+// FUN_0056f640) runs only the srvstfunc (table 0x732140). So with no MonSeq
+// sequence (FUN_006634c0's rows instead) such a mode's action never runs:
+// stock 1.14d's ZMS1HTH plays MonTeleport (srvdofunc 98, no srvstfunc) without
+// the teleport. 25 monster modes have no marker in AnimData (ZMS1 / ZMS2, FAS1
+// / FAS2, MMS1, SKS1*, SUS1, SMS1 and more); which of them play through a
+// sequence isn't checked yet, so d2d still strikes such a mode halfway; with no
+// action there, test_game_missiles' teleporting unique zombie would not land,
+// so an oracle run of game.exe's own update on it settles which before a port.
 std::uint32_t action_due_ms(const GameData& game_data, const Monster& monster, std::string_view mode) {
     const auto& timing = game_data.npc_timing(monster.npc, mode);
     if (timing.action < 0) return timing.action_ms() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, mode));
@@ -529,7 +573,7 @@ bool spawn_spot(const GameData& game_data, const Level& level, const Crowd& crow
                 int room, int& out_x, int& out_y) {
     const auto index = std::size_t(room);
     const auto rect = room < 0 ? std::nullopt : level_room(level, index);
-    if (!rect || !rooms_in_play || index >= rooms_in_play->up.size() || !rooms_in_play->up[index] || index >= rooms_in_play->room_seeds.size()) return false;
+    if (!rect || !rooms_in_play || index >= rooms_in_play->rooms_up.size() || !rooms_in_play->rooms_up[index] || index >= rooms_in_play->room_seeds.size()) return false;
     d2d::rules::SpawnRoom spawn_room{ rect->x * 5, rect->y * 5, rect->width * 5, rect->height * 5, rooms_in_play->room_seeds[index] };
     const auto& shape = game_data.mon_npc[std::size_t(type)].shape;
     const bool placed = d2d::rules::monster_detail::place(spawn_room, x, y, radius, [&](int at_x, int at_y) {
@@ -656,6 +700,7 @@ void andariel_missile(const GameData& game_data, const Monster& monster, const s
     missiles.push_back({ &missile_info, monster.unit.x, monster.unit.y, dx / distance * speed, dy / distance * speed, missile_facing(monster.unit.x, monster.unit.y, dx, dy), now_ms,
                          now_ms + std::uint32_t(std::max(missile_info.range, 1)) * 40, stats });
     missiles.back().level = lvl; missiles.back().aim_at = { monster.unit.x + dx, monster.unit.y + dy }; missiles.back().owner = monster.id;
+    missiles.back().owner_align = monster.align;
     if (carried) missiles.back().skill = carried->id;
 }
 
@@ -934,7 +979,16 @@ Search search_target(const GameData& game_data, const Level& level, Monster& mon
     if (!found.target && monster.align == 0) {
         std::vector<d2d::rules::SearchFoe> picks;
         std::vector<Foe*> pick_foes;
-        for (auto& foe : foes) {
+        // The player's pets in game.exe's list order: the one that entered the list last first (FUN_005b1900).
+        std::vector<d2d::rules::ListEntry> entries;
+        // A converted monster (FUN_005d0350 at 0x5d0501: FUN_005b1900(game, monster, 0, caster's list)) is the caster's newest.
+        for (const auto& foe : foes) {
+            const bool turned = foe.monster && foe.monster->align == 2 && foe.monster->listed && foe.monster->pet_serial > 0;
+            entries.push_back({ turned ? d2d::rules::ListKind::pet : foe.monster ? d2d::rules::ListKind::other : foe.pet ? d2d::rules::ListKind::pet : d2d::rules::ListKind::player,
+                                turned ? foe.monster->pet_serial : foe.listed });
+        }
+        for (const std::size_t slot : d2d::rules::search_order(entries)) {
+            auto& foe = foes[slot];
             // List 9: neutral monsters; a converted one is in its caster's list,
             // with the player's pets (FUN_005b1900).
             const bool converted = foe.monster && foe.monster->align == 2 && foe.monster->listed && foe.alive;
@@ -1165,9 +1219,10 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
     // over 0x14 from its leader (FUN_005dc380, its own size off) walks to a spot 0x13 about it (FUN_005df530 on
     // its seed) on path type 7 with 0x28 steps (FUN_005de190(7, 0, 0x28)), before any search or think; the
     // leader gone or dead, or itself without WL, and it never does again.
-    // ponytail: d2d's leader is its group's spawn index, which a pack grown since (births, trap risers) can
-    // shift: a leader that isn't a boss is taken as not known, not as gone. FUN_005dd330's other units (a revived
-    // monster's owner, item_reanimate's FUN_005c07a0, Taunt's taunter) aren't monsters with that leader here.
+    // d2d's leader is its group's first's place in the level's monster list (Fight::rooms_up translates a
+    // spawn's through Spawning::LevelState::spawn_slots).
+    // ponytail: FUN_005dd330's other units (a revived monster's owner, item_reanimate's FUN_005c07a0, Taunt's
+    // taunter) aren't monsters with that leader here.
     if (monster.boss == d2d::rules::Boss::minion && !monster.leader_lost && monster.leader >= 0 && std::size_t(monster.leader) < pack.size()
         && &pack[std::size_t(monster.leader)] != &monster && pack[std::size_t(monster.leader)].boss != d2d::rules::Boss::none
         && pack[std::size_t(monster.leader)].boss != d2d::rules::Boss::minion) {
@@ -1291,6 +1346,7 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
     input.laying = now_ms < monster.laid_until;
     input.velocity = type_info.velocity; input.run = type_info.run;
     input.aidel = per_difficulty.aidel ? per_difficulty.aidel : 15;
+    input.neutral = monster.mode == "NU"; input.in_town = d2d::rules::level_ids::is_town(level.id);
     // Act 2's: Skill4 / 5; the target's fire / cold resists (stats 0x27 /
     // 0x2b); the second target (FUN_005ddc30, below); Duriel's aura on.
     // FUN_005fd470, a skill usable, where a think asks it (else 1): ai/.
@@ -1459,6 +1515,7 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
     const auto at_second = [&] {                                   // the act now current: a next act (set_off_or_next) too
         if (act.unit != ThinkUnit::second || !second || second == target) return;
         target = second;
+        targeted = true;                                           // a unit now, a search-type-0 think's too (GoodNpcRanged): its chase and shot go at it
         target_x = subtile(target->x); target_y = subtile(target->y);
         dx = target->x - unit.x; dy = target->y - unit.y;
     };
@@ -1470,9 +1527,13 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
     // when none is pending or it'd come sooner. It comes mid-mode or not
     // (FUN_005b1740 reads no mode; monster_update).
     const auto file_think = [&monster, now_ms, wait = act.wait, event = act.event] {
-        if (wait > 0) monster.next_act = now_ms + std::uint32_t(wait) * 40;
-        else if (event > 0 && (!monster.think_pending() || now_ms + std::uint32_t(event) * 40 <= monster.next_act))
+        if (wait > 0) {
+            monster.next_act = now_ms + std::uint32_t(wait) * 40;
+            monster.scheduled_older_think_ms.reset();
+        } else if (event > 0 && (!monster.think_pending() || now_ms + std::uint32_t(event) * 40 <= monster.next_act)) {
             monster.next_act = now_ms + std::uint32_t(event) * 40;
+            monster.scheduled_older_think_ms.reset();
+        }
     };
     // FUN_0058f730 / FUN_0058ef40: its leader's group, itself too. One made
     // outside a group (leader -1) has none to look up, so nothing is sent.
@@ -1684,7 +1745,14 @@ bool think(const GameData& game_data, const Level& level, Monster& monster, std:
             // the first row's mode stands for it in the logic.
             const std::string_view played = seq ? std::string_view(seq->front().mode) : std::string_view(type_info.sk_mode[slot]);
             ctx.use(played, id);
-            if (seq) monster.mode_until = now_ms + std::uint32_t(seq->size()) * game_data.npc_timing(monster.npc, played).ms_per_frame() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, "SQ"));
+            if (seq) {
+                // FUN_00621260 starts DeathMaul at 256 sequence units per tick.
+                // Its rate refresh leaves the sequence rate alone even when A2 slows.
+                const auto steps = std::uint32_t(seq->size());
+                monster.mode_until = now_ms + (start_skill && start_skill->srvdofunc == d2d::rules::ServerDoFunction::kDeathMaul
+                    ? steps * 40
+                    : steps * game_data.npc_timing(monster.npc, played).ms_per_frame() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, "SQ")));
+            }
             // The leap's flight: Leap's at once, Leap Attack's by row 11 (do 78
             // on the takeoff and landing events), the strike on the next
             // (FUN_005da660).
@@ -1800,6 +1868,21 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
     const int walk_pace = monster.move_pct - (now_ms < monster.laid_until ? 100 : 0);
     const int walk_pct = std::max(kMonsterVelocityPct + monster.speed_pct + monster.boss_speed + walk_pace + walk_chill, 25);
     monster.walk_pct = walk_pct;
+    const bool frozen = now_ms < monster.frozen_until;
+    if (monster.scheduled_action_ms && (monster.mode == "A1" || monster.mode == "A2" || monster.mode == "S1")) {
+        const auto ticks = (now_ms - monster.scheduled_anim_ms) / 40;
+        if (ticks > 0) {
+            // FUN_00623e00 adds the current rate to the existing position.
+            // The visible pose can slow without moving the queued action.
+            const auto& timing = game_data.npc_timing(monster.npc, monster.mode);
+            const auto length = std::uint64_t(timing.frames) * 256;
+            if (length && !frozen) {
+                const auto rate = std::uint32_t(std::max(mode_rate(game_data, monster, monster.mode), 0));
+                monster.scheduled_anim_position = std::uint32_t((monster.scheduled_anim_position.value_or(0) + std::uint64_t(ticks) * rate) % length);
+            }
+            monster.scheduled_anim_ms += ticks * 40;
+        }
+    }
     // Its think event comes due mid-mode too (FUN_005b1740 reads no mode) and
     // its act replaces the mode (FUN_005a7c20 stops none), but not under
     // state 0x36 (FUN_005a7c20's error 0x753) or frozen (FUN_005a7f80 drops
@@ -1807,7 +1890,6 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
     // FUN_005a73e0 files the think aidel on (0: 15; stunned 0x2d) unless one
     // is pending later.
     const bool own_think = monster.special == 10 || monster.special == 11 || d2d::rules::traced_ai(type_info.ai_name);
-    const bool frozen = now_ms < monster.frozen_until;
     const auto think_due = [&] { return own_think && monster.think_pending() && now_ms >= monster.next_act && !monster.uninterruptable() && !frozen; };
     // Frozen, a mode's events due are dropped (FUN_005a7f80: 0 its strike or
     // sequence row, 1 its end): an end inside the freeze never comes, so the
@@ -1837,6 +1919,7 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
     if (monster.frozen_until != 0 && now_ms >= monster.frozen_until) {
         const int aidel = type_info.diff[std::size_t(monster.difficulty)].aidel;
         monster.next_act = monster.frozen_until + std::uint32_t(aidel > 0 ? aidel : 15) * 40;
+        monster.scheduled_older_think_ms.reset();
         monster.frozen_until = 0;
     }
     if (monster.stun_until != 0 && now_ms >= monster.stun_until) monster.stun_until = monster.stunned_until = 0;
@@ -1885,6 +1968,24 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
     }
     // Stunned, it stands (a get-hit plays out first); frozen, a get-hit,
     // block, attack or cast holds (FUN_0057b230 sets no mode).
+    // The original monster event bucket runs same-tick entries in insertion
+    // order (FUN_005416b0 / FUN_00541060). A think queued before this attack
+    // may replace its mode and clear the action or end before it can fire.
+    const auto dispatch_think = [&] {
+        const int pace = path_velocity(type_info.velocity, walk_pct);
+        think(game_data, level, monster, foes, rng, now_ms, pace, pace, crowd, pack, seen, open_door, born,
+              rooms_in_play, players_counted, spawning);
+    };
+    const auto run_older_think = [&](std::uint32_t due) {
+        if (monster.scheduled_older_think_ms != due || monster.next_act != due
+            || now_ms < monster.stun_until || !think_due()) return false;
+        monster.scheduled_older_think_ms.reset();
+        const auto old_mode = monster.mode;
+        const auto old_start = unit.mode_ms;
+        dispatch_think();
+        return monster.mode != old_mode || unit.mode_ms != old_start;
+    };
+    if (!monster.struck && monster.scheduled_action_ms && run_older_think(*monster.scheduled_action_ms)) return false;
     const bool attack = monster.mode == "A1" || monster.mode == "A2";
     const bool casting = attack || monster.mode == "S1" || monster.mode == "S2" || monster.mode == "SC" || (monster.mode == "S3" && monster.skill >= 0)
                       || (monster.mode == "DT" && monster.skill >= 0);   // DT alive: a sequence (the egg's hatch)
@@ -1928,10 +2029,13 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
         const auto& par = run_skill->par;
         const int lvl = skill_level(game_data, monster, monster.skill);
         // A sequence skill (seq_diablorun): game.exe plays it in SQ (mode 14) at the SQ rate, not the run's.
-        // ponytail: the do-func sets the skill instance's flags to 1 (FUN_005cd380, 0x5cd498), which makes a later
-        // FUN_00623f50 rate it as a moving mode (walk base x walk %); d2d keeps the SQ rate throughout.
-        const std::uint32_t frame_ms = std::max<std::uint32_t>(game_data.npc_timing(monster.npc, "RN").ms_per_frame() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, "SQ")), 1);
-        const int frames = int((now_ms - monster.diab_run_ms) / frame_ms);
+        // Its do-func (FUN_005cd380, past the wind-up) sets the skill instance's flags to 1 (0x5cd498), so
+        // FUN_00623f50 rates SQ as a moving mode from then on: walk base x walk % (mode_rate), 256ths of a
+        // frame a tick, so the rows passed are the ticks x that rate / 256 (no whole-ms frame to round).
+        const int frames = monster.diab_run >= 2
+            ? int(std::int64_t((now_ms - monster.diab_run_ms) / 40) * std::max(mode_rate(game_data, monster, "SQ"), 1) / 256)
+            : int((now_ms - monster.diab_run_ms)
+                  / std::max<std::uint32_t>(game_data.npc_timing(monster.npc, "RN").ms_per_frame() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, "SQ")), 1));
         const auto contact = [&] {
             if (!foe.alive || d2d::rules::unit_distance(subtile(foe.x) - subtile(unit.x), subtile(foe.y) - subtile(unit.y), type_info.size, foe.size) > type_info.melee_rng + 1) return;
             auto stats = monster.swing_stats();
@@ -2048,8 +2152,11 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
         // event 4, or 1 / 2 till a shot has marked it done (unit flag 0x40),
         // runs its skill; a plain mode strikes on its action frame.
         int due = 0;
+        const auto* active_skill = seq ? game_data.skills.get(monster.skill) : nullptr;
         if (seq) {
-            const int reached = std::min(int((now_ms - unit.mode_ms) / std::max<std::uint32_t>(timing.ms_per_frame() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, "SQ")), 1)), int(seq->size()) - 1);
+            const auto step_ms = active_skill && active_skill->srvdofunc == d2d::rules::ServerDoFunction::kDeathMaul
+                ? 40u : std::max<std::uint32_t>(timing.ms_per_frame() * 100 / std::uint32_t(100 + anim_rate_pct(game_data, monster, "SQ")), 1);
+            const int reached = std::min(int((now_ms - unit.mode_ms) / step_ms), int(seq->size()) - 1);
             monster.seq_mode = (*seq)[std::size_t(reached)].mode;
             monster.seq_frame = (*seq)[std::size_t(reached)].frame;
             for (; monster.seq_done <= reached; ++monster.seq_done) {
@@ -2061,7 +2168,8 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
                     ++monster.seq_sounds;
                 }
             }
-        } else if (!monster.struck && now_ms >= unit.mode_ms + action_due_ms(game_data, monster, monster.mode)) {
+        } else if (!monster.struck && now_ms >= (monster.scheduled_action_ms
+            ? *monster.scheduled_action_ms : unit.mode_ms + action_due_ms(game_data, monster, monster.mode))) {
             monster.struck = true;
             due = 1;
         }
@@ -2081,8 +2189,8 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
                 const float speed = missile_speed(missile_info, lvl), distance = std::max(std::hypot(aim_x, aim_y), 0.01f);
                 Missile x{ &missile_info, unit.x, unit.y, aim_x / distance * speed, aim_y / distance * speed, missile_facing(unit.x, unit.y, aim_x, aim_y), now_ms,
                            now_ms + std::uint32_t(missile_info.range) * 40, monster.stats };
-                x.level = lvl; x.aim_at = { unit.x + aim_x, unit.y + aim_y }; x.owner = monster.id;
-                const bool first = monster.mode == "A1", cast = monster.mode == "SC";   // an A1 shot carries A1's damage; S1's S1's; SC's only its elements (El SC)
+                x.level = lvl; x.aim_at = { unit.x + aim_x, unit.y + aim_y }; x.owner = monster.id; x.owner_align = monster.align;
+                const bool first = monster.mode == "A1", cast = monster.mode == "SC";   // an A1 shot carries A1's damage; S1's and SC's S1's (FUN_005a4f50)
                 x.src = monster_shot_stats(missile_info, monster.swing_stats(), first, cast, s1_shot, lvl);
                 missiles.push_back(x);
                 // Multishot (FUN_005a3610, the missile hook): two more, aimed a
@@ -2176,7 +2284,7 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
                     }
                     monster.seq_once = true;
                 }
-            } else if (const auto* maul = seq ? game_data.skills.get(monster.skill) : nullptr; maul && maul->srvdofunc == d2d::rules::ServerDoFunction::kDeathMaul) {
+            } else if (const auto* maul = active_skill; maul && maul->srvdofunc == d2d::rules::ServerDoFunction::kDeathMaul) {
                 // DeathMaul (do 136, FUN_005d25b0; seq_deathmaulerdig's one event):
                 // its srvmissilea at the target's spot (FUN_0056ede0: flag 1, none
                 // past 100), its range by the distance d (at least 1): d x Range / 12
@@ -2386,7 +2494,7 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
                             ring_missile.visual_only = true;
                             ring_missile.dies = now_ms + std::uint32_t(std::max(shout->second.range, 1)) * 40;
                             ring_missile.aim_at = offset_target(unit.x, unit.y, aim_x, aim_y);
-                            ring_missile.skill = monster.skill; ring_missile.level = lvl; ring_missile.owner = monster.id;   // its state, for hit 18
+                            ring_missile.skill = monster.skill; ring_missile.level = lvl; ring_missile.owner = monster.id; ring_missile.owner_align = monster.align;   // its state, for hit 18
                         }
                     }
                     d2d::log::info("{} shouts ({} frames)", monster.npc.name, frames);
@@ -2832,8 +2940,21 @@ bool monster_update(const GameData& game_data, const Level& level, Monster& mons
         }
         if (mode_over()) {
             if (monster.leaping) { monster.leaping = false; monster.leap_until = 0; unit.x = monster.leap_to_x; unit.y = monster.leap_to_y; }
+            if (run_older_think(monster.mode_until)) return false;
+            const auto end_tick = monster.mode_until;
+            const bool think_after_end = monster.scheduled_action_ms && monster.next_act == end_tick
+                && now_ms >= monster.stun_until && think_due();
             mode_ends();
             monster.skill = -1;
+            if (think_after_end) {
+                // FUN_005a73e0 files the idle think without removing the
+                // same-tick entry already in the dispatch bucket.
+                const auto idle_think = monster.next_act;
+                monster.next_act = end_tick;
+                dispatch_think();
+                if (monster.next_act == end_tick) monster.next_act = idle_think;
+                return false;
+            }
         } else if (!think_due()) return false;
     }
     // A monster's velocitypercent (stat 0x43) starts at 75, not 100: its
@@ -2980,7 +3101,7 @@ Monster make_monster(const GameData& game_data, int type, float x, float y, d2d:
     monster.players = players;
     monster.killable = type_info.killable;
     // FUN_005b2a00: Align 1 good (stat 0xac 2), 2 neutral (1), else evil.
-    monster.align = type_info.align == 1 ? 2 : type_info.align == 2 ? 1 : 0;
+    monster.align = d2d::rules::unit_alignment(type_info.align);
     monster.row_align = type_info.align;
     monster.npc = game_data.mon_npc[std::size_t(type)];
     for (std::size_t layer = 0; layer < 16; ++layer)
@@ -3484,10 +3605,10 @@ d2d::rules::MonStats missile_blow(const GameData::MissileInfo& info, const d2d::
     return stats;
 }
 
-MonsterShotPhys monster_shot_phys(const GameData::MissileInfo& info, int src_min, int src_max, bool cast, int lvl) {
+MonsterShotPhys monster_shot_phys(const GameData::MissileInfo& info, int src_min, int src_max, int lvl) {
     const int shift = info.hitshift & 31;
     const auto part = [&](int src, int row, const std::array<int, 5>& lev) {
-        const int owner = cast || info.src_damage <= 0 ? 0 : int(std::int64_t(src) * 256 * info.src_damage / 128);
+        const int owner = info.src_damage <= 0 ? 0 : int(std::int64_t(src) * 256 * info.src_damage / 128);
         return owner + ((row + d2d::rules::level_bonus(lev, lvl)) << shift);
     };
     return { part(src_min, info.min, info.min_lev), part(src_max, info.max, info.max_lev) };
@@ -3502,9 +3623,10 @@ MonsterShotPhys monster_shot_phys(const GameData::MissileInfo& info, int src_min
 // +0x3c hold and what monster_blow applies on every hit); the owner's own poison is
 // dropped on a SrcDamage-0 row and summed in otherwise (the rule below).
 d2d::rules::MonStats monster_shot_stats(const GameData::MissileInfo& info, d2d::rules::MonStats stats, bool first, bool cast, bool s1_shot, int lvl) {
-    const int src_min = first ? stats.a1_min : s1_shot ? stats.s1_min : stats.a2_min;
-    const int src_max = first ? stats.a1_max : s1_shot ? stats.s1_max : stats.a2_max;
-    const auto phys = monster_shot_phys(info, src_min, src_max, cast, lvl);
+    // A cast's (SC) owner damage is the S1 columns' (FUN_005a4f50: modes 7 and 8 take FUN_006538a0's 0x20 set).
+    const int src_min = first ? stats.a1_min : s1_shot || cast ? stats.s1_min : stats.a2_min;
+    const int src_max = first ? stats.a1_max : s1_shot || cast ? stats.s1_max : stats.a2_max;
+    const auto phys = monster_shot_phys(info, src_min, src_max, lvl);
     stats.a2_min = phys.low >> 8; stats.a2_max = phys.high >> 8;
     if (s1_shot) stats.to_hit = stats.to_hit_s1;                    // S1TH (monster_blow rolls to_hit)
     stats.no_hit_roll = !info.to_hit;
@@ -3534,10 +3656,10 @@ d2d::rules::MonStats monster_shot_stats(const GameData::MissileInfo& info, d2d::
     // SrcDamage / 128, the length too; so an A1, A2 or S1 shot alike. Kept in whole points.
     // A MissC shot takes this plain branch too: FUN_0064b860's other one is for a row with a Skill
     // (+0x194), and the only MissC rows in 1.14d, the Wills o' the Wisp's willowisplightningbolt /
-    // willowisplightningbolt2, have none (SrcDamage 128; MonStats / Missiles read in tools/emu).
-    // ponytail: whether the Wisp's cast carries its enchants and physical (FUN_0064a930 by SrcDamage;
-    // the owner's stats 21 / 22 as its SC mode set them, FUN_005a4f50) isn't traced; d2d drops both.
-    if (cast || src_damage == 0) stats.enchants = {};
+    // willowisplightningbolt2, have none (SrcDamage 128; MonStats / Missiles read in tools/emu). So a
+    // cast carries the enchants as any shot, and the owner's stats 21 / 22 as its SC mode set them
+    // (FUN_005a4f50, the S1 columns: empty for every willowisp row, so no physical).
+    if (src_damage == 0) stats.enchants = {};
     for (auto& enchant : stats.enchants)
         if (enchant) *enchant = { enchant->first * src_damage / 128, enchant->second * src_damage / 128 };
     stats.enchant_len = stats.enchant_len * src_damage / 128;
@@ -3553,7 +3675,7 @@ Missile missile_from(const Missile& from, const GameData::MissileInfo& info, flo
     const auto element = d2d::rules::row_damage(info.etype, info.emin, info.emax, info.emin_lev, info.emax_lev, info.hitshift, info.elen, info.elen_lev, from.level);
     Missile out{ &info, x, y, dx, dy, missile_facing(x, y, dx, dy), now_ms,
                  now_ms + std::uint32_t(std::max(info.range + info.lev_range * from.level, 1)) * 40, missile_blow(info, element, from.src.level) };
-    out.level = from.level; out.owner = from.owner;
+    out.level = from.level; out.owner = from.owner; out.owner_align = from.owner_align;
     return out;
 }
 
@@ -3585,6 +3707,29 @@ void s1_strike(d2d::rules::MonStats& stats, const d2d::rules::SkillTables& skill
 // 0x1000 only in mode DD (a DT corpse isn't one); not spent before.
 bool baal_corpse_spent(const Monster& corpse, int off_x, int off_y) {
     return !corpse.alive() && corpse.mode == "DD" && !corpse.corpse_used && off_x * off_x + off_y * off_y <= 40 * 40;
+}
+
+auto Crowd::at(float x, float y, const UnitState* self) const -> bool {
+    static const UnitShape player;
+    return at(x, y, self ? self->shape : player, self);
+}
+
+auto Crowd::at(float x, float y, const UnitShape& mover, const UnitState* self) const -> bool {
+    const int sub_x = int(std::floor(x * 5)), sub_y = int(std::floor(y * 5));
+    const int half = mover.size / 2;
+    auto covers = [&](int cell_x, int cell_y) {
+        if (mover.pattern == 0) return cell_x == sub_x && cell_y == sub_y;
+        if (mover.box()) return cell_x >= sub_x - half && cell_x < sub_x - half + mover.size && cell_y >= sub_y - half && cell_y < sub_y - half + mover.size;
+        return std::abs(cell_x - sub_x) + std::abs(cell_y - sub_y) <= 1;
+    };
+    const auto blocks = [&](const UnitState* other) {
+        if (other == self || !other->shape.stamps() || !(other->shape.bit() & mover.mask)) return false;
+        const int other_x = int(std::floor(other->x * 5)), other_y = int(std::floor(other->y * 5));
+        if (covers(other_x, other_y)) return true;
+        static constexpr std::pair<int, int> kNeighbours[] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        return other->shape.box() && std::ranges::any_of(kNeighbours, [&](const auto& step) { return covers(other_x + step.first, other_y + step.second); });
+    };
+    return std::ranges::any_of(units, blocks) || std::ranges::any_of(held, [&](const auto& mark) { return *mark.second && blocks(mark.first); });
 }
 
 }  // namespace d2d::game

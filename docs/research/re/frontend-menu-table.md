@@ -101,12 +101,14 @@ CINEMATICS and EXIT are the classic ones (indices 0xd to 0xf) in both
 0x7090a0    6  264  433  ...  WideButton    OTHER MULTIPLAYER (was y=333)
 ```
 
-The records after them aren't the title's (which screens add them is
-not traced):
+The records after them aren't the title's. The Change Password screen
+(frontend-mainmenus.md) adds 0x15, 0x16, 0x18, 0x19 (field backgrounds)
+and 0x1a, 0x1b, 0x1d, 0x1e (their labels); which screens add the rest is
+not traced:
 
 ```
-0x709100..1c0  2 (five text-label boxes at x=319, w=169, h=26)
-0x7091f0..2b0  4 (five clickable rects, w=300, h=32)
+0x709100..1c0  2 (five field backgrounds at x=319, w=169, h=26)
+0x7091f0..2b0  4 (five text boxes, w=300, h=32: field labels)
 0x709370..3a0  1 (two hotspot markers)
 0x7093d0..    6 (cinema/credits sub-menu buttons)
 0x709520..640  4 (char-select silhouette rects, off-screen y=615)
@@ -168,7 +170,7 @@ The buttons' handlers (record +0x20, read from the table):
 | 0xe | CINEMATICS | `FUN_00431600` |
 | 0xf | EXIT DIABLO II | `0x431c30`: `0x7795e8` = 0, `FUN_00515f50(0xb4)`, `FUN_004f9190` |
 
-d2d (`title_ui`, apps/d2d/frontend.cpp) uses the matching classic or LoD
+d2d (`title_ui`, apps/d2d/frontend/frontend.cpp) uses the matching classic or LoD
 four-button positions, draws record 0x115's version text, and sends SINGLE
 PLAYER to character creation when the filtered save list is empty.
 
@@ -239,7 +241,7 @@ BATTLE.NET, OTHER MULTIPLAYER and EXIT follow the 0x23 row, and CREDITS
 and CINEMATICS the 0x19 row, at their own bottoms.
 
 d2d draws every frontend button's label this way (`draw_button_label`,
-apps/d2d/frontend.cpp, with `button_label_spot` in
+apps/d2d/frontend/frontend.cpp, with `button_label_spot` in
 components/font/button_label.hpp). It used to draw them in Font16, whose
 capitals in the Sky palette are mostly index 31 (196, 196, 196) where
 FontExocet10's are mostly index 15 (12, 12, 8) with 29, 31 and 32, and

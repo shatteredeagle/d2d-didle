@@ -9,6 +9,8 @@
 // objgroups; levels in turn in one game: drlg-dump ... game.
 #include "ai.hpp"
 #include "gamedata.hpp"
+#include "level.hpp"
+#include "spawning.hpp"
 #include <drlg.hpp>
 #include <drops.hpp>
 #include <level_ids.hpp>
@@ -141,6 +143,7 @@ struct ObjectRooms {
         const auto before = level.npcs.size();
         auto gold = rgn;
         add_object(game_data, builder.objects, builder.obj_row, level, id, x, y, rgn);
+        if (group && level.npcs.size() > before) level.npcs.back().group = true;
         const bool door = obj(id, "IsDoor"), missile = obj(id, "BlockMissile");
         const std::uint16_t bits = door ? obj(id, "BlocksVis") ? 0x806 : missile ? 0x808 : 0x400 : obj(id, "SubClass") & 4 ? 0x8000 : missile ? 0x404 : 0x400;
         const bool operated = level.npcs.size() > before && level.npcs.back().preoperated;
@@ -453,6 +456,7 @@ struct ObjectRooms {
     Box area{};
     std::size_t index = 0;
     std::vector<d2d::rules::Spawn>* spawns = nullptr;
+    bool presetting = false;                         // within presets(): its monsters are the room's preset units
     Spawning::LevelState* level_state = nullptr;
     const Spawning* spawning_now = nullptr;           // every level's rooms up (missile_rooms)
     int leader = 0;
@@ -517,26 +521,31 @@ struct ObjectRooms {
     // isn't coming up.
     d2d::rules::Rng* seed_of(std::size_t other) {
         if (other == index || !level_state) return &seed;
-        if (other < level_state->up.size() && level_state->up[other]) return &level_state->room_seeds[other];
+        if (other < level_state->rooms_up.size() && level_state->rooms_up[other]) return &level_state->room_seeds[other];
         if (std::ranges::find(level_state->order, other) == level_state->order.end()) return nullptr;
         auto& early = level_state->early_seeds[other];
         if (!early) early = d2d::rules::Rng{ other < level.room1_seeds.size() ? level.room1_seeds[other] : level.rooms[other].seed };
         return &*early;
     }
-    // FUN_00463740 on the near list of room `from`: the room holding subtile
-    // (x, y) of this level, none when it isn't one of them.
-    // ponytail: only this level's rooms (a neighbour level's near rooms aren't looked in).
+    // FUN_00463740 on room `from`: (x, y) in its own bounds, else the first room
+    // of its near list (FUN_0066c370's, via d2d_act5_rooms_near, null slots skipped)
+    // whose bounds hold it; none when no room does. The near list holds
+    // neighbour levels' rooms too, and game.exe returns one: holder() has
+    // its level and room.
+    [[nodiscard]] std::optional<NearHolder> holder(std::size_t from, int x, int y) const {
+        return near_room_holder(game_data, level, from, x, y, spawning_now);
+    }
+    // ponytail: the answer is an index into this level's rooms, so a spot held
+    // only by a neighbour level's room (a free-area spot past this level's edge:
+    // Level::blocked reads the neighbour's grid) counts as none; making the NPC
+    // in that room (its bounds, the room's seed (Spawning::LevelState::room_seeds
+    // of that Level, its up / early state) and a spawn in that level's spawns in
+    // its own coordinates, with its collision grid, FUN_005b2f20) isn't ported.
     [[nodiscard]] std::optional<std::size_t> near_holder(std::size_t from, int x, int y) const {
-        if (from >= level.rooms.size()) return std::nullopt;
-        const auto& source = level.rooms[from];
-        const auto rects = missile_rooms(game_data, level, (float(source.x * 5 + source.width * 5 / 2) + 0.5f) / 5, (float(source.y * 5 + source.height * 5 / 2) + 0.5f) / 5, spawning_now);
-        for (std::size_t i = 0; i < level.rooms.size(); ++i) {
-            const auto& held = level.rooms[i];
-            if (x < held.x * 5 || y < held.y * 5 || x >= (held.x + held.width) * 5 || y >= (held.y + held.height) * 5) continue;
-            const std::array<int, 4> rect{ held.x * 5, held.y * 5, held.width * 5, held.height * 5 };
-            if (i == from || std::ranges::contains(rects, rect)) return i;
-        }
-        return std::nullopt;
+        if (from >= level.rooms.size()) return std::nullopt;                  // a preset level's 8x8 split has no seeds here
+        const auto found = holder(from, x, y);
+        if (!found || found->level != &level) return std::nullopt;
+        return found->room;
     }
     // The room FUN_005b2f20 is handed (FUN_00545340's room_out) while a marker
     // makes its NPC; none: the room being populated.
@@ -567,6 +576,24 @@ struct ObjectRooms {
         const bool ok = d2d::rules::monster_detail::place(spawn_room, x, y, radius, [&](int test_x, int test_y) { return (!in_area || area_id(test_x, test_y) == area.id) && fits(type, test_x, test_y); }, out_x, out_y);
         *room_seed = spawn_room.seed;
         return ok;
+    }
+    // FUN_0054ef50, a wanderer: by the room's act its entries (0x731b30
+    // {first, count}: only act 0's, 1 of them, 0x731b2c's 270, rogue2,
+    // GoodNpcRanged); rand(count) on the room's seed; a spot of the room
+    // (FUN_0054dc40 with no unit, no entrance test), made there
+    // (FUN_005b2f20, radius -1) and in list 8 (FUN_005b1990; Monster::listed),
+    // the region's count (+0x2c4) up one.
+    void wanderer() {
+        if (d2d::rules::level_ids::act_of(level.id) != 0) return;
+        (void)seed(1);
+        const int row = int(game_data.mon_bin[270]);
+        const auto kept = std::exchange(area, Box{});         // the room's rect, not the last area populated
+        int spot_x = 0, spot_y = 0;
+        if (spot(row, false, spot_x, spot_y) && put(row, spot_x, spot_y, -1, false, spot_x, spot_y)) {
+            made(row, spot_x, spot_y);
+            ++pop.wanderers;
+        }
+        area = kept;
     }
     // FUN_0054dc40: 20 random spots of the area (else the room) where
     // `type` fits, none within WarpDist of an entrance (FUN_0054db50) if `near`.
@@ -638,7 +665,10 @@ struct ObjectRooms {
             }
         }
         const bool npc = type_at(type) && std::size_t(type) < game_data.mon_is_npc.size() && game_data.mon_is_npc[std::size_t(type)];
-        if (spawns && !npc) spawns->push_back({ type, at_x, at_y, leader, -1, d2d::rules::Boss::none, {}, 0, value, {}, false, -1, std::move(gear) });
+        if (spawns && !npc) {
+            spawns->push_back({ type, at_x, at_y, leader, -1, d2d::rules::Boss::none, {}, 0, value, {}, false, -1, std::move(gear) });
+            spawns->back().preset = presetting;
+        }
         last_made = own;
         last_spot = { at_x, at_y };
         return own;
@@ -954,6 +984,7 @@ struct ObjectRooms {
         }
     }
     void presets(std::size_t room_at) {
+        presetting = true;
         const int nmon = int(game_data.mon_bin.size()), nsu = int(game_data.superuniques.size());
         for (std::size_t i = 0; i < level.units.size(); ++i) {
             const auto& unit = level.units[i];
@@ -1111,6 +1142,7 @@ struct ObjectRooms {
                     for (const auto& [off_x, off_y] : unit.path) (*spawns)[std::size_t(leader)].path.emplace_back(unit.x + off_x, unit.y + off_y);
             }
         }
+        presetting = false;
     }
 
     // FUN_00552560: whether the room gets groups, counting it.
@@ -1313,7 +1345,7 @@ void place_objects(const GameData& game_data, GameData::LevelBuilder& builder, L
             has_town = true;
         }
     } else if (const int town_id = d2d::rules::level_ids::kActTowns[std::size_t(d2d::rules::level_ids::act_of(level.id))]; level.id != town_id)
-        for (const auto& placed : game_data.layout_of(level.id))
+        for (const auto& placed : game_data.layouts.layout_of(level.id))
             if (placed.level == town_id) { town = { placed.x, placed.y, placed.width, placed.height }; has_town = true; }
     if (has_town) {
         const auto [town_x, town_y, town_w, town_h] = town;
@@ -1338,10 +1370,8 @@ d2d::rules::Rng room_objects(const GameData& game_data, Spawning& spawning, cons
     auto& early = spawning.levels[&level].early_seeds;
     pop.seed = index < early.size() && early[index] ? *early[index] : d2d::rules::Rng{ index < level.room1_seeds.size() ? level.room1_seeds[index] : level.rooms[index].seed };
     // FUN_0054f060; on a step with its low 15 bits clear, a MonWndr level
-    // rolls a wanderer (FUN_0054eff0: under 3 in 100).
-    // ponytail: the wanderer itself (FUN_0054ef50: always MonStats 270, the Act 1
-    // rogue scout, list 8 GoodNpcRanged) isn't made: d2d has no good-aligned AI; 3 in 3.3M rooms.
-    if ((pop.seed.next() & 0x7fff) == 0 && level.mon.wander) pop.seed.next();
+    // rolls a wanderer (FUN_0054eff0: under 3 in 100, rules::wanderer_due).
+    if (d2d::rules::wanderer_due(pop.seed, level.mon.wander, pop.pop.wanderers)) pop.wanderer();
     pop.presets(index);
     pop.out->pre = pop.seed.low;
     if (pop.open(index, pop.themes)) pop.groups();
@@ -1358,7 +1388,7 @@ d2d::rules::Rng room_objects(const GameData& game_data, Spawning& spawning, cons
 bool every_room_populated(const Spawning& spawning, const Level& level) {
     const auto found = spawning.levels.find(&level);
     if (found == spawning.levels.end()) return false;
-    const auto& rooms_up = found->second.up;
+    const auto& rooms_up = found->second.rooms_up;
     for (std::size_t i = 0; i < level.rooms.size(); ++i)
         if (!ObjectRooms::none(level, i) && (i >= rooms_up.size() || !rooms_up[i])) return false;
     return true;

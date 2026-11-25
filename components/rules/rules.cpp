@@ -2,7 +2,14 @@
 // The bodies of rules.hpp's functions; their notes are in the header.
 #include "rules.hpp"
 
+#include "drink.hpp"
+#include "drops.hpp"
+#include "hire.hpp"
+#include "item_gen.hpp"
+#include "item_price.hpp"
 #include "monster_ids.hpp"
+#include "vendor.hpp"
+#include "wear.hpp"
 
 #include <d2s.hpp>
 #include <d2s_items.hpp>
@@ -1327,6 +1334,10 @@ std::string lower_case(std::string_view text) {
 
 void apply_mod(const Tables& tables, const Mod& mod, std::vector<d2d::d2s::ItemProp>& out, Rng& rng, const ModItem* target) {
     using namespace d2d::d2s;
+    if (target && target->item && target->item->version == 0) {   // FUN_0065fe10: version 0 takes its own table
+        apply_classic_mod(tables, mod, out, rng, *target);
+        return;
+    }
     const auto found = tables.properties.find(lower_case(mod.code));
     if (found == tables.properties.end()) return;
     auto skill = [&](const std::string& name) {
@@ -1537,18 +1548,29 @@ int books_row(const Tables& tables, const std::string& code, bool scroll) {
 // (FUN_005c1560 off the base's auto prefix group). `special_wanted`: a
 // unique / set row + 1 that wins with no draw when it fits (struct +0x40:
 // FUN_005566b0, FUN_005c25c0).
-// ponytail: without a unit seed (an imbue, tests) a rare's affixes are
-// 3..6 alternating prefix / suffix, a magic's 1/4 prefix, 1/4 suffix, 1/2
-// both; the classic (version < 100) rules aren't here (an elixir's base
-// roll, FUN_0065e8e0, is in stubs.md: nothing makes one); without a unit seed everything comes
-// off `rng` and none of the above is rolled; base damage isn't kept on
-// the item, so low's 75%, ethereal's 3/2 and dmg%'s +1 max damage on a
-// weak weapon only reach its props.
+// A classic item (`classic`: version 0, game +0x78 in a classic game,
+// FUN_0055a550) takes the version-0 branches: low (FUN_005c2af0) durability
+// dur / 3 and no staff mods; staff mods FUN_005c0d70 (tiers to 4 at ilvl
+// 25, no item-type test or tries, skill 0x49 redrawn); a normal one's
+// fix-ups FUN_00556d80 (a book or scroll by its own type, else the staff
+// mods and a socket roll); no ethereal or class affix (FUN_00557450's
+// tail, version 100+ only); sockets (FUN_00556b60) never on ItemTypes row 3
+// (tors), else min(most, 3), 2 on a helm (row 0x25), with no draw for it.
+// A rare's and a magic item's affixes (FUN_005c1bf0, FUN_005565e0) come off
+// the own seed alone, so they are rolled the same with or without a unit
+// seed (an imbue, tests); only the base rolls and the FUN_00557450 tail
+// need the unit seed.
+// ponytail: without a unit seed none of the other rolls above is made;
+// base damage isn't kept on the item, so low's 75%, ethereal's 3/2 and
+// dmg%'s +1 max damage on a weak weapon only reach its props. A code with
+// no ItemBase row still gets the old stand-in affix counts (game.exe has
+// no such item).
 d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                          Rng* unit_seed, std::vector<bool>* found_uniques, bool bovine,
-                         int difficulty, int special_wanted) {
+                         int difficulty, int special_wanted, bool classic) {
     d2d::d2s::Item item;
     item.code = code;
+    item.version = classic ? 0 : 101;                      // item data +0x30 (FUN_0055a550: game +0x78)
     item.identified = true;
     item.ilvl = std::max(ilvl, 1);                         // FUN_00628220: at least 1, no cap (Uber Diablo's are 110)
     const auto* info = info_of(tables, item);
@@ -1590,6 +1612,24 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         if (!item_type || item_type->staff_mods >= 7) return;
         auto percent = [&] { return int(rng.next() % 100); };
         const int roll = percent(), count = roll < 31 ? 0 : roll < 71 ? 1 : roll < 91 ? 2 : 3;
+        if (classic) {                                     // FUN_005c0d70
+            const int tier = item.ilvl >= 25 ? 4 : item.ilvl >= 19 ? 3 : item.ilvl >= 12 ? 2 : 1;
+            const int first = tables.class_first_skill[std::size_t(item_type->staff_mods)];
+            std::array<int, 3> picks{ -1, -1, -1 };
+            for (int k = 0; k < count; ++k) {
+                const int tier_roll = percent();
+                const int skill_tier = std::max(tier_roll < 11 ? tier - 2 : tier_roll < 31 ? tier - 1 : tier_roll < 81 ? tier : tier + 1, 1);
+                int skill = 0;
+                do skill = int(rng.next() % 5) + (skill_tier - 1) * 5 + first;
+                while (skill == 0x49 || std::ranges::find(picks, skill) != picks.end());
+                picks[std::size_t(k)] = skill;
+                const int level_roll = percent(), level = level_roll < 60 ? 1 : level_roll < 90 ? 2 : 3;
+                const auto old = std::ranges::find_if(item.props, [&](const auto& prop) { return prop.stat == d2d::d2s::kSingleSkill && prop.param == skill; });
+                if (old != item.props.end()) old->value = level;
+                else item.props.push_back({ d2d::d2s::kSingleSkill, skill, level });
+            }
+            return;
+        }
         const int tier = item.ilvl >= 37 ? 5 : item.ilvl >= 25 ? 4 : item.ilvl >= 19 ? 3 : item.ilvl >= 12 ? 2 : 1;
         const int first = tables.class_first_skill[std::size_t(item_type->staff_mods)];
         std::array<int, 3> picks{ -1, -1, -1 };
@@ -1611,25 +1651,29 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
             else item.props.push_back({ d2d::d2s::kSingleSkill, skill, level });
         }
     };
-    // FUN_00557450's tail on every quality: ethereal, sockets, the class affix.
+    // FUN_00556b60: a normal or superior item's sockets.
+    auto roll_sockets = [&] {
+        if (item.quality < 2 || item.quality > 3 || !base || !base->has_inv || base->stackable || !item_type || !info) return;
+        const int by_ilvl = item_type->max_sock[std::size_t(item.ilvl <= 25 ? 0 : item.ilvl <= 40 ? 1 : 2)];
+        const int most = std::min(base->gem_sockets, by_ilvl);                             // FUN_0062bc20
+        const int capped = std::min(most, std::array{ 3, 4, 6 }[std::size_t(std::clamp(difficulty, 0, 2))]);
+        if (capped <= 0 || (classic && type_is(tables, type, "tors")) || rng(100) >= 33) return;
+        const int count = !classic ? int(start % std::uint32_t(capped)) + 1 : std::min(capped, type_is(tables, type, "helm") ? 2 : 3);
+        item.socketed = true;                              // FUN_0062bcb0: at most the grid, 6
+        item.sockets = std::min({ count, info->width * info->height, 6 });
+    };
+    // FUN_00557450's tail on every quality: ethereal, sockets, the class
+    // affix (a classic item: the sockets only).
     auto finish = [&] {
         if (!unit_seed || !base) return std::move(item);
-        if ((kind == 1 || kind == 2) && item.quality != 1 && item.quality != 5 && !base->quest && has_durability() && rng(100) < 5) {
+        if (!classic && (kind == 1 || kind == 2) && item.quality != 1 && item.quality != 5 && !base->quest && has_durability() && rng(100) < 5) {
             item.ethereal = true;                          // FUN_0065e4d0
             if (kind == 1) item.defense = item.defense * 3 / 2;
             if (has_durability()) { item.max_durability = item.max_durability / 2 + 1; item.durability = max_durability(); }
         }
-        if (item.quality >= 2 && item.quality <= 3 && base->has_inv && !base->stackable && item_type && info) {
-            const int by_ilvl = item_type->max_sock[std::size_t(item.ilvl <= 25 ? 0 : item.ilvl <= 40 ? 1 : 2)];
-            const int most = std::min(base->gem_sockets, by_ilvl);                         // FUN_0062bc20
-            const int capped = std::min(most, std::array{ 3, 4, 6 }[std::size_t(std::clamp(difficulty, 0, 2))]);
-            if (capped > 0 && rng(100) < 33) {
-                item.socketed = true;                      // FUN_0062bcb0: at most the grid, 6
-                item.sockets = std::min({ int(start % std::uint32_t(capped)) + 1, info->width * info->height, 6 });
-            }
-        }
+        roll_sockets();
         static constexpr std::array kAuto{ 1, 2, 3, 4, 6, 8, 9 };
-        if (base->auto_prefix != 0 && std::ranges::find(kAuto, item.quality) != kAuto.end()) {
+        if (!classic && base->auto_prefix != 0 && std::ranges::find(kAuto, item.quality) != kAuto.end()) {
             rng.next();                                    // FUN_005c1560's coin (forced on)
             const int alvl = affix_level(item.ilvl, qlvl, base->magic_lvl);
             std::vector<std::pair<int, int>> fits;         // (row, weight)
@@ -1663,14 +1707,15 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     // (ItemTypes row 0x16) or a tome's (0x12) Books row into suffix slot
     // 0, the save's 5 bits (FUN_005c2540; the tome's test runs last).
     // A charm's affix (FUN_00556a60) and a body part's monster (FUN_00629df0)
-    // aren't set: stubs.md, suspected unreachable.
-    // ponytail: a classic item (version 0) takes FUN_00556d80 (the same Books
-    // row, by its own type).
+    // aren't set: stubs.md, suspected unreachable. A classic item (version
+    // 0) takes FUN_00556d80: the same Books row by its own type (0x16, 0x12),
+    // any other the staff mods and a socket roll (`classic_rest`).
     auto fix_ups = [&] {
         if (item.quality != 2) return;
-        if (type_is(tables, type, "scro")) item.tome = books_row(tables, code, true);
-        if (type_is(tables, type, "book")) item.tome = books_row(tables, code, false);
+        if (classic ? type == "scro" : type_is(tables, type, "scro")) item.tome = books_row(tables, code, true);
+        if (classic ? type == "book" : type_is(tables, type, "book")) item.tome = books_row(tables, code, false);
     };
+    auto classic_rest = [&] { return classic && type != "scro" && type != "book" && type != "char" && type != "body" && type != "play"; };
     // Low / normal / superior (also magic's fallback, FUN_00557320).
     auto plain = [&](int plain_quality) {
         quality = plain_quality;
@@ -1682,13 +1727,13 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
             made = false;
         } else if (item.quality == 1) {
             item.qsub = rng(4);
-            if (has_durability()) {
-                const int most = std::max(base->durability * 33 / 100, 1);
+            if (has_durability()) {                        // a classic item's dur / 3 (FUN_005c2af0)
+                const int most = std::max(classic ? base->durability / 3 : base->durability * 33 / 100, 1);
                 item.durability = std::max((*unit_seed)(most >> 1) + (most >> 1), 1);
                 item.max_durability = most;
             }
             if (kind == 1) item.defense = std::max(item.defense * 75 / 100, 1);
-            staff_mods();
+            if (!classic) staff_mods();
         } else if (item.quality == 3) {
             made = false;
             const bool four = (item_type && item_type->throwable) || base->no_durability;
@@ -1717,7 +1762,8 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         }
         if (!made) { rng = Rng(start); item.quality = 2; item.qsub = -1; }
         fix_ups();                                         // before the staff mods, as FUN_00556e80 ends in FUN_005c1260
-        if (item.quality == 2) staff_mods();
+        if (item.quality == 2 && (!classic || classic_rest())) staff_mods();
+        if (item.quality == 2 && classic_rest()) roll_sockets();
         return finish();
     };
     if (quality <= 3) return plain(quality);
@@ -1736,14 +1782,49 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         }
         return pick;
     };
+    // A classic item's (version 0) unique (FUN_005566b0's branch): its
+    // durability x5 first, then the first row of version < 100, enabled,
+    // of its code, not ladder (outside a ladder game) and not found yet
+    // (but for a quest item), no draw and no level test; none marks it
+    // found. Its set (d2d_set_pick_old, 0x5c2740): durability x2, then
+    // rand(n) over the n leading Sets rows of version < 100, and from that
+    // set on, round all n, each set's first member of the item's code: the
+    // last one found wins. Failing either adds no durability in
+    // FUN_00557450 (x3 / x2 there are version 100+ only).
+    auto classic_special = [&]() -> int {
+        auto times = [&](int factor) {
+            item.durability = std::min(item.durability * factor, 255);
+            item.max_durability = std::min(item.max_durability * factor, 255);
+        };
+        if (quality == 7) {
+            if (has_durability()) times(5);
+            for (std::size_t row = 0; row < tables.uniques.size(); ++row) {
+                const auto& unique = tables.uniques[row];
+                const bool found_already = found_uniques && row < found_uniques->size() && (*found_uniques)[row];
+                if (unique.enabled && unique.version < 100 && !unique.ladder && unique.code == code && (!found_already || (base && base->quest))) return int(row);
+            }
+            return -1;
+        }
+        times(2);
+        int count = 0;
+        while (std::size_t(count) < tables.set_bonuses.size() && tables.set_bonuses[std::size_t(count)].version < 100) ++count;
+        const int first = count < 1 ? 0 : rng(count);
+        int picked = -1;
+        for (int step = 0; step < count; ++step) {
+            const int set = (step + first) % count;
+            const auto member = std::ranges::find_if(tables.sets, [&](const Special& row) { return row.set == set && row.member >= 0 && row.code == code; });
+            if (member != tables.sets.end()) picked = int(member - tables.sets.begin());
+        }
+        return picked;
+    };
     if (quality == 7 || quality == 5) {
         const auto& list = quality == 7 ? tables.uniques : tables.sets;
-        const int picked = special(list);
+        const int picked = classic ? classic_special() : special(list);
         int special_row = picked;
         // FUN_005566b0 tests the one-per-game bit (but for a quest item);
         // FUN_00556530 then sets it unless nolimit (UniqueItems +0x2c bit
         // 2), a quest item's too.
-        if (quality == 7 && special_row >= 0 && found_uniques && base) {
+        if (!classic && quality == 7 && special_row >= 0 && found_uniques && base) {
             if (found_uniques->size() <= std::size_t(special_row)) found_uniques->resize(std::size_t(special_row) + 1);
             if (!base->quest && (*found_uniques)[std::size_t(special_row)]) special_row = -1;
             else if (!list[std::size_t(special_row)].nolimit) (*found_uniques)[std::size_t(special_row)] = true;
@@ -1767,11 +1848,11 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
                 }
             return finish();
         }
-        if (quality == 7 && picked < 0 && base && base->only_unique) {    // no row (the Malus, Gidbinn): FUN_005566b0 keeps it unique, id unset
+        if (!classic && quality == 7 && picked < 0 && base && base->only_unique) {    // no row (the Malus, Gidbinn): FUN_005566b0 keeps it unique, id unset
             item.quality = 7;
             return finish();
         }
-        if (has_durability()) {                            // FUN_00629930: durability, not nodurability (6hx has both), not indestructible
+        if (!classic && has_durability()) {                // FUN_00629930: durability, not nodurability (6hx has both), not indestructible
             const int times = quality == 7 ? 3 : 2;
             item.durability = std::min(item.durability * times, 255);
             item.max_durability = std::min(item.max_durability * times, 255);
@@ -1840,11 +1921,34 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         groups.push_back(list[std::size_t(chosen)].group);
         return chosen;
     };
+    // FUN_005c12f0, a classic item's (version 0) pick: the coin as
+    // FUN_005c1560's; then the rows spawnable, of version < 100, of level
+    // at most ilvl + 2 (99 at most), that FUN_0065e620 takes (a version-0
+    // item: none on a stackable or throwable one), at most 0x1ff of them;
+    // rand(count) over them, no weights, no max level, rare column, class
+    // or group test.
+    auto choose_classic = [&](const std::vector<Affix>& list, bool forced) {
+        const auto coin = rng.next();
+        if (!(coin & 1) && !forced) return 0;
+        const int most = std::min(item.ilvl + 2, 99);
+        const bool takes_none = (base && base->stackable) || (item_type && item_type->throwable);
+        std::vector<int> fits;
+        for (std::size_t row = 0; row < list.size() && !takes_none; ++row) {
+            const auto& affix = list[row];
+            if (!affix.spawnable || affix.version >= 100 || affix.level > most) continue;
+            if (std::ranges::none_of(affix.itypes, [&](const auto& wanted_type) { return type_is(tables, type, wanted_type); })) continue;
+            if (std::ranges::any_of(affix.etypes, [&](const auto& excluded_type) { return type_is(tables, type, excluded_type); })) continue;
+            if (!socketable && sockets_mod(affix)) continue;
+            if (fits.size() < 0x1ff) fits.push_back(int(row));
+        }
+        return fits.empty() ? 0 : fits[std::size_t(rng(int(fits.size())))];
+    };
+    auto pick = [&](const std::vector<Affix>& list, bool forced) { return classic ? choose_classic(list, forced) : choose(list, forced); };
     auto apply_affix = [&](const std::vector<Affix>& list, int row) {   // FUN_0065fec0 with the item, as a unique's
         const ModItem target{ &item, base, kind, item_type && item_type->throwable, false };
         for (const auto& mod : list[std::size_t(row)].mods) apply_mod(tables, mod, item.props, rng, &target);
     };
-    if (quality == 6 && unit_seed && base) {
+    if (quality == 6 && base) {
         // Rare (FUN_00557450 case 6 -> FUN_005c21a0 -> FUN_005c1bf0): two
         // names, a RarePrefix then a RareSuffix row (FUN_005c1ab0: rand over
         // the rows of one of the item's itypes and none of its etypes,
@@ -1869,7 +1973,29 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         item.rare1 = rare_name(tables.rare_prefix_names, int(tables.rare_suffix_names.size()));
         item.rare2 = rare_name(tables.rare_suffix_names, 0);
         int prefixes = 0, suffixes = 0;
-        if (item.rare1 && item.rare2) {
+        if (item.rare1 && item.rare2 && classic) {
+            // FUN_005c1e80 (version 0): the count rand(2) + 3 for a jewel,
+            // else rand(3) + 4; each slot a coin (odd: a suffix) while
+            // neither side has 3, a suffix when the prefixes have; up to
+            // 252 forced picks (FUN_005c12f0) until one shares no row or
+            // group with that side's; a slot whose pick finds none, or
+            // whose tries run out, is spent.
+            const int count = type == "jewl" ? 3 + rng(2) : 4 + rng(3);
+            for (int slot = 0; slot < count; ++slot) {
+                const bool suffix = prefixes == 3 || (suffixes != 3 && (rng.next() & 1) != 0);
+                const auto& list = suffix ? tables.suffixes : tables.prefixes;
+                int& taken = suffix ? suffixes : prefixes;
+                const std::size_t side = suffix ? 1 : 0;
+                for (int tries = 0; tries < 252 && taken < 3; ++tries) {
+                    const int row = choose_classic(list, true);
+                    if (!row) break;
+                    bool clash = false;
+                    for (std::size_t held_slot = 0; held_slot < 3; ++held_slot)
+                        if (const int held = item.affixes[held_slot * 2 + side]; held && (held == row || list[std::size_t(held)].group == list[std::size_t(row)].group)) clash = true;
+                    if (!clash) { item.affixes[std::size_t(taken++) * 2 + side] = row; break; }
+                }
+            }
+        } else if (item.rare1 && item.rare2) {
             static constexpr std::array kRareCount{ 3, 4, 4, 5, 5, 5, 6, 6 };
             const int count = type == "jewl" ? 3 + rng(2) : kRareCount[rng.next() & 7];
             bool prefixes_full = false, suffixes_full = false;
@@ -1898,7 +2024,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         quality = 4;
     }
     if (quality == 6) {
-        // Rare with no unit seed (an imbue, tests): not game.exe's roll.
+        // Rare of a code with no ItemBase row: not game.exe's roll.
         item.quality = 6;
         item.rare1 = tables.rare_prefixes > 0 ? 156 + rng(tables.rare_prefixes) : 0;
         item.rare2 = tables.rare_suffixes > 0 ? 1 + rng(tables.rare_suffixes) : 0;
@@ -1909,28 +2035,27 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         }
         return item;
     }
-    if (quality == 4 && unit_seed && base) {
+    if (quality == 4 && base) {
         // Magic (FUN_00557450 case 4 -> FUN_005565e0): a prefix, then a
         // suffix (one at least: the suffix is forced when no prefix came),
         // each FUN_005c1560 (choose) with its mods at once. Then the staff
         // mods (FUN_005c1260) and the tail.
         item.quality = 4;
-        if ((item.prefix = choose(tables.prefixes, false))) apply_affix(tables.prefixes, item.prefix);
-        if ((item.suffix = choose(tables.suffixes, item.prefix == 0))) apply_affix(tables.suffixes, item.suffix);
+        if ((item.prefix = pick(tables.prefixes, false))) apply_affix(tables.prefixes, item.prefix);
+        if ((item.suffix = pick(tables.suffixes, item.prefix == 0))) apply_affix(tables.suffixes, item.suffix);
         // Neither (FUN_00557320): the affixes cleared, the own seed back to
         // its start, remade superior (and normal when that doesn't take).
         if (!item.prefix && !item.suffix) { rng = Rng(start); return plain(3); }
         staff_mods();
         return finish();
     }
-    // Magic with no unit seed (or no base): not game.exe's, and no game
-    // path comes here: drops, stores, gambles and the cube pass a unit
-    // seed, the starting kit is normal and an imbue rare. Tests only.
+    // Magic of a code with no ItemBase row: not game.exe's, and no game
+    // path comes here. Tests only.
     item.quality = 4;
     const int shape = rng(4);                              // 0 prefix, 1 suffix, 2-3 both
     if (shape != 1) item.prefix = add(true);
     if (shape != 0) item.suffix = add(false);
-    if (!item.prefix && !item.suffix) return roll_item(tables, code, ilvl, 3, rng, unit_seed, found_uniques, bovine, difficulty);
+    if (!item.prefix && !item.suffix) return roll_item(tables, code, ilvl, 3, rng, unit_seed, found_uniques, bovine, difficulty, 0, classic);
     return item;
 }
 
@@ -1940,9 +2065,9 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
 // the seed goes on from where the making left it (Item::seed_kept).
 d2d::d2s::Item generate_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                              Rng* unit_seed, std::vector<bool>* found_uniques, bool bovine,
-                             int difficulty, int special_wanted) {
+                             int difficulty, int special_wanted, bool classic) {
     const std::uint32_t fingerprint = unit_seed ? unit_seed->low : 0;
-    auto item = roll_item(tables, code, ilvl, quality, rng, unit_seed, found_uniques, bovine, difficulty, special_wanted);
+    auto item = roll_item(tables, code, ilvl, quality, rng, unit_seed, found_uniques, bovine, difficulty, special_wanted, classic);
     if (unit_seed) {
         item.uid = fingerprint;
         item.seed_low = unit_seed->low;
@@ -2158,7 +2283,8 @@ Store open_gamble(const Tables& tables, std::string npc_id, int clvl, int diffic
         }
         ++made;
         Rng unit_seed{ game.next() }, item_seed{ game.next() };
-        auto item = generate_item(tables, code, level, quality, item_seed, &unit_seed, found_uniques, false, difficulty);
+        if (!expansion) (void)stand_quality(tables, code, level, item_seed, true);   // FUN_00557450: a classic item's roll draws all the same
+        auto item = generate_item(tables, code, level, quality, item_seed, &unit_seed, found_uniques, false, difficulty, 0, !expansion);
         item.identified = false;
         const auto info = tables.item_info.find(item.code);
         const auto type = info != tables.item_info.end() ? tables.types.find(info->second.type) : tables.types.end();

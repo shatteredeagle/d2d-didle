@@ -11,10 +11,13 @@
 #include "gamedata.hpp"
 #include "internal.hpp"
 #include "inventory.hpp"
+#include "level.hpp"
 #include "log.hpp"
 #include "loot.hpp"
+#include "npc.hpp"
 #include "npc_talk.hpp"
 #include "protocol.hpp"
+#include "spawning.hpp"
 
 #include <ambient_dip.hpp>
 #include <combat.hpp>
@@ -25,6 +28,7 @@
 #include <monster_ids.hpp>
 #include <monsters.hpp>
 #include <object_ids.hpp>
+#include <points.hpp>
 #include <quest_clock.hpp>
 #include <quests.hpp>
 #include <quests_act5.hpp>
@@ -35,6 +39,7 @@
 #include <sound_ids.hpp>
 #include <town_npcs.hpp>
 #include <unit_size.hpp>
+#include <wear.hpp>
 
 #include <algorithm>
 #include <array>
@@ -155,7 +160,7 @@ auto World::fissure_frame(std::uint32_t now_ms) -> void {
         const auto in_play = fight.spawning.levels.find(level);
         const auto room_up = [&](const Npc& fissure_npc) {
             if (in_play == fight.spawning.levels.end()) return true;
-            const auto& up_rooms = in_play->second.up;
+            const auto& up_rooms = in_play->second.rooms_up;
             const int room = room_of(*level, fissure_npc.x, fissure_npc.y);
             return room < 0 || (std::size_t(room) < up_rooms.size() && up_rooms[std::size_t(room)]);
         };
@@ -538,6 +543,13 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
             if (level->npcs[i].root != "objects" && !npc_states[i].hidden) crowd.units.push_back(&npc_states[i]);
         bool in_moor = !in_town(level);           // outside: this level's monsters are about
         const Level* tick_level = level;
+        // A barricade door's death opens its blocker on the level it died on: the kills so far here, before a
+        // command below (a respawn) or a warp or portal moves `level`; the fight's own after it (below).
+        std::size_t barricade_kills = 0;
+        const auto open_barricades = [&] {
+            for (; !hosted_quests && barricade_kills < fight.kills.size(); ++barricade_kills) barricade_broken(fight.kills[barricade_kills], now_ms);
+        };
+        open_barricades();
         if (in_moor) fight.crowd(crowd);       // the monsters around the player
         loot.standing = &crowd;                // FUN_00555da0: this level's 0x1000 / 0x2000
         drop_wirt_gold(now_ms);
@@ -616,7 +628,13 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
                 // A body slot's item off or on and the weapon switch then run the hand-skill
                 // pass (FUN_00560cd0, FUN_005606b0, FUN_00560f00, FUN_00561220, FUN_00563d20,
                 // FUN_005616a0 -> FUN_0055c5c0); a mend's is in deal / replenish_frame.
-                if (worn() != worn_before || actor->character.header.weapon_set != header_before) hand_skills(now_ms);
+                if (worn() != worn_before || actor->character.header.weapon_set != header_before) {
+                    hand_skills(now_ms);
+                    // A later cast in this batch picks its missile by the weapon class (Fight::skill_missile): refresh it as update_fighters does.
+                    const auto* wielded = d2d::rules::wielded_weapon(game_data->rules, actor->character.items);
+                    const auto base = wielded ? game_data->rules.item_base.find(wielded->code) : game_data->rules.item_base.end();
+                    actor->player_combat.bow = wielded && base != game_data->rules.item_base.end() && base->second.wclass == "bow";   // FUN_00623c60 1
+                }
             }
             // In reach as the server's interact has it (FUN_005b0f50): an
             // object by rules::object_reach (a player's size 2) with no wall
@@ -848,6 +866,7 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
         for (const auto& player : players) before_fight.emplace_back(player->player.x, player->player.y);
         fight.world(in_moor, now_ms, elapsed, crowd);
         leash(before_fight);
+        open_barricades();                                       // the fight's kills, before a warp or portal below moves `level`
         den_count(now_ms);                                       // the killers' credit, then their party's (den_count)
         each_player([&](Player& player) {
             if (std::exchange(player.reassigned, false)) player.events.push_back(ev::Reassigned{});
@@ -878,6 +897,7 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
         fight.kills.clear();
         cloak_dips();
         credit_party([&] {
+            act1_update();
             act2_update();
             act3_update(now_ms);
             act4_update(now_ms);

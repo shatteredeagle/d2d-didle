@@ -2,18 +2,19 @@
 #include "session.hpp"
 
 #include "common.hpp"
-#include "gamepad_map.hpp"
+#include "input/gamepad_map.hpp"
+#include "input/teleport_aim.hpp"
+#include "input/touch/gestures.hpp"
+#include "input/touch/input.hpp"
 #include "scene.hpp"
 #include "skills/pad.hpp"
-#include "teleport_aim.hpp"
-#include "touch/gestures.hpp"
-#include "touch/input.hpp"
 
 #include <fight.hpp>
 #include <gamedata.hpp>
 #include <level_ids.hpp>
 #include <monsters.hpp>
 #include <skills.hpp>
+#include <spawning.hpp>
 
 #include <algorithm>
 #include <cmath>

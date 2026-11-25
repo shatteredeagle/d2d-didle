@@ -9,6 +9,7 @@
 #include "cues.hpp"
 #include "fight.hpp"
 #include "gamedata.hpp"
+#include "level.hpp"
 #include "log.hpp"
 
 #include <combat.hpp>
@@ -23,6 +24,7 @@
 #include <quest_music.hpp>
 #include <quests.hpp>
 #include <quests_act3.hpp>
+#include <quests_act5.hpp>
 #include <rules.hpp>
 #include <shrines.hpp>
 #include <skills.hpp>
@@ -361,7 +363,8 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
         // Durance's (50, FUN_00582180, which jumps into 47's mode 2). 47 shut (mode 0) opens: mode 1, its event 1 at
         // FrameCnt1 + 1 frames takes it to 2 (slime_doors_on). In mode 2 each sends its user through (FUN_005550b0) the
         // warp tile of its room; 47 / 50 without one there, of the first of its near rooms (FUN_00619790) with one.
-        // ponytail: the first warp of a room in level->warps, where game.exe takes its room's units newest first.
+        // A room's units run newest first, and its warp units are made in its tile walk (FUN_0066e9b0 ->
+        // FUN_0066e1c0), the order level->warps keeps a room's: its last there is the one found.
         if (object.operate_fn == d2d::rules::operate_fn::kSewerStairs || object.operate_fn == d2d::rules::operate_fn::kStairs
             || object.operate_fn == d2d::rules::operate_fn::kDuranceStairs) {
             const auto state = doors.find({ level, npc_index });
@@ -369,7 +372,8 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             if (object.operate_fn == d2d::rules::operate_fn::kStairs && mode == 0) { set_door_mode(npc_index, 1, now_ms); return; }
             if (mode != 2 || host_warps) return;
             const auto warp_in = [&](int room) {
-                return std::ranges::find_if(level->warps, [&](const Level::Warp& warp) { return room >= 0 && room_of(*level, warp.unit_x, warp.unit_y) == room; });
+                const auto newest = std::find_if(level->warps.rbegin(), level->warps.rend(), [&](const Level::Warp& warp) { return room >= 0 && room_of(*level, warp.unit_x, warp.unit_y) == room; });
+                return newest == level->warps.rend() ? level->warps.end() : std::prev(newest.base());
             };
             const int room = room_of(*level, object.x, object.y);
             auto warp = warp_in(room);
@@ -384,8 +388,8 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
         // (0x16e) leaves, the object to mode 1. Else "I can't".
         // The break's FUN_005dfee0 (ai-control.md): the orb monster's orbmist (row 0x170) from it to
         // object 386 (the marker, class 0x182, its DS1 preset), level 1, flags 0x420; its end (hit 35,
-        // FUN_005abee0) puts 386 in mode 1 and queues its event 1 FrameCnt1 frames on (FUN_00581490: mode 2).
-        // ponytail: 386 goes to mode 1 at the break, not as the mist lands.
+        // FUN_005abee0) puts 386 in mode 1 and queues its event 1 FrameCnt1 frames on (FUN_00581490: mode 2):
+        // durance_stairs_due, as the mist lands (slime_doors_on).
         if (object.operate_fn == d2d::rules::operate_fn::kCompellingOrb) {
             if (hosted_quests || temple.orb_broken) return;
             // FUN_0063bef0: the weapon in hand (either arm, item type 0x2d;
@@ -414,16 +418,16 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             // The orb monster's death (FUN_005ddfc0, mode 0) runs its questcomplete
             // mod's client hook (0x4ad2f0, class 0x16e): the jingle, with object 386
             // in its near list (FUN_005dfee0 asserts it is), for each client seeing it.
+            durance_stairs_due = { level, now_ms };
             for (auto& monster : fight.monsters)
                 if (std::size_t(monster.type) < game_data->mon_bin.size() && monster.type == int(game_data->mon_bin[0x16e]) && !monster.gone) {
                     monster.gone = true;
                     music_cue_near("music_quest_compelling", monster.unit.x, monster.unit.y);
-                    orb_mist(monster, now_ms);
+                    durance_stairs_due.at_ms = orb_mist(monster, now_ms);
                 }
             to_mode(1);
             doors[{ level, npc_index }] = Door{ 1, now_ms };
-            for (std::size_t i = 0; i < level->npcs.size(); ++i)
-                if (level->npcs[i].operate_fn == d2d::rules::operate_fn::kDuranceStairs) set_door_mode(int(i), 1, now_ms);
+            slime_doors_on(now_ms);
             fight.spawning.orb_smashed = true;
             d2d::log::info("Khalim's Will: the compelling orb broken");
             return;
@@ -728,6 +732,23 @@ auto World::set_door_mode(int npc_index, int mode, std::uint32_t now_ms) -> void
         d2d::log::info("door {}: mode {}", npc_index, kObjectModes[std::size_t(mode)]);
     }
 
+// A barricade door's death (FUN_0057ccb0; 0x57cdf1: MonStats 0x1b0 / 0x1b1)
+// clears the blocker made on its spot (object 571 / 572, objgroups.cpp):
+// FUN_0057cc30 walks the dead door's room (FUN_00620bb0) for an object of
+// that class at the same subtile (FUN_00620870 on both), puts it in mode 2
+// (FUN_00624690) and takes its footprint out (FUN_00623830).
+auto World::barricade_broken(const Fight::Kill& kill, std::uint32_t now_ms) -> void {
+        const auto& mon_bin = game_data->mon_bin;
+        if (!level || mon_bin.size() <= 0x1b1) return;                        // the kill's turn is this level's (kill.level is the monster's level)
+        if (kill.type != int(mon_bin[0x1b0]) && kill.type != int(mon_bin[0x1b1])) return;
+        const int blocker = kill.type == int(mon_bin[0x1b0]) ? 571 : 572;
+        const auto subtile = [](float cells) { return int(std::floor(cells * 5)); };
+        for (std::size_t index = 0; index < level->npcs.size(); ++index) {
+            const auto& object = level->npcs[index];
+            if (object.object_id == blocker && subtile(object.x) == subtile(kill.x) && subtile(object.y) == subtile(kill.y)) set_door_mode(int(index), 2, now_ms);
+        }
+    }
+
 // This level's slime doors, gates and stairs OP long enough go ON (event 1, FUN_00581490).
 
 // A slime door's event 1: with Mode2 (objects.bin +0x141, 0x582209)
@@ -740,12 +761,23 @@ auto World::set_door_mode(int npc_index, int mode, std::uint32_t now_ms) -> void
 // player: Fight::near_players, as the monsters'); one due while it wasn't
 // comes as it's run again. A level no player is on
 // runs no rooms.
+// Tyrael's portal to Harrogath (566), Baal's (563, 569) and the last portal
+// (565) their InitFns put in mode 1 go to 2 on the client's own: OP's counter
+// (CycleAnim1 0, not IsDoor) at FrameCnt1 - 1 (FUN_004bcbb0), with Selectable2;
+// their OperateFns don't read the mode.
 auto World::slime_doors_on(std::uint32_t now_ms) -> void {
+        if (durance_stairs_due.level == level && now_ms >= durance_stairs_due.at_ms) {
+            for (std::size_t i = 0; i < level->npcs.size(); ++i)
+                if (level->npcs[i].operate_fn == d2d::rules::operate_fn::kDuranceStairs) set_door_mode(int(i), 1, durance_stairs_due.at_ms);
+            durance_stairs_due = {};
+        }
         for (const auto& [key, state] : doors) {
             if (key.first != level || state.mode != 1 || std::size_t(key.second) >= level->npcs.size()) continue;
             const auto& door = level->npcs[std::size_t(key.second)];
             using namespace d2d::rules::operate_fn;
-            if (!std::ranges::contains(std::array{ kSlimeDoor, kGate, kStairs, kDuranceStairs }, door.operate_fn) || !fight.near_players(door.x, door.y)) continue;
+            const bool quest_portal = std::ranges::contains(std::array{ d2d::rules::object_ids::kLastPortal, d2d::rules::EveQuest::kChamberPortal, d2d::rules::EveQuest::kThronePortal,
+                                                                        d2d::rules::EveQuest::kLastPortal }, door.object_id);
+            if ((!quest_portal && !std::ranges::contains(std::array{ kSlimeDoor, kGate, kStairs, kDuranceStairs }, door.operate_fn)) || !fight.near_players(door.x, door.y)) continue;
             const int on_ticks = object_op_ticks(door);
             if (on_ticks < 0) continue;
             const std::uint32_t on_ms = state.when + std::uint32_t(on_ticks) * kTickMs;
@@ -802,8 +834,13 @@ auto World::explode(int npc_index, std::uint32_t now_ms) -> void {
         // type 0) on the barrel's seed, life in 256ths; an exploding barrel
         // (class 0xb) still in mode 0 under 3 off (FUN_006416d0) goes off there
         // and then (FUN_00584330), the walk going on after it.
-        // ponytail: the other barrels list last (objects keep no room stamp); game.exe's walk puts
-        // an object group's barrel, made after the room's preset monsters, ahead of them.
+        // A room's units are made in a set order (room_objects): its preset units, objects before
+        // monsters (FUN_005559a0), then its object groups, then its populate, each at the list's
+        // head. So a preset barrel lists after the room's preset monsters, a group's barrel ahead
+        // of them and after the populate's, of those still where they were made (made_stamp);
+        // anyone come in since is ahead of all. Keys: a unit's room_stamp x 2; a group barrel one
+        // past its room's newest preset monster still there (else one short of its oldest
+        // populate monster); a preset barrel 0.
         auto nearby = [&](float x, float y, float subtiles) { return std::hypot(x - barrel.x, y - barrel.y) * 5 <= subtiles; };
         const int room = room_of(*level, barrel.x, barrel.y);
         const auto in_room = [&](float x, float y) { return level->rooms.empty() || room_of(*level, x, y) == room; };
@@ -817,18 +854,27 @@ auto World::explode(int npc_index, std::uint32_t now_ms) -> void {
             listed.push_back(entry);
             order.push_back({ 0, true, stamp });
         };
+        std::uint32_t newest_preset = 0, oldest_populate = 0;
+        if (fight.mon_level == level)
+            for (const auto& monster : fight.monsters) {
+                const auto& unit = monster.unit;
+                if (unit.room_stamp == 0 || unit.room_stamp != unit.made_stamp || !in_room(unit.x, unit.y)) continue;
+                if (monster.preset) newest_preset = std::max(newest_preset, unit.room_stamp);
+                else if (oldest_populate == 0 || unit.room_stamp < oldest_populate) oldest_populate = unit.room_stamp;
+            }
+        const std::uint32_t group_key = newest_preset ? 2 * newest_preset + 1 : oldest_populate ? 2 * oldest_populate - 1 : 1;
         each_player([&](Player& player) {
-            add({ Kind::player, &player }, player.player.x, player.player.y, player.player.room_stamp);
-            if (player.merc) add({ Kind::merc, &player }, player.merc->unit.x, player.merc->unit.y, player.merc->unit.room_stamp);
+            add({ Kind::player, &player }, player.player.x, player.player.y, 2 * player.player.room_stamp);
+            if (player.merc) add({ Kind::merc, &player }, player.merc->unit.x, player.merc->unit.y, 2 * player.merc->unit.room_stamp);
             for (auto& pet : player.pets)
-                if (pet.where == level) add({ Kind::pet, &player, &pet }, pet.monster.unit.x, pet.monster.unit.y, pet.monster.unit.room_stamp);
+                if (pet.where == level) add({ Kind::pet, &player, &pet }, pet.monster.unit.x, pet.monster.unit.y, 2 * pet.monster.unit.room_stamp);
         });
         if (fight.mon_level == level)
             for (std::size_t k = 0; k < fight.monsters.size(); ++k)
-                add({ Kind::monster, nullptr, nullptr, k }, fight.monsters[k].unit.x, fight.monsters[k].unit.y, fight.monsters[k].unit.room_stamp);
+                add({ Kind::monster, nullptr, nullptr, k }, fight.monsters[k].unit.x, fight.monsters[k].unit.y, 2 * fight.monsters[k].unit.room_stamp);
         for (std::size_t k = 0; k < level->npcs.size(); ++k)
             if (int(k) != npc_index && level->npcs[k].object_id == d2d::rules::object_ids::kExplodingBarrel)
-                add({ Kind::other_barrel, nullptr, nullptr, k }, level->npcs[k].x, level->npcs[k].y, 0);
+                add({ Kind::other_barrel, nullptr, nullptr, k }, level->npcs[k].x, level->npcs[k].y, level->npcs[k].group ? group_key : 0);
         const std::vector<int> one_room{ 0 };
         for (const int listed_at : d2d::rules::room_order(order, one_room)) {
             const auto& entry = listed[std::size_t(listed_at)];
@@ -1056,21 +1102,22 @@ auto World::trap_think(int trap, float x, float y, int alvl, std::uint32_t now_m
 // FUN_005dfee0: the marker (FUN_0065a620: object class 0x182 in the orb's room; the level's
 // one, its preset unit), then a missile 0x170 (orbmist) at its spot from the orb, flags 0x420,
 // level 1 (FUN_0059fa30). It ends as it reaches the marker (hit 35 there); drawn only.
-auto World::orb_mist(const Monster& orb, std::uint32_t now_ms) -> void {
+auto World::orb_mist(const Monster& orb, std::uint32_t now_ms) -> std::uint32_t {
         constexpr int kMarker = 0x182;
         const auto marker = std::ranges::find_if(level->units, [](const d2d::drlg::Unit& unit) { return unit.type == d2d::rules::unit_type::kObject && unit.id == kMarker; });
         const auto mist = game_data->missiles.find("orbmist");
-        if (marker == level->units.end() || mist == game_data->missiles.end()) return;
+        if (marker == level->units.end() || mist == game_data->missiles.end()) return now_ms;
         const float to_x = (float(marker->x) + 0.5f) / 5, to_y = (float(marker->y) + 0.5f) / 5;
         const float dx = to_x - orb.unit.x, dy = to_y - orb.unit.y;
         const std::size_t had = fight.missiles.size();
         andariel_missile(*game_data, orb, "orbmist", dx, dy, now_ms, fight.missiles, 1);
-        if (fight.missiles.size() == had) return;
+        if (fight.missiles.size() == had) return now_ms;
         auto& sent = fight.missiles.back();
         sent.visual_only = true;
         const float speed = missile_speed(mist->second, 1);
         if (speed > 0) sent.dies = std::min(sent.dies, now_ms + std::uint32_t(std::hypot(dx, dy) / speed * 1000.f));
         d2d::log::info("Khalim's Will: the orb's mist to the stairs");
+        return sent.dies;
     }
 
 }  // namespace d2d::game

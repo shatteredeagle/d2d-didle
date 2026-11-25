@@ -3,32 +3,32 @@
 // this directory.
 #include "session.hpp"
 
-#include "audio.hpp"
-#include "belt_popup.hpp"
+#include "audio/audio.hpp"
 #include "common.hpp"
-#include "controls.hpp"
-#include "cursor.hpp"
-#include "gamepad.hpp"
-#include "gamepad_map.hpp"
-#include "hand_hold.hpp"
-#include "hold_confirm.hpp"
-#include "identify_prompt.hpp"
-#include "ingame.hpp"
+#include "frontend/roster.hpp"
+#include "input/gamepad.hpp"
+#include "input/gamepad_map.hpp"
+#include "input/hand_hold.hpp"
+#include "input/hold_confirm.hpp"
+#include "input/keyconfig.hpp"
+#include "input/pad_hold.hpp"
+#include "input/touch/input.hpp"
 #include "internal.hpp"
-#include "item_use.hpp"
-#include "keyconfig.hpp"
+#include "items/cursor.hpp"
+#include "items/identify_prompt.hpp"
+#include "items/item_use.hpp"
 #include "load.hpp"
-#include "pad_hold.hpp"
-#include "panels.hpp"
-#include "party.hpp"
+#include "panels/belt_popup.hpp"
+#include "panels/controls.hpp"
+#include "panels/panels.hpp"
+#include "panels/party.hpp"
+#include "panels/store.hpp"
 #include "platform.hpp"
-#include "roster.hpp"
+#include "render/ingame.hpp"
 #include "scene.hpp"
 #include "skills/pad.hpp"
 #include "skills/tree.hpp"
 #include "skills/tree_close.hpp"
-#include "store.hpp"
-#include "touch/input.hpp"
 #include "ui.hpp"
 
 #include <ai/units.hpp>
@@ -38,14 +38,18 @@
 #include <d2s_items.hpp>
 #include <gamedata.hpp>
 #include <inventory.hpp>
+#include <item_gen.hpp>
 #include <item_text.hpp>
+#include <level.hpp>
 #include <level_ids.hpp>
 #include <log.hpp>
 #include <monsters.hpp>
 #include <object_sounds.hpp>
 #include <rules.hpp>
 #include <search_enemy.hpp>
+#include <search_walk.hpp>
 #include <skills.hpp>
+#include <wear.hpp>
 
 #include <algorithm>
 #include <array>
@@ -88,12 +92,15 @@ auto ClientSession::input(const Mouse& mouse, bool over_ui) const -> std::vector
         // The skill's own search may name one first (FUN_004621d0 -> FUN_00467880): SearchEnemyNear
         // on any click, and it alone (near_pick); else with no unit there and shift (stand still)
         // held SearchEnemyXY (shift_pick), then SearchOpenXY. The command says shift was held.
-        // None of them runs unless the skill can go now (FUN_004d9fc0 0: View::hand_status).
-        const auto use_hand = [&](bool left, int unit) {
+        // None of them runs unless the skill can go now (FUN_004d9fc0 0: View::hand_status), nor on a
+        // held frame of the left hand without shift while the player walks (FUN_00467880's first
+        // gate: flags 8 and 1, FUN_00622d00; rules::skill_search_goes).
+        const auto use_hand = [&](bool left, int unit, bool held_frame = false) {
             const int skill = left ? skillbar.left : skillbar.right;
             const bool stand = function_held(keys::kStandStill);
             float at_x = world_x, at_y = world_y;
-            if (view.hand_status[left ? 0 : 1] == 0 && !near_pick(skill, unit, at_x, at_y)) {
+            const std::uint32_t flags = (held_frame ? d2d::rules::kClickHeld : d2d::rules::kClickPress) | (left ? d2d::rules::kClickLeft : 0) | (stand ? d2d::rules::kClickShift : 0);
+            if (d2d::rules::skill_search_goes(flags, view.player.walking) && view.hand_status[left ? 0 : 1] == 0 && !near_pick(skill, unit, at_x, at_y)) {
                 if (unit < 0 && stand) unit = shift_pick(skill);
                 if (const auto spot = open_spot(skill, unit, world_x, world_y)) {   // off a wall, at the ground
                     std::tie(at_x, at_y) = *spot;
@@ -106,8 +113,8 @@ auto ClientSession::input(const Mouse& mouse, bool over_ui) const -> std::vector
         const auto hold_hand = [&](bool left) {
             const int target = view.monster(click_target);
             switch (hand_hold::held(left, target >= 0 && view.monsters[std::size_t(target)].alive(), function_held(keys::kStandStill))) {
-                case hand_hold::Held::kLatched: use_hand(left, click_target); return true;
-                case hand_hold::Held::kSkill: use_hand(left, -1); return true;
+                case hand_hold::Held::kLatched: use_hand(left, click_target, true); return true;
+                case hand_hold::Held::kSkill: use_hand(left, -1, true); return true;
                 case hand_hold::Held::kWalk:  return false;
             }
             return false;
@@ -165,22 +172,34 @@ auto ClientSession::input(const Mouse& mouse, bool over_ui) const -> std::vector
 // own target search"). A spot counts with a unit's own collision bit on it (0x180: a player's or
 // a live monster's plus, a SizeX 3 monster's 3 x 3). The monster's id, or -1.
 // Only at skill status 0 (FUN_004d9fc0, View::hand_status: use_hand).
-// ponytail: a walking player faces its path's target there (FUN_006238c0), the units go in the
-// near rooms' list order (FUN_00641cb0), pets aren't among the units (view.monsters), and the
-// press flag 2 that also asks for the search isn't made.
+// The facing is FUN_006238c0's (rules::search_facing), the units go in the near rooms' list order
+// (FUN_00641cb0, rules::search_enemy_xy_walk: each room's units by their room stamp).
+// ponytail: a standing player's facing is its path's +0x65 here, but game.exe takes the way to
+// the path's target (+0x10, SP1) whenever it isn't on it, which the View doesn't carry (a walking
+// player's is its goal_x, SP3); pets aren't among the units (view.monsters); the stamps are the
+// ones the last Fight::restamp left; and the press flag 2 that also asks for the search isn't made.
 auto ClientSession::shift_pick(int skill) const -> int {
         const auto* info = scene ? scene->skills.get(skill) : nullptr;
         if (!info || !info->search_enemy_xy) return -1;
         const auto subtile = [](d2d::game::Fine fine) { return int(fine.raw >> 16); };
+        const auto cell_subtile = [](float cells) { return int(std::floor(cells * 5)); };
         const int level_id = level ? level->id : 0;
         std::vector<d2d::rules::SearchUnit> units;
+        std::vector<d2d::rules::RoomUnit> listed;
         units.reserve(view.monsters.size());
+        listed.reserve(view.monsters.size());
         for (const auto& monster : view.monsters) {
             const bool known = monster.type >= 0 && std::size_t(monster.type) < scene->monsters.types.size();
             const bool shift_sel = known && scene->monsters.types[std::size_t(monster.type)].shift_sel;
             units.push_back({ subtile(monster.unit.x), subtile(monster.unit.y), monster.unit.shape.size, 1, monster.alive() ? 1 : 0, monster.targetable(), shift_sel,
                               !monster.ally_not_interact(*scene, level_id) });
+            listed.push_back({ level ? d2d::game::room_of(*level, monster.unit.x, monster.unit.y) : -1, true, monster.unit.room_stamp });
         }
+        // FUN_00641cb0 walks the near list of the player's room, each room's units by their place in its list.
+        std::vector<int> rooms;
+        if (level)
+            for (const auto& [room_level, room] : d2d::game::near_rooms(*scene, *level, view.player.x, view.player.y))
+                if (room_level == level) rooms.push_back(room);
         const auto stamped = [&subtile](const UnitState& unit, int spot_x, int spot_y) {
             if (!unit.shape.stamps()) return false;
             const int across = std::abs(spot_x - subtile(unit.x)), down = std::abs(spot_y - subtile(unit.y));
@@ -191,14 +210,16 @@ auto ClientSession::shift_pick(int skill) const -> int {
                 || std::ranges::any_of(view.others, [&](const auto& other) { return !other.ghost && stamped(other.unit, spot_x, spot_y); })
                 || std::ranges::any_of(view.monsters, [&](const auto& monster) { return monster.alive() && stamped(monster.unit, spot_x, spot_y); });
         };
-        // The facing in 64 (path +0x65, FUN_00648810); one drawn apart from it is the 16 way's.
+        // The facing in 64 (path +0x65, FUN_00648810); one drawn apart from it is the 16 way's. A walking
+        // player takes the way to its path's target instead (FUN_006238c0), its goal here.
         const auto& self = view.player;
         int facing = self.facing.goal;
         if (d2d::game::missile_direction(self.facing.now, 16) != self.dir) {
             const auto sector = std::ranges::find(d2d::game::kDir16FromSector, self.dir) - std::begin(d2d::game::kDir16FromSector);
             facing = int(sector * 4) & 0x3f;
         }
-        const int pick = d2d::rules::search_enemy_xy(facing, subtile(self.x), subtile(self.y), info->targetable_only, units, unit_bits);
+        if (self.walking) facing = d2d::rules::search_facing(subtile(self.x), subtile(self.y), cell_subtile(self.goal_x), cell_subtile(self.goal_y), facing);
+        const int pick = d2d::rules::search_enemy_xy_walk(facing, subtile(self.x), subtile(self.y), info->targetable_only, units, listed, rooms, unit_bits);
         return pick < 0 ? -1 : view.monsters[std::size_t(pick)].id;
     }
 
@@ -208,12 +229,14 @@ auto ClientSession::shift_pick(int skill) const -> int {
 // the target monster's subtile when there is one: a live monster, or with a TargetCorpse skill a
 // corpse in DD; Iron Golem a ground item of a metal base (Items bitfield1 & 2), at any distance.
 // None leaves the target and the click as they were. The spot goes to the pick's subtile centre.
-// ponytail: FUN_00467880 doesn't search on a held frame of
-// a walking player (FUN_00622d00); the units go in view order, not the near rooms' list order
-// (FUN_0065ac70), so equals tie apart; other players aren't among them (two players without the
-// hostility flag fail FUN_00466870's FUN_00465c60); a corpse's hit test is usable_corpse (the
-// target kind callbacks at 0x711f34, FUN_00464310, aren't traced per skill); Iron Golem's item goes
-// as its spot, and the World takes the one there (Fight::golem_item_at), not by its id.
+// The units go in the near rooms' list order (FUN_0065ac70, rules::search_enemy_near_walk: each
+// room's units by their room stamp), so equals tie apart as game.exe's do.
+// ponytail: other players aren't among them (two players without the hostility flag fail
+// FUN_00466870's FUN_00465c60); the ground items' places in their room's list aren't kept (they go
+// in view order within a room: only Iron Golem's search sees them); the stamps are the ones the
+// last Fight::restamp left; a corpse's hit test is usable_corpse (the target kind callbacks at
+// 0x711f34, FUN_00464310, aren't traced per skill); Iron Golem's item goes as its spot, and the
+// World takes the one there (Fight::golem_item_at), not by its id.
 auto ClientSession::near_pick(int skill, int& unit, float& at_x, float& at_y) const -> bool {
         constexpr int kIronGolemSkill = 0x5a;   // FUN_00467490's FUN_00643ce0 == 0x5a
         const auto* info = scene ? scene->skills.get(skill) : nullptr;
@@ -223,22 +246,33 @@ auto ClientSession::near_pick(int skill, int& unit, float& at_x, float& at_y) co
         const int level_id = level ? level->id : 0;
         const bool iron_golem = skill == kIronGolemSkill;
         std::vector<d2d::rules::NearUnit> units;
+        std::vector<d2d::rules::RoomUnit> listed;
         units.reserve(view.monsters.size() + (iron_golem ? view.ground.size() : 0));
+        listed.reserve(units.capacity());
         for (const auto& monster : view.monsters) {
             const bool alive = monster.alive();
             const int mode = alive ? 1 : monster.mode == "DD" ? 0xc : 0;
             const bool hit = !monster.ally_not_interact(*scene, level_id) && (alive ? monster.targetable() : info->target_corpse && monster.usable_corpse());
             units.push_back({ 1, subtile(monster.unit.x), subtile(monster.unit.y), mode, false, hit, false });
+            listed.push_back({ level ? d2d::game::room_of(*level, monster.unit.x, monster.unit.y) : -1, true, monster.unit.room_stamp });
         }
         if (iron_golem)
-            for (const auto& ground : view.ground) {
+            for (std::size_t item = 0; item < view.ground.size(); ++item) {
+                const auto& ground = view.ground[item];
                 const auto base = scene->rules.item_base.find(ground.item.code);
                 const bool metal = base != scene->rules.item_base.end() && (base->second.bitfield1 & 2) != 0;
                 units.push_back({ 4, cell_subtile(ground.x), cell_subtile(ground.y), 0, false, true, metal });
+                // An item's place in its room's list isn't kept: view order, the first the newest.
+                listed.push_back({ level ? d2d::game::room_of(*level, ground.x, ground.y) : -1, true, std::uint32_t(view.ground.size() - item) });
             }
+        // FUN_0065ac70 walks the near list of the local player's room.
+        std::vector<int> rooms;
+        if (level)
+            for (const auto& [room_level, room] : d2d::game::near_rooms(*scene, *level, view.player.x, view.player.y))
+                if (room_level == level) rooms.push_back(room);
         int spot_x = cell_subtile(at_x), spot_y = cell_subtile(at_y);
-        const int pick = d2d::rules::search_enemy_near(info->target_corpse, iron_golem, d2d::rules::level_ids::is_town(level_id), -1, view.monster(unit),
-                                                       spot_x, spot_y, units);
+        const int pick = d2d::rules::search_enemy_near_walk(info->target_corpse, iron_golem, d2d::rules::level_ids::is_town(level_id), -1, view.monster(unit),
+                                                            spot_x, spot_y, units, listed, rooms);
         if (pick < 0) return true;
         const auto& found = units[std::size_t(pick)];
         unit = std::size_t(pick) < view.monsters.size() ? view.monsters[std::size_t(pick)].id : -1;
@@ -251,9 +285,8 @@ auto ClientSession::near_pick(int skill, int& unit, float& at_x, float& at_y) co
 // client moves it to the nearest subtile without bit 1 within 7 and drops the target for the
 // ground (FUN_00467880 -> FUN_004677b0, game::search_open_xy; cursor-units.md "The skill's own
 // target search"). From the target monster's subtile, else the click's. The spot's centre, or none.
-// ponytail: FUN_00467880 doesn't search on a held frame
-// of a walking player (flags 8 and 1 without shift, FUN_00622d00); a dead target becomes the
-// ground first unless the skill is TargetCorpse (FUN_00466de0).
+// A dead target becoming the ground first (FUN_00467880, FUN_00466de0) can't happen here: the
+// client only passes a live monster (hover, or a held frame's latched one while it lives).
 auto ClientSession::open_spot(int skill, int unit, float click_x, float click_y) const -> std::optional<std::pair<float, float>> {
         const auto* info = scene ? scene->skills.get(skill) : nullptr;
         if (!info || !info->search_open_xy || !level) return std::nullopt;

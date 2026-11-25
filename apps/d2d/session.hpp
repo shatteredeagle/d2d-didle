@@ -4,42 +4,45 @@
 // store, merc, ...) and one frame of play — input, movement, NPCs, then the render.
 #pragma once
 
-#include "audio.hpp"
-#include "automap_reveal.hpp"
-#include "belt_popup.hpp"
+#include "audio/audio.hpp"
 #include "common.hpp"
-#include "controls.hpp"
-#include "gamemenu.hpp"
-#include "gamepad_map.hpp"
-#include "help.hpp"
-#include "hireling.hpp"
-#include "hold_confirm.hpp"
-#include "item_use.hpp"
+#include "frontend/roster.hpp"
+#include "input/gamepad_map.hpp"
+#include "input/hold_confirm.hpp"
+#include "input/pad_hold.hpp"
+#include "input/teleport_aim.hpp"
+#include "input/touch/gestures.hpp"
+#include "input/touch/input.hpp"
+#include "items/item_use.hpp"
+#include "items/use_item.hpp"
 #include "netgame.hpp"
-#include "pad_hold.hpp"
-#include "panels.hpp"
-#include "party.hpp"
+#include "panels/automap_reveal.hpp"
+#include "panels/belt_popup.hpp"
+#include "panels/controls.hpp"
+#include "panels/gamemenu.hpp"
+#include "panels/help.hpp"
+#include "panels/hireling.hpp"
+#include "panels/panels.hpp"
+#include "panels/party.hpp"
+#include "panels/scroll.hpp"
+#include "panels/store.hpp"
 #include "platform.hpp"
-#include "roster.hpp"
+#include "render/tile_blit.hpp"
+#include "render/unit_slide.hpp"
+#include "render/world_view.hpp"
 #include "scene.hpp"
-#include "scroll.hpp"
 #include "skills/bar.hpp"
 #include "skills/pad.hpp"
-#include "store.hpp"
-#include "teleport_aim.hpp"
-#include "tile_blit.hpp"
-#include "touch/gestures.hpp"
-#include "touch/input.hpp"
 #include "ui.hpp"
-#include "unit_slide.hpp"
-#include "use_item.hpp"
-#include "world_view.hpp"
 
 #include <ambient_dip.hpp>
 #include <client_sparks.hpp>
+#include <critters.hpp>
 #include <d2s_items.hpp>
+#include <hire.hpp>
 #include <lan.hpp>
 #include <light.hpp>
+#include <npc_alert.hpp>
 #include <overlays.hpp>
 #include <panel_view.hpp>
 #include <quests.hpp>
@@ -47,6 +50,7 @@
 #include <shake.hpp>
 #include <shrines.hpp>
 #include <skills.hpp>
+#include <vendor.hpp>
 #include <weather.hpp>
 
 #include <algorithm>
@@ -227,6 +231,13 @@ struct ClientSession {
     ViewEncoder view_enc;                  // the host's memory of what this client was sent
     std::unique_ptr<NetGame> net_game;     // --join: a game on a game.exe host (its other players and monsters)
     std::unordered_map<std::uint32_t, Monster> net_monsters;
+    struct HostMissile {
+        d2d::game::Missile missile;
+        std::optional<std::uint64_t> target;
+        std::uint32_t stepped = 0;
+    };
+    std::vector<HostMissile> net_missiles;
+    const d2d::game::Level* net_missile_level = nullptr;
     struct ShownMode { int mode = -1; std::uint32_t skill_ms = 0, since = 0; };   // since: world ms
     std::unordered_map<std::uint32_t, ShownMode> net_other_modes;   // another player's mode, by unit id   // the host's monsters as d2d draws them, by unit id
     int net_attack = -1, net_attack_skill = 0;               // the host monster being attacked, with what
@@ -292,7 +303,7 @@ struct ClientSession {
     std::unordered_map<std::uint32_t, Loot::GroundItem> net_ground;   // the host's ground items as drawn, labels made once
     int talking_sent = -1;                 // the NPC last reported as talked to (cmd::Chat)
     std::uint32_t net_chat_npc = 0;   // a joined game: the host NPC our talk is open with (0x2f sent, 0x30 due), 0 none
-    std::unordered_map<std::uint32_t, std::uint32_t> net_alert_ms;   // a joined game: when the host last ballooned each NPC (0x8a), by its id
+    d2d::rules::NpcAlertBoard net_alerts;   // a joined game: the NPCs the host ballooned (0x8a) and when, until a talk opens
     NetGame::NpcQuest net_early_quest;    // the host's quest lines that came before d2d's menu opened
     std::uint32_t net_early_ms = 0;   // when net_early_quest came (world ms)
     bool press_on_ui = false;              // the held left button was pressed on the UI
@@ -744,6 +755,8 @@ struct ClientSession {
     // A fresh game for the character: the Blood Moor's monsters at its
     // difficulty, no loot about.
     void net_overlay();                   // the joined host's units into `view`
+    void net_launch_missile(const NetGame::Unit& caster, const std::string& name, int skill_level, std::uint32_t born);
+    void net_step_missiles();
     void net_quests(std::uint32_t frame_ms);                    // ... and its NPCs' quest lines and balloons
     void take_npc_quest(int npc, std::vector<d2d::rules::QuestMsg> lines, std::uint32_t frame_ms);   // an NPC's quest lines: a greeting plays, the rest under Talk
     void new_game();
@@ -772,7 +785,7 @@ struct ClientSession {
     [[nodiscard]] LevelButtons level_buttons_now() const;
     // The quest log's inputs: this difficulty's flags, what the server told.
     [[nodiscard]] const d2d::rules::QuestBits& quest_bits() const;
-    [[nodiscard]] QuestState quest_state() const { return { view.quest_log, view.game_quests, view.den_left, net_game != nullptr }; }
+    [[nodiscard]] QuestState quest_state() const { return { view.quest_log, view.game_quests, view.den_left, view.arreat_left, net_game != nullptr }; }
     int view_act() const;
     void toggle_quest_log();               // Q and the mini-panel (FUN_004a3fe0)
     void toggle_inventory();               // I, C, T and the mini-panel (FUN_00455f20 via FUN_00453910)
@@ -861,10 +874,12 @@ struct ClientSession {
         int wait = 0, after = 0;                   // frames to its next think; to wait once its walk is done
         std::uint32_t mode_ms = 0;
         d2d::rules::Rng seed;                      // its unit seed (+0x20)
+        std::vector<std::pair<int, int>> path;     // the subtiles its walk takes, the next first (FUN_00649970)
     };
     std::vector<Critter> critters;
     int critters_level = -1;
     std::vector<bool> critter_rooms;               // by Level::rooms index: its critters made
+    d2d::rules::ClientRooms client_rooms;          // the critter level's room lists (FUN_0046c570)
     void critter_tick(std::uint32_t frame_ms);
     // NPC `npc`'s menu, placed by its feet on screen as render_world
     // projects them.

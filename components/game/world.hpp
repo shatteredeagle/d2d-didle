@@ -22,6 +22,7 @@
 #include <d2s.hpp>
 #include <d2s_items.hpp>
 #include <drops.hpp>
+#include <hire.hpp>
 #include <level_ids.hpp>
 #include <light.hpp>
 #include <monsters.hpp>
@@ -35,6 +36,7 @@
 #include <rules.hpp>
 #include <sequences.hpp>
 #include <shake.hpp>
+#include <vendor.hpp>
 
 #include <algorithm>
 #include <array>
@@ -221,6 +223,7 @@ struct View {
     d2d::rules::QuestLogStates quest_log{};      // log states as the server sends them, by quest (FUN_00544190)
     d2d::rules::QuestGameFlags game_quests{};    // the game's quest flags (FUN_00544720): 13 done in this game, 15 closed at the first join
     int den_left = 0;                            // the Den's monsters left (the quest log)
+    int arreat_left = 0;                         // Rescue on Mount Arreat's soldiers left (the quest log)
     // The player's own character (what only its owner is told): header,
     // stats, items with their unit ids, the item in hand; the open store's
     // stock and the hire list.
@@ -279,6 +282,10 @@ struct World {
         std::uint32_t voice_until = 0;         // when the class's last line ends (its start + its WAV's length)
         std::uint32_t swung_at = 0;            // when the player's last swing sound began (unit +0x7c, FUN_004cb6a0), 0 none
         std::array<int, 3> talking{ -1, -1, -1 };   // NPCs the client has a menu, speech or store open with (they stand)
+        // When the player last declared hostility (player data +0x160, FUN_0055b720); a waypoint
+        // refuses for 10 s after (FUN_0054c5d0). Unset: never, as in single player.
+        std::optional<std::uint32_t> hostile_at;
+        void declare_hostile(std::uint32_t now_ms) { hostile_at = now_ms; }   // FUN_0055b720's store
         // Talk records (by hc_idx) whose menu greeting has played since the
         // player was last out of town: FUN_004b66b0 clears the record's +0x15
         // as it greets, FUN_004b3e10 sets all again as the player leaves town.
@@ -337,7 +344,7 @@ struct World {
         const auto visit = [&](Player& player) {
             const Level* theirs = split_levels && player.on_level ? player.on_level : level;
             act_as(player);
-            each(player, theirs ? d2d::rules::level_ids::act_of(theirs->id) : 0);
+            each(player, level_act(theirs));
         };
         for (auto& player : players) visit(*player);
         for (Player* player : elsewhere) visit(*player);
@@ -460,6 +467,9 @@ struct World {
     void fissure_frame(std::uint32_t now_ms);
     struct Door { int mode = 0; std::uint32_t when = 0; };
     std::map<std::pair<const Level*, int>, Door> doors;   // doors used: their mode (0..7), when it changed
+    // The orb's mist lands on the Durance's stairs then (hit 35, FUN_005abee0): they go to mode 1.
+    struct StairsDue { const Level* level = nullptr; std::uint32_t at_ms = 0; };
+    StairsDue durance_stairs_due;
     struct Fire { const Level* level; const Npc* npc; float x, y; std::uint32_t born = 0, gone = 0; };
     std::vector<Fire> fires;               // chest traps 5 / 7 left these burning; the afterglow till `gone`
     bool afterglow_made = false;           // a3q7's record +0xc: the Dark Wanderer's afterglow, once a game
@@ -514,7 +524,7 @@ struct World {
     std::vector<d2d::rules::HireEntry>& hire_list(int list_act);
     [[nodiscard]] std::vector<d2d::rules::MercOffer> hire_offers(int list_act) const;
     // The player's act (0-based): the act of the level they're on.
-    [[nodiscard]] int act() const { return level ? d2d::rules::level_ids::act_of(level->id) : 0; }
+    [[nodiscard]] int act() const { return level_act(level); }
     d2d::rules::QuestClock quest_clock;    // the quest timers' clock: a step every 20 frames (FUN_0052d870)
     d2d::rules::DenQuest den;              // this game's Den of Evil
     d2d::rules::AndyQuest andy;            // and Sisters to the Slaughter
@@ -677,6 +687,7 @@ struct World {
     void act4_kill(const Fight::Kill& kill, std::uint32_t now_ms);
     void act5_kill(const Fight::Kill& kill, std::uint32_t now_ms);
     // A World tick, after the kills.
+    void act1_update();
     void act2_update();
     void act3_update(std::uint32_t now_ms);
     void act4_update(std::uint32_t now_ms);
@@ -738,6 +749,8 @@ struct World {
     void operate_door(int npc_index, std::uint32_t now_ms);
     // A door to `mode` (0 shut, 1 opening, 2 open...): its footprint and sound.
     void set_door_mode(int npc_index, int mode, std::uint32_t now_ms);
+    // A barricade door died: the blocker object on its spot opens (mode 2), its footprint out.
+    void barricade_broken(const Fight::Kill& kill, std::uint32_t now_ms);
     // This level's slime doors OP long enough go ON.
     void slime_doors_on(std::uint32_t now_ms);
     // The doors used here back to their mode's footprint (rooms laid again shut them).
@@ -821,37 +834,18 @@ struct World {
     // leads to and stands at that level's warp back, at its ExitWalk.
     void use_warp();
     // Through `warp` now (FUN_005550b0): to the level it leads to, at that level's warp back and its ExitWalk.
-    void travel_warp(const Level::Warp& warp);
+    void travel_warp(const LevelWarp& warp);
     // A click at (x, y) cells is on the warp (FUN_00466870 case 5 ->
     // FUN_00463ee0): its world pixel within LvlWarp's Select box from the
     // tile unit's subtile ((x - y) * 16, (x + y) * 8, FUN_00643260), edges in.
-    [[nodiscard]] static bool warp_clicked(const Level::Warp& warp, float x, float y) {
-        const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
-        // game.exe compares whole pixels (FUN_00463ee0: signed integer compares); the cells here are floats, so the
-        // pixel is rounded to the nearest whole one. A box of 0 x 0 (LvlWarp rows 19, 50, 60, 61, 64, 79, 80: Kurast to
-        // the Ruined Temple among them) is that one pixel and no subtile centre ever lands on it (warp_click_point).
-        const int pixel_x = int(std::lround((x - y) * 80 - float((unit_x - unit_y) * 16))), pixel_y = int(std::lround((x + y) * 40 - float((unit_x + unit_y) * 8)));
-        const auto [select_x, select_y, select_dx, select_dy] = warp.select;
-        return pixel_x >= select_x && pixel_x <= select_x + select_dx && pixel_y >= select_y && pixel_y <= select_y + select_dy;
-    }
+    [[nodiscard]] static bool warp_clicked(const LevelWarp& warp, float x, float y);
     // A cell point that warp_clicked accepts at the middle of the Select box (for a 0 x 0 box: on its one pixel):
     // `cmd move x y` there walks to the warp and takes it. Solved from warp_clicked's transform; nullopt when it
-    // does not land (never for LvlWarp's rows).
-    [[nodiscard]] static std::optional<std::pair<float, float>> warp_click_point(const Level::Warp& warp) {
-        const int unit_x = int(std::floor(warp.unit_x * 5)), unit_y = int(std::floor(warp.unit_y * 5));
-        const auto [select_x, select_y, select_dx, select_dy] = warp.select;
-        const float diff = (float(select_x) + float(select_dx) / 2 + float((unit_x - unit_y) * 16)) / 80;
-        const float sum = (float(select_y) + float(select_dy) / 2 + float((unit_x + unit_y) * 8)) / 40;
-        const float x = (sum + diff) / 2, y = (sum - diff) / 2;
-        if (warp_clicked(warp, x, y)) return std::pair{ x, y };
-        return std::nullopt;
-    }
+    // does not land (never for LvlWarp's rows). Lab verb support (defined in world/travel.cpp).
+    [[nodiscard]] static std::optional<std::pair<float, float>> warp_click_point(const LevelWarp& warp);
     // Within reach of the warp's tile unit: rules::unit_distance (the
     // player's size 2, a warp unit's 0) under rules::kWarpReach (FUN_00641530).
-    [[nodiscard]] static bool warp_close(const Level::Warp& warp, float x, float y) {
-        const auto subtile = [](float cells) { return int(std::floor(cells * 5)); };
-        return d2d::rules::unit_distance(subtile(x) - subtile(warp.unit_x), subtile(y) - subtile(warp.unit_y), 2, 0) < d2d::rules::kWarpReach;
-    }
+    [[nodiscard]] static bool warp_close(const LevelWarp& warp, float x, float y);
     bool host_warps = false;   // a joined game: the host takes warps; d2d follows its 0x15 there
 
     // Into level `to` near (ax, ay): everything with the player (merc, pets)
@@ -863,11 +857,7 @@ struct World {
     // when free, else the least |dx| + |dy| in the first ring that has one, rings 1 to 49.
     // Level::nearest_free scans each ring in another order and goes out to ring 199, so it lands
     // on another subtile. No spot: nullopt, the warp is not taken (FUN_00554ea0 returns 0).
-    [[nodiscard]] static std::optional<std::pair<float, float>> warp_arrival(const Level& level, float unit_x, float unit_y) {
-        const auto spot = level.warp_spot(int(std::floor(unit_x * 5)), int(std::floor(unit_y * 5)));
-        if (!spot) return std::nullopt;
-        return std::pair{ (float(spot->first) + 0.5f) / 5, (float(spot->second) + 0.5f) / 5 };
-    }
+    [[nodiscard]] static std::optional<std::pair<float, float>> warp_arrival(const Level& level, float unit_x, float unit_y);
     std::vector<d2d::rules::QuestMsg> quest_talk(int hc_idx, bool fresh = true);   // every quest's messages from that NPC (fresh: rolls the guard's line)
     void andariel_died(const Fight::Kill& kill, std::uint32_t now_ms);
     void mephisto_died(const Fight::Kill& kill, std::uint32_t now_ms);
@@ -924,8 +914,11 @@ struct World {
     void take_carried(std::string_view code);
     void open_act(int act);                                    // FUN_00538680: the save's progression
     void class_cue(std::string_view line, std::uint32_t at_ms);   // the class's voice: <class>_<line>
-    void orb_mist(const Monster& orb, std::uint32_t now_ms);      // the compelling orb's break: its mist to object 386 (FUN_005dfee0)
-    void place_camp_cain();                                        // camp Cain made by his start object (FUN_00592960)
+    // The compelling orb's break: its mist to object 386 (FUN_005dfee0); when it lands, now_ms without one.
+    std::uint32_t orb_mist(const Monster& orb, std::uint32_t now_ms);
+    bool place_camp_cain();                                        // camp Cain made by his start object (FUN_00592960); false: no spot
+    bool camp_cain_placed = false;                                 // placed since the town's NPC states were last current
+    void camp_cain_state();                                        // those states take his new spot once they're current
     void music_cue(std::string_view sound);                       // one-shot quest music
     void music_cue_near(std::string_view sound, float x, float y);   // to each player whose room or one next to it holds (x, y)
     void give_item(std::string_view code, std::uint32_t now_ms, int ilvl = 1, int quality = 2);

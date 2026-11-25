@@ -92,6 +92,25 @@ FUN_006637f0 on {entry seed, 666}): the row pick, then the level roll —
 no other draw; the name is the entry's. The window's list box
 (FUN_004bf8f0) shows seven of them and scrolls.
 
+**How a hire names its offer** (read from the decompile, no oracle):
+C->S 0x36 (size 9, `FUN_0054bbd0`) carries the NPC's unit id (u32 +1) and the
+offer as a u16 (+5), both handed to `FUN_00577fe0`, which looks the NPC up
+(`FUN_00552f60`) and, when it is the player's talking NPC (`FUN_00554d00`),
+runs `FUN_005770e0`. That one takes the u16 as the entry's name id: it must
+lie in NameFirst..NameLast (`d2d_rules_hire_names`), the record is
+`(id - NameFirst) * 0x10` into the list, and the record's own first u16 must
+equal it, its hired word (+8) clear, else a refusal (lines 0x685, 0x693,
+0x69a). Offers are not numbered 0..9: they are the entries whose offered word
+(+0xc) is set. d2d: `cmd::Hire::offer` is the index among the offered,
+unhired entries (`for_hire`), while `HireEntry::name` (hire.hpp) is the
+entry's name id the packet carries, so the command could carry it. Buying names its item the same
+way (store.md): C->S 0x32 (size 0x11, `FUN_0054bac0`) has the NPC (u32 +1),
+the item's unit id (u32 +5), a dword at +9 (bit 31 the multibuy fill, the
+rest split into a u16 high and low word, `FUN_00577f30` ->
+`FUN_00577830`) and the cost (u32 +0xd); the server finds the item by id
+(`FUN_00552f60`). d2d's `cmd::Buy::stock` is an index into the store tab;
+`apps/d2d/session/net.cpp` already maps it to `item.id` for a host.
+
 **The window** (`FUN_004b7eb0` with ECX (W − 490) / 2, EDX H / 2 − 0xc3,
 width 0x1ea, height 0x15e, +0x58 0): with +0x58 0, `FUN_004b85f0` centres
 each line (`FUN_004b83a0`) and lays out nothing, so the window stays
@@ -153,8 +172,20 @@ and the defaults.
   `FUN_004b79d0` and 0x1b to `FUN_004b76d0`. Key-downs have their own
   rows (type 3): 0x26 `FUN_004b7870`, 0x28 `FUN_004b78f0`, 0x27
   `FUN_004b7770`, 0x25 `FUN_004b77f0`, 0xd `FUN_004b79d0`, 0x1b
-  `FUN_004b76d0`. So the box never sees a key-down. Not traced: whether
-  this table's WM_CHAR row runs before the chat box's when both are up.
+  `FUN_004b76d0`. So the box never sees a key-down. The chat box's own
+  WM_CHAR handler (`FUN_0047ca70`, chat-commands.md) is registered in the
+  same Storm table (tag 0x534d5347, code 0x102) when UI 5 turns on
+  (`FUN_00455720` case 5 -> `FUN_0047b090`). Storm's dispatch
+  (`FUN_00420b00` -> `FUN_00426f90`) runs every handler of the code, newest
+  registered first, whether an earlier one set the message's handled word
+  (+0x18) or not; the only level pushes (`FUN_00426370`) are at start-up
+  (`FUN_00451f10`). So with the chat box open over a hire list both take
+  Enter: the list hires its row (`rules::enter_takers`) and the chat sends
+  its line. Opening the hire panel (`FUN_00455f20` case 0x18) doesn't shut UI
+  5. Oracle: `tools/emu/storm_char_dispatch.py` (registers the two handlers
+  with `FUN_00426420` in both orders and dispatches with `FUN_00426f90`).
+  Not traced: `FUN_004b7a90` and `FUN_0047ca70` run whole on one message
+  (hooked), and what the list's key-down rows do with the chat open.
 
 - The scroll bar (`FUN_004bee90`, `UI\menu	extslid`, `FUN_004be020`;
   each cel by its bottom-left through `FUN_004f6480`): the up arrow (frame
@@ -398,7 +429,7 @@ it counts durability `!=` max and restocks only a throwable stack
 (`FUN_0062e5d0`).
 
 d2d: `rules::shop_click`, `rules::shop_kind`, `rules::repair_gate` /
-`repair_click_gate` (components/rules/shop_action.hpp). The town update asks
+`repair_click_gate` (components/rules/items/shop_action.hpp). The town update asks
 `shop_click` before sending a buy: a held item stops it, as at 0x4b3a77 (d2d's
 server would have bought with it), and the gate before it sends a repair of one
 item (an unidentified throwing stack short of its max was mended before: Repair

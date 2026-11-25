@@ -4,7 +4,7 @@ How a missile is made and moved on the server. `.\MISSILES\Missiles.cpp`
 (make), `.\MISSILES\MissMode.cpp` (per frame), Path.cpp (the move).
 Proven by `tools/emu/missiles.py`: game.exe's own FUN_0059fa30 and
 srvdofunc 1 in a Blood Moor game, frame by frame, against
-`components/rules/missiles.hpp` (thousands of flights: arrow, spike1/5,
+`components/rules/combat/missiles.hpp` (thousands of flights: arrow, spike1/5,
 shafire1, firebolt, icebolt, andypoisonbolt, chargedbolt, random
 Vel/MaxVel/Accel rows; walls, rooms and foes of size 1..3).
 
@@ -48,7 +48,17 @@ its EDX, run after the path is set.
 - Collision mask (path +0x50) = DAT_0073c724[CollideType]; the unit
   filter DAT_0073c720[CollideType] (3: 0x184 and FUN_005a8850 →
   FUN_005a8730: targetable, not the last unit hit, hostile unless
-  CollideFriend).
+  CollideFriend). In FUN_005a8730 (ESI the unit, EDI the owner, EBX the
+  row): unit +0xc4 bits 2 and 3 set; row +0x188 with the unit in state
+  0x56: no; `FUN_0064a470(missile, unit)` (struck already): no; no owner,
+  `FUN_00554200` (owner, unit) hostile, or CollideFriend (+0x187): yes.
+  `FUN_00554200` takes a monster's or a missile's owner for it, gives 0
+  when both are one unit, else `FUN_00650d70` (alignments) for two non-players.
+  d2d: `missiles_update`'s `hostile` (`Missile::owner_align`, set where a
+  monster's missile is made; `MissileInfo::collide_friend`), the monsters
+  as foes past the players' side whenever any is aligned or cursed
+  (Fight::world's `monster_foes`, again around `missiles_update`);
+  `tests/game/test_missile_sides.cpp`. Not read here: what row +0x188 is.
 
 ## Unit vectors — FUN_0064fc60
 
@@ -73,6 +83,45 @@ minor axis, signs by the target's side. Length 4096.
    |dx|+|dy| ≤ 2 (2,2); |dx| < 3 and |dy| < 2, or |dy| < 3 and |dx| ≤ 1
    (2,3 / 3,2); 5×5 (3,3). A missile sized outside 1..3 (a blank Size: the
    explosions, trails, lights) strikes no unit. `rules::missile_touches`.
+
+### The unit walk — FUN_00641cb0
+
+`FUN_00641cb0(room, x, y, callback, ..., missile_size)` returns null when
+`room` is null or `missile_size` is outside 1..3. Otherwise
+`FUN_00619790` reads the room's near-list pointer (room +0) and count
+(room +0x24), and the function walks that array in order. `FUN_00641930`
+rejects a room whose rectangle (`FUN_00619730`) lies beyond a margin from
+the test point (the margin's source is not traced). An admitted room's unit
+chain starts at room +0x74 and follows unit +0xe8, so units made in or
+re-filed into that room most recently come first (`FUN_0064c2c0`). No global
+unit list is consulted.
+
+The chain admits type 0 (players) except modes 0 and 0x11, type 1 (monsters)
+except modes 0 and 0xc, and type 3 (missiles); other types (objects, items) do
+not reach the footprint test. It gets each admitted unit's size from
+`FUN_00620510`, skips sizes below 1 and clamps sizes above 3 to 3, reads x/y
+through `FUN_006488c0` / `FUN_00648900` (types 2, 4 and 5 read +0xc / +0x10),
+then applies the footprint shapes of step 5. On a geometric hit it calls
+`callback`; zero continues, nonzero returns that unit at once. Exhausting
+every room returns null.
+
+`FUN_005ae520` (missile do 5, a standing burner) ends in `FUN_005ae1f0`, which
+calls `FUN_00641cb0` on the missile's room (`FUN_00620bb0`) with the callback
+from the table at 0x73c720 (indexed by the missile's row field at +0x10 times 8)
+and, on a unit, hands it to `FUN_005adf10`. So two struck monsters in different
+rooms are not compared by creation time: the first near-list room with one
+wins, and only then that room's newest.
+
+d2d: `Fight::missile_tick`'s do 5 builds the missile's `near_rooms` (this
+level), `Fight::restamp` keeps each room chain's newest-first order, and
+`rules::room_order` over the monsters `standing_struck` takes gives the unit.
+Not traced: the 0x73c720 callback's own accept/reject for a burner row (d2d
+takes every struck, targetable monster), and the step list `FUN_005ae1f0`
+walks (d2d tests the missile's own position).
+`tools/emu/burner_room_order.py` runs the stock function on synthetic
+multi-room cases against that selection model; `--mutation-check` shows it
+catches reversed rooms, oldest-first chains, a global-newest walk and
+dead-mode admission.
 
 ### The move — FUN_00650840 → FUN_006502d0, FUN_00650660
 
@@ -145,6 +194,26 @@ off: the pCltHitFunc (table 0x72a508), HitSound, then when
 ExplosionMissile ≥ 0 that missile is made at the missile's spot
 (`FUN_004cdba0`), the same owner and level. With a unit hit, CollideKill 0
 leaves the missile flying.
+
+A missile that flies on through units (CollideKill 0) goes off at each one
+the client's copy meets: `FUN_004d2d70` runs the ExplosionMissile (`FUN_004cdba0`
+at the missile's spot) before it reads CollideKill (+0x186), and a unit hit
+with CollideKill 0 then returns 0, leaving it flying. Only a row with
+ClientCol (+0x185) tests units along its path in `FUN_004d30c0`. In
+Missiles.txt (read from the 1.14d MPQs) the rows with CollideKill 0, an
+ExplosionMissile and ClientCol 1 are bonespear, viper_bonespear, viper_fire
+and advlighttrailingjav; spidergoolay and impfireball (ClientCol blank) test
+no unit. d2d: `missiles_update` (monster missiles, `MissileInfo::client_col`)
+bursts at each hit unit; a friendly one's is not done there. Not traced: the
+unit flag the client reads (+0xc4 bit 2) and `FUN_004cd310`'s change to the
+hit mask.
+
+A server-side end that is not a hit: the guided do 7 (`FUN_005ae780`) returns 2
+when its owner is gone or dying (`FUN_005541b0`), and `FUN_005adbb0` then frees
+the missile (`FUN_00555600`) without `FUN_005adf10`: no hit function, no
+HitSubMissile. `FUN_0053bda0` (S->C 0x0a) sends nothing for a unit type 3, so
+the client's copy is not told and flies to its own end. d2d keeps it as a
+visual-only missile.
 
 `fireexplode` (a fire bolt's, the firebolt trap's): 12 frames (Range,
 AnimLen), RandStart 5, Light 13, additive, one direction. RandStart
@@ -432,7 +501,7 @@ FUN_0063e990(unit) (undead) and for dParam2 (+0x7c) > 0 and FUN_0063e940(unit)
 (demon) FUN_005a9270 adds FUN_00483360(100) (roll × dParam / 100) more.
 
 d2d: reads the same, cited from the decompile, no oracle run in this pass
-(ported at fight/missiles.cpp:739 and components/rules/combat.cpp:536; an existing
+(ported at fight/missiles.cpp:739 and components/rules/combat/combat.cpp:536; an existing
 tools/emu/hammer_hit.py and tests/game/test_hammer_hit.cpp are not part of
 this change). The
 slot-13 wrapper (FUN_005ad5c0) is not ported.
@@ -534,6 +603,47 @@ d2d: `FUN_00648f40`, `FUN_006486c0`, `FUN_0064a640`, `FUN_005ae400`,
 list). `FUN_005ae520`: ported without the 0x40 stamp (collision.md "By shape"
 says `FUN_0064ea00` isn't ported) and without the frame stepping, which only
 changes the picture.
+
+## A missile on its owner's spot — FUN_005a99e0 (EBX the missile)
+
+Missile do 20 (`FUN_005af540`, `0x73c768 + 20 * 4 = 0x73c7b8`) and do 30
+(`FUN_005b0010`, `0x73c7e0`) call it (`0x5af55c`, `0x5b00f3`) once the
+missile's owner is found and `FUN_005541b0` returns 0 for it (a player or
+monster with +0xc6 bit 0 clear, not in mode 0 nor 0x11 / 0xc). Missiles.txt 1.14d has one row of each,
+`blade creeper` (do 20) and `rabiesplague` (do 30), as printed on 2026-11-24 by
+`build/tools/mpq-cat/mpq-cat <MPQ folder> 'data\global\excel\Missiles.txt' | awk -F'\t' 'NR==1{for(i=1;i<=NF;i++)if($i=="pSrvDoFunc")c=i} $c==20||$c==30{print $c, $1}'`.
+
+- EBX the missile; ECX (the game) passes through to the owner lookup
+  `FUN_00552fd0` (EDX = the missile, `0x5a99e5`: flags_ex +0xc8 bit 0x400,
+  then the unit of type +0x94, id +0x98). No stack arguments, plain `RET`.
+- Nothing without an owner or a missile path (+0x2c) (`0x5a99f6`,
+  `0x5a99fa`).
+- The owner's subtile: types 2, 4 and 5 (signed compares, `0x5a99fe` to
+  `0x5a9a0c`, as `FUN_00620bb0`'s) read the static path at its +0x2c, x
+  +0xc and y +0x10; the others the dynamic path's x (`FUN_006488c0`, +2)
+  and y (`FUN_00648900`, +6), 0 and 0 when it has none.
+- Its room: `FUN_00620bb0(owner)` (the static path's +0, else the dynamic
+  path's +0x1c through `FUN_00648a80`, 0 without a path).
+- `FUN_00650be0(missile path, missile, room, x, y)` (`RET 0x14`; the
+  missile argument isn't read): `FUN_00650910` (EAX the path, room,
+  x | y << 16, each cut to 16 bits) moves the missile's path there, and when
+  it returns non-zero the path's point count +0x28 becomes 0 (`0x650c0f`).
+
+Do 20 then sets the missile's frames left to 10 (`FUN_0064a330(missile,
+10)`, `0x5af564`) and strikes as do 1 (`FUN_005ae1f0`, `0x5af56d`), and
+returns 1; with no owner, or a dead one, `FUN_005adf10(0, 1)` and 2. So the
+blade creeper missile is put on its owner each time do 20 runs, and lasts
+as long as the owner does. Who that owner is (Blade Sentinel's bladecreeper
+monster, MonAI 102, is a lead) is not traced here, nor do 30's rest.
+
+Checked: `tools/emu/missile_ride.py` runs `FUN_005a99e0` with the path
+readers, `FUN_00620bb0` and `FUN_00650be0` for real on owners of unit
+types 0 to 7 and -1. Run on 2026-11-24 as `cd tools/emu && uv run python
+missile_ride.py --exe <game.exe> --mutation-check`: `ok: 3000 FUN_005a99e0
+cases`, then 7 `caught` lines (model defects). Hooked,
+not claimed: the owner lookup `FUN_00552fd0` and the move `FUN_00650910`.
+d2d's do 20 (`missiles.cpp`, "20 (Blade Sentinel)") moves the missile
+itself back and forth between the caster's spot and its point instead.
 
 ## d2d
 
@@ -1181,7 +1291,7 @@ Re-check: `python3 tools/ghidra/fn.py 005a8910`,
 d2d: **not ported** for the bonus term (a gap, not shown to disagree: whether a
 missile unit carries the mastery stats, or the skill calc already adds them, is
 not settled here). The min / max / zero rules read the same as `missile_blow`
-(components/rules/combat.hpp:388), cited from the decompile, no oracle run.
+(components/rules/combat/combat.hpp:388), cited from the decompile, no oracle run.
 
 ## Monster class test: demon — FUN_0063e940
 
@@ -1196,7 +1306,7 @@ decompile, below).
 Re-check: `python3 tools/ghidra/fn.py 0063e940`,
 `python3 tools/ghidra/calls.py 0063e940`.
 
-d2d: reads the same, cited from the decompile, no oracle run. `Target::demon` (components/rules/combat.hpp:341, "MonStats
+d2d: reads the same, cited from the decompile, no oracle run. `Target::demon` (components/rules/combat/combat.hpp:341, "MonStats
 demon") is the same bit; components/game/fight/missiles.cpp:638 uses it for the
 dParam2 bonus.
 
@@ -1211,8 +1321,8 @@ FUN_0056b3e0, FUN_0057b660; FUN_005a8c70 also calls it.
 Re-check: `python3 tools/ghidra/fn.py 0063e990`,
 `python3 tools/ghidra/calls.py 0063e990`.
 
-d2d: reads the same, cited from the decompile, no oracle run. `Target::undead` (components/rules/combat.hpp:340) and
-`kUndead` (components/rules/aura_filter.hpp:17) are the same two bits; the
+d2d: reads the same, cited from the decompile, no oracle run. `Target::undead` (components/rules/combat/combat.hpp:340) and
+`kUndead` (components/rules/combat/aura_filter.hpp:17) are the same two bits; the
 dParam1 bonus (components/game/fight/missiles.cpp:638) and the AI check at
 components/game/ai.cpp:1043 use it.
 
@@ -1251,7 +1361,7 @@ Re-check: `python3 tools/ghidra/fn.py 005a8c70`,
 `python3 tools/ghidra/calls.py 005a8c70`.
 
 d2d: **not ported** for the physical case. `rules::missile_blow`
-(components/rules/combat.hpp:371) rolls the physical from `phys_lo` / `phys_hi`
+(components/rules/combat/combat.hpp:371) rolls the physical from `phys_lo` / `phys_hi`
 and applies neither the 0x19 / 0x79 / 0x7a percent nor the 0x8d doubling; the
 undead / demon bonus d2d has is the Blessed Hammer slot's (FUN_005ad2f0). Whether a
 missile unit carries those stats (they would have to be copied from the
@@ -1332,7 +1442,7 @@ Recheck:
 | `FUN_004cf9b0` | Builds a type-`0x4001` creation record from the owner, skill, missile id, and current path position. It emits each configured row group at successive offsets from two static delta tables, then emits optional row `+0x2e` and `+0x30/+0x32` groups. |
 | `FUN_004d0380` | Creates the row's primary missile at the owner's position; quantity comes from the row or skill calc, with a floor of 5 when the row quantity is zero. It copies the owner's animation and palette to the created unit. |
 | `FUN_004d06f0` | Creates the row's primary missile and optional `FUN_004cef50` group, then calls `FUN_00470390` with event code 2 once or twice depending on its input flag and row short `+0x36`. |
-| `FUN_004d07e0` | Uses the missile seed for a bounded sequence of random offsets around its current path position and creates a type-`0x102` record for each. The count is the missile's current data value; each child receives a seeded data value. |
+| `FUN_004d07e0` | Client hit 33 (mephistoflyingrocksbig, table `0x72a508`): its data `+0x28` (`FUN_0064a730`, the rand(5) do 26 gave it) CltHitSubMissile1s (word `+0x2c`), flags `0x102`, each drawing on its seed (`+0x20`) rand(5) + 1 for record `+0x30`, then x and y rand(2n + 1) − n (both 0: x rand(n) + 1), n = max(cHitPar1 `+0x6c`, 3). d2d: `missiles_update`'s `rock_shards`, `test_mephisto_death`. |
 | `FUN_004d0a80` | Computes a skill-scaled quantity from row fields / skill calc, calls `FUN_004c7700` with that quantity and its quarter, then optionally creates the row's secondary missile at a seeded offset. |
 | `FUN_004d0b90` | Generates a random set of candidate positions within a square around the missile, rejects positions whose collision query is at most 3, creates a type-`0x524` record at accepted points, and then creates children from a fixed 18-offset array when the second count is nonnegative. |
 | `FUN_004d0e00` | Optionally requires a target of unit type 1 and a successful helper check. If row short `+0x2c` is enabled, creates a missile toward the current owner/skill point; then delegates its row quantities and missile ids to `004d0b90`. |

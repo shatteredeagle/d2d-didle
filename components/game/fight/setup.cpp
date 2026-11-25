@@ -9,15 +9,21 @@
 #include "character.hpp"
 #include "cues.hpp"
 #include "gamedata.hpp"
+#include "level.hpp"
 #include "log.hpp"
+#include "spawning.hpp"
 
 #include <combat.hpp>
 #include <d2s.hpp>
 #include <d2s_items.hpp>
+#include <drink.hpp>
+#include <hire.hpp>
+#include <item_price.hpp>
 #include <level_ids.hpp>
 #include <merc.hpp>
 #include <monsters.hpp>
 #include <overlays.hpp>
+#include <points.hpp>
 #include <quests_act5.hpp>
 #include <rules.hpp>
 #include <sequences.hpp>
@@ -559,7 +565,14 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             const auto* swing_row = game_data->skills.get(actor->swing_skill);
             const bool plain = actor->swing_skill == 0 || (swing_row && swing_row->anim == "A1");
             const int start = mode == kModeA1 && plain ? actor->player_combat.attack_start : 0;
-            const int rate = int(anim.speed ? anim.speed : 256), sias = actor->player_combat.sias + chill_rate(now_ms);
+            // The start's attackrate list (FUN_0056e520: Dragon Tail's -40) holds for this mode: rules::start_attack_rate.
+            // The client's own list (cltstfunc 9, FUN_004f26d0: the row's Param4, Dragon Tail's only) is the same
+            // value, but nothing the client plays from it depends on the rate here: Dragon Tail's KK has no
+            // stsounddelay or weaponsnd, and a Bash-family start puts its list on the server's unit only (a
+            // flags-4 list is not queued for sending). tools/emu/client_attackrate.py.
+            const int start_rate = swing_row && actor->swing_skill != 0
+                ? d2d::rules::start_attack_rate(game_data->skills, *swing_row, calc_env(), skill_level ? skill_level(actor->swing_skill) : 1) : 0;
+            const int rate = int(anim.speed ? anim.speed : 256), sias = actor->player_combat.sias + chill_rate(now_ms) + start_rate;
             const auto ticks = d2d::rules::attack_ticks(int(anim.frames), rate, actor->player_combat.ias, actor->player_combat.wsm, sias, start);
             len = std::uint32_t(ticks) * 40;
             if (anim.action >= 0) strike = std::uint32_t(d2d::rules::attack_action_tick(anim.action, rate, actor->player_combat.ias, actor->player_combat.wsm, sias, start)) * 40;

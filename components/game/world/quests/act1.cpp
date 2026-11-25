@@ -3,6 +3,7 @@
 // A new act adds its own file like this one and a call at each hook.
 #include "fight.hpp"
 #include "gamedata.hpp"
+#include "level.hpp"
 #include "log.hpp"
 #include "world.hpp"
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <d2s_items.hpp>
 #include <format>
+#include <item_gen.hpp>
 #include <iterator>
 #include <level_ids.hpp>
 #include <monster_ids.hpp>
@@ -53,6 +55,7 @@ auto World::act1_join() -> void {
         cain.join(quests(), carries("bks"), carries("bkd"));
         chain(1);
         if (cain.camp_spawn()) place_camp_cain();
+        camp_cain_state();                                           // the join keeps the current level's states
     }
 
 auto World::act1_enter(const Level& from) -> void {
@@ -61,7 +64,7 @@ auto World::act1_enter(const Level& from) -> void {
         if (tower.enter(quests(), from.id, level->id, actor->id)) each_player([&](Player&) { tower.mark(quests()); });
         tools.enter(quests(), from.id);
         const bool cain_open = cain.state != 7;
-        cain.enter(quests(), from.id, level->id, actor->id);
+        if (cain.enter(quests(), from.id, level->id, actor->id)) place_camp_cain();   // FUN_00596de0: into the camp, at the start object
         if (cain_open && cain.state == 7) each_player([&](Player& player) { cain.missed_it(quests(), player.id); });   // FUN_00592b10 over the players
     }
 
@@ -72,8 +75,7 @@ auto World::act1_enter(const Level& from) -> void {
 // treasure, then FUN_005954f0. Tyrael's portal to Harrogath (InitFn 78,
 // FUN_005b5840), Baal's portals (75, FUN_0058e670) and the last portal (77,
 // FUN_0058e710) take their record's mode: the game's first mode 1, later ones 2
-// (both Selectable; mode 0 isn't).
-// ponytail: what takes such a portal from mode 1 to 2 isn't traced; it stays in 1, selectable there.
+// (both Selectable; mode 0 isn't); the client's OP counter takes mode 1 to 2 (slime_doors_on).
 auto World::init_new_objects() -> void {
         auto& seen = objects_inited[level];
         for (; seen < level->npcs.size(); ++seen) {
@@ -198,6 +200,16 @@ auto World::act1_quest_step() -> void {
         tower.tick();
         if (den_log_in > 0 && --den_log_in == 0 && den.state == 4) den.log = 5;   // LAB_00590230: "Return to Akara", only still cleared (0x590232)
         if (stones_portal_in > 0 && --stones_portal_in == 0) stones_portal();      // 0x59366e -> FUN_00592d50
+    }
+
+// A log moved with flag 1 (FUN_00544300): sent again (S->C 0x5d) to a player it's for. a1q5's
+// (the Forgotten Tower: FUN_00594960, FUN_00595010, Q05_TimerNotifyCompletion); the others' stay the View's change.
+auto World::act1_update() -> void {
+        if (!std::exchange(tower.news, false)) return;
+        for (auto& player : players) {   // each player's own bits decide (FUN_00594830), not the lead's alone
+            const auto difficulty = std::size_t(std::clamp(player->character.header.active_difficulty(), 0, 2));
+            if (d2d::rules::TowerQuest::log_goes_to(player->character.header.quests[difficulty])) player->events.push_back(ev::QuestNews{ d2d::rules::TowerQuest::kQuest });
+        }
     }
 
 auto World::act1_alert(int hc_idx) -> bool {

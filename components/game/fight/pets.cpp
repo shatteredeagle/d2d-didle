@@ -8,6 +8,7 @@
 #include "cues.hpp"
 #include "gamedata.hpp"
 #include "internal.hpp"
+#include "level.hpp"
 #include "log.hpp"
 #include "montypes.hpp"
 
@@ -67,6 +68,21 @@ int skill_class(const d2d::rules::Skill& skill) {
     return found == kClasses.end() ? 7 : int(found - kClasses.begin());
 }
 
+// A pet's own regeneration, its unit event 3 (FUN_005a6920) as monster_dots runs it for the monsters: from the frame
+// after a hurt (pet_hurt), its stat 0x4a (rules::monster_regen of the life it was made with, FUN_00573cb0) onto its
+// life each frame (rules::regen_frame), the event over once that passes its max life; under state 0x34 the event
+// ends without a gain (0x5a695c returns before it files itself again). tools/emu/pet_regen.py runs both.
+// ponytail: which runs first in a frame, a pet's hits or its event 3, isn't traced: here the hits (tick.cpp).
+// ponytail: FUN_0063a750 takes the base regeneration off under its states (poison, preventheal, open wounds);
+// d2d's pets take none of them.
+void pet_regen(Monster& monster, std::uint32_t now_ms) {
+    if (monster.regen_from == 0 || now_ms < monster.regen_from || !monster.alive()) return;
+    if (now_ms < monster.no_heal_until) { monster.regen_from = 0; return; }
+    const auto frame = d2d::rules::regen_frame(monster.life_fine(), monster.max_life_fine(), monster.stats.regen);
+    monster.set_life_fine(frame.life);
+    if (!frame.filed) monster.regen_from = 0;
+}
+
 }  // namespace
 
 // FUN_005eab20 by name: may a Shadow (MonStats row `type_info`, raised by
@@ -111,7 +127,7 @@ auto Fight::pet_foe(const Pet& pet) const -> Foe {
         const bool still = type_info.velocity == 0 && type_info.run == 0 && pet.ranged >= 0;   // a Hydra, like a trap, isn't there to hit
         Foe foe{ pet.monster.unit.x, pet.monster.unit.y, pet.monster.stats.level, pet.monster.alive() && pet.monster.mode != "DT" && pet.shot_skill < 0 && !still && pet.where == level,
                  pet.monster.unit.walking, fighter };
-        foe.pet = true; foe.size = type_info.size; foe.threat = type_info.threat; foe.id = pet.monster.id; foe.room_stamp = pet.monster.unit.room_stamp;
+        foe.pet = true; foe.size = type_info.size; foe.threat = type_info.threat; foe.id = pet.monster.id; foe.listed = pet.listed; foe.room_stamp = pet.monster.unit.room_stamp;
         monster_foe_props(*game_data, pet.monster, foe);
         foe.life_pct = int(std::int64_t(pet.monster.hit_points) * 100 / std::max(pet.monster.stats.hit_points, 1));
         const auto& own = type_info.diff[std::size_t(pet.monster.difficulty)].res;
@@ -121,8 +137,14 @@ auto Fight::pet_foe(const Pet& pet) const -> Foe {
         return foe;
     }
 
+// A hurt pet with a regeneration (stat 0x4a), alive after the hit, files its unit event 3 for the next frame
+// (FUN_0057c6c0 0x57c8fd..0x57c92f), removing a filed one first (0x57c916): pet_regen.
+// ponytail: game.exe's Crushing Blow (FUN_005bffc0) sets the life itself and files no event; here it's a pet_hurt.
 auto Fight::pet_hurt(Pet& pet, int damage, std::uint32_t now_ms, int hit_class, bool marked, int fraction) -> void {
-        if ((damage > 0 || fraction > 0 || pet.monster.lifeless) && pet.monster.mode != "DT") (void)hurt(*game_data, pet.monster, damage, now_ms, fraction, hit_class, marked);
+        if ((damage > 0 || fraction > 0 || pet.monster.lifeless) && pet.monster.mode != "DT") {
+            (void)hurt(*game_data, pet.monster, damage, now_ms, fraction, hit_class, marked);
+            if (pet.monster.alive() && pet.monster.stats.regen > 0) pet.monster.regen_from = now_ms + 40;
+        }
     }
 
 auto Fight::pets_cross(const Level* from, const Level* destination, float dx, float dy) -> void {
@@ -268,9 +290,8 @@ auto Fight::shadow_nova(Pet& pet, std::uint32_t now_ms) -> void {
 // pet), the low under 1 made 0x100 and a high not above it the low + 0x100 (0x57b4d8..0x57b4f4); one %
 // sum, stat 25 (its own damagepercent, summons.cpp, and a curse's: Weaken) floored at -90 (0x57b5a8),
 // and each end + MulDiv(end, sum, 100) (stats 18 / 17 add to the low's / high's sum, none on a pet),
-// then low + rand(high - low) (0x57b5f7): player_blow's roll on these 256ths.
-// ponytail: the draw is on the pet's own seed (+0x20, FUN_0045c3e0) in game.exe, the fight's rng here
-// (player_blow rolls the to-hit and block on the same rng); approximation 18.
+// then low + rand(high - low) (0x57b5f7): player_blow's roll on these 256ths,
+// on the pet's own seed (+0x20, FUN_0045c3e0), apart from its hit and block rolls.
 auto Fight::pet_swing(const Pet& pet) const -> d2d::rules::Fighter {
         const auto swung = pet.monster.classic_stats();
         const int curse = std::max(pet_buff_stat(pet, d2d::d2s::kDamagePercent), -90 - pet.damage_pct);
@@ -342,6 +363,7 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
         const auto save_class = std::size_t(std::max(actor->character.character_class, 0));
         for (const auto& made : std::exchange(actor->pet_summons, {}))            // a Shadow's traps and Blade Sentinel from last turn
             if (const auto* skill = game_data->skills.get(made.skill)) summon(*skill, made.level, made.x, made.y, now_ms);
+        for (auto& pet : actor->pets) pet_regen(pet.monster, now_ms);
         for (auto& pet : actor->pets) {
             auto& monster = pet.monster;
             auto& unit = monster.unit;
@@ -361,6 +383,20 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
             const bool traced = d2d::rules::traced_pet_ai(ai_name);
             if (pet.aura >= 0) pet_aura(pet, now_ms);
             if (pet.idle) continue;                            // Decoy stands where it was cast
+            if (pet.seq && (monster.mode == "GH" || monster.mode == "KB" || monster.mode == "DT")) pet.seq = nullptr;   // struck: the sequence is cut
+            if (pet.seq) {
+                // Dragon Flight's do (FUN_005d7850) on each event of its sequence, by the row it is read
+                // on (unit +0x38 >> 8, rules::seq_step_row): odd kicks, even flies, as the player's.
+                const auto ticks = std::int64_t((now_ms - unit.mode_ms) / 40);
+                const int reached = int(std::min<std::int64_t>(ticks * pet.seq_rate / 256, std::int64_t(pet.seq->size()) - 1));
+                for (; pet.seq_done <= reached; ++pet.seq_done)
+                    if ((*pet.seq)[std::size_t(pet.seq_done)].event == 1)
+                        shadow_cast(pet, now_ms, crowd, d2d::rules::seq_step_row(pet.seq_done, pet.seq_rate) % 2 ? 2 : 1);
+                if (now_ms < monster.mode_until) continue;
+                pet.seq = nullptr;
+                pet.cast = -1;
+                set_mode(*game_data, monster, "NU", now_ms);
+            }
             if (monster.mode != "NU" && monster.mode != "WL" && monster.mode != "RN" && monster.mode != "GH" && monster.mode != "DT") {
                 if (!monster.struck && (pet.target >= 0 || pet.cast >= 0) && now_ms >= unit.mode_ms + action_due_ms(*game_data, monster, monster.mode)) {   // FUN_005539b0's tick at its mode rate
                     monster.struck = true;
@@ -377,8 +413,10 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                         pending.push_back(std::move(x));
                     } else if (monsters[monster_index].targetable() && std::hypot(monsters[monster_index].unit.x - unit.x, monsters[monster_index].unit.y - unit.y) <= kMeleeReach + 0.3f) {
                         auto target = target_of(monster_index);
-                        // A Shadow swings the owner's blow (its copied gear); its skills are shadow_cast's.
-                        auto blow = d2d::rules::player_blow(pet.mirror ? shadow_fighter(pet, actor->player_combat) : pet_swing(pet), target, monster.stats.level, rng);
+                        // A Shadow swings the owner's blow (its copied gear); its skills are shadow_cast's. Its damage rolls on its own
+                        // unit seed too (FUN_0057b420 takes the swinging unit's seed, the pet's and a Shadow's alike).
+                        auto blow = pet.mirror ? d2d::rules::player_blow(shadow_fighter(pet, actor->player_combat), target, monster.stats.level, rng, {}, &monster.seed)
+                                               : d2d::rules::player_blow(pet_swing(pet), target, monster.stats.level, rng, {}, &monster.seed);
                         if (blow.hit && pet.fire_hi > 0) blow.damage += d2d::rules::resisted(rng.range(pet.fire_lo, pet.fire_hi), target.res[2]);   // Fire Golem
                         pet_strike(pet, monster_index, blow, now_ms);
                     }
@@ -407,7 +445,7 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
             // (its own size off) a walk to a spot 0x13 about the owner (FUN_005df530); within 1 a back-off 0x13
             // (FUN_005defe0), failing that the walk; the owner dead, never again.
             // Past that step it searches as its monster (below).
-            // ponytail: its think isn't: a stand-in chases the pick at max(Run, Velocity) and swings A1 (or shoots
+            // ponytail: its think isn't: a stand-in chases the pick in WL and swings A1 (or shoots
             // its pet missile), else follows at the owner's RunVelocity x 1.1; its MonStats think and skills, and
             // a monster's missiles hitting monsters, aren't ported for a pet.
             {
@@ -445,8 +483,14 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
             // Its search is its monster's (FUN_005dd7f0): alignment 2 (FUN_005c55c0's FUN_005543b0), so
             // FUN_005dd0b0 mode 5 over the monsters about it (search_foe), the player's side its friends.
             // A revived one keeps its corpse's sighted flag (8: no sight test once it has found one).
-            // ponytail: it runs only when the stand-in has no target (game.exe searches each think).
-            if (pet.target < 0) {
+            // It searches on each think, a target or not (its pick replaces the last), the next think
+            // AIDel frames on (FUN_005a73e0's filing, as the get-hit's end above). One that can't walk
+            // (Velocity 0) times its shots by that clock below: it searches when it has no target.
+            const auto& type_info = game_data->monsters.types[std::size_t(monster.type)];
+            const bool standing = type_info.velocity <= 0;
+            if (standing ? pet.target < 0 : now_ms >= monster.next_act) {
+                const int aidel = type_info.diff[std::size_t(monster.difficulty)].aidel;
+                if (!standing) monster.next_act = now_ms + std::uint32_t(aidel > 0 ? aidel : 15) * 40;
                 restamp();                                    // the room lists as they stand now
                 std::vector<Foe> foes;
                 foes.reserve(monsters.size());
@@ -459,11 +503,10 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 }
                 pet.target = search_foe(*game_data, *level, monster, foes, crowd);
             }
-            const auto& type_info = game_data->monsters.types[std::size_t(monster.type)];
-            // ponytail: the revived monster's stand-in chase (its own MonStats think isn't run for a pet) keeps its old
-            // pace from 100; a real think's would come from 75 (FUN_00573cb0) as pet_walking's does.
-            const float speed = cells_per_sec(float(std::max(type_info.run, type_info.velocity))) * float(100 + pet.speed_pct) / 100;
-            if (speed <= 0) {                                // a Hydra: it stands and shoots what comes in range
+            // The chase goes in WL: MonStats Velocity (FUN_00621360 mode 1, +0x32) at the walk % from 75
+            // (FUN_00573cb0, 0x573f16) + its velocitypercent, as pet_walking's.
+            const int stride = path_velocity(type_info.velocity, std::max(kMonsterVelocityPct + pet.speed_pct, 25));
+            if (standing) {                                  // a Hydra: it stands and shoots what comes in range
                 if (pet.target >= 0 && std::hypot(monsters[std::size_t(pet.target)].unit.x - unit.x, monsters[std::size_t(pet.target)].unit.y - unit.y) > 6.f) pet.target = -1;
                 for (std::size_t i = 0; pet.target < 0 && i < monsters.size(); ++i)
                     if (monsters[i].targetable() && std::hypot(monsters[i].unit.x - unit.x, monsters[i].unit.y - unit.y) <= 6.f) pet.target = int(i);
@@ -488,7 +531,8 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 }
                 if (unit.path.empty() || std::hypot(unit.goal_x - target.unit.x, unit.goal_y - target.unit.y) > 1.f)
                     set_off(*level, unit, target.unit.x, target.unit.y, true, crowd);
-                if (!walk_on(*level, unit, int(std::lround(speed * elapsed * 5 * 4096)), crowd)) pet.target = -1;
+                unit.walking = walk_on(*level, unit, stride, crowd);
+                if (!unit.walking) pet.target = -1;
             } else {
                 pet_follow(*level, unit, actor->player.x, actor->player.y, cells_per_sec(float(game_data->run_velocity[save_class])) * 1.1f, now_ms, elapsed, crowd);
             }
@@ -1131,6 +1175,7 @@ auto Fight::pet_think_turn(Pet& pet, std::uint32_t now_ms, float elapsed, const 
             }
             set_mode(*game_data, monster, mode, now_ms);
             monster.struck = false;
+            if (act.kind != Kind::swing && pet.mirror) shadow_sequence(pet, now_ms);   // FUN_00663310: the slot's sequence, however the AI asked
             break;
         }
         case Kind::die:
@@ -1210,6 +1255,31 @@ auto Fight::shadow_give(Pet& pet, int skill, int lvl) const -> void {
         pet.skill_list.push_back({ .id = skill, .level = lvl, .kind = skill_kind(*row, missile_weapon(*game_data, gfx())), .mode = monster_mode(row->monanim) });
     }
 
+// A Shadow's Dragon Flight (its think's SQ, mode 0xe): FUN_00663310 finds a
+// monster's frames by its MonStats slot for the skill (FUN_00643d00: Sk5mode
+// seq_swdragonflight, FUN_00659e30), events on rows 9 and 14 as the
+// player's. It steps at the SQ rate (FUN_00623f50: mode_rate) and ends
+// past its last row (FUN_00621260: the rows x 256). The drawn mode is its
+// first row's (SC), as the merc's.
+auto Fight::shadow_sequence(Pet& pet, std::uint32_t now_ms) -> void {
+        pet.seq = nullptr;
+        const auto* skill = game_data->skills.get(pet.cast);
+        if (!skill || skill->srvdofunc != ServerDoFunction::kDragonFlight || pet.monster.type < 0 || std::size_t(pet.monster.type) >= game_data->monsters.types.size()) return;
+        const auto& type_info = game_data->monsters.types[std::size_t(pet.monster.type)];
+        for (std::size_t slot = 0; slot < type_info.skill.size() && !pet.seq; ++slot)
+            if (const auto* slot_skill = skill_named(type_info.skill[slot]); slot_skill && slot_skill->id == skill->id)
+                if (const auto found = game_data->mon_seqs.find(type_info.sk_mode[slot]); found != game_data->mon_seqs.end() && !found->second.empty()) pet.seq = &found->second;
+        if (!pet.seq) return;
+        auto as_cast = pet.monster;
+        as_cast.skill = skill->id;
+        pet.seq_rate = std::max(mode_rate(*game_data, as_cast, "SQ"), 1);
+        pet.seq_done = 0;
+        auto& monster = pet.monster;
+        if (const std::string_view first = pet.seq->front().mode; game_data->npc_timing(monster.npc, first).directions) set_mode(*game_data, monster, first, now_ms);
+        const auto ticks = (std::int64_t(pet.seq->size()) * 256 + pet.seq_rate - 1) / pet.seq_rate;
+        monster.mode_until = now_ms + std::uint32_t(ticks) * 40;
+    }
+
 // A Shadow's skill on its action frame, at its level on the Shadow: Attack
 // and the claws and kicks as its owner's blow (it has the owner's gear) with
 // the skill's swing; a missile skill fired from it (Blade Fury, Fire Blast,
@@ -1217,9 +1287,9 @@ auto Fight::shadow_give(Pet& pet, int skill, int lvl) const -> void {
 // Dragon Flight puts it beside the target and kicks. Charge-ups charge it,
 // finishers release them, as the player's.
 // Its self states, traps and Blade Sentinel as the player's.
-// ponytail: Dragon Flight's two events (the flight, then the kick) land
-// on one frame.
-auto Fight::shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd) -> void {
+// Dragon Flight plays its sequence (shadow_sequence): an event does the
+// flight (dragon_part 1) or the kick (2), as the player's.
+auto Fight::shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd, int dragon_part) -> void {
         const auto& monster = pet.monster;
         const auto* skill = game_data->skills.get(pet.cast);
         if (!skill) return;
@@ -1254,11 +1324,17 @@ auto Fight::shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd) -> v
         if (missile_skill(*skill)) { fire(*skill, now_ms, caster); return; }
         if (skill->srvdofunc == ServerDoFunction::kPsychicHammer || skill->srvdofunc == ServerDoFunction::kMindBlast) { spot(*skill, now_ms, caster); return; }
         std::erase_if(pet.charges, [&](const Charge& charge) { return now_ms >= charge.until; });
-        if (skill->srvdofunc == ServerDoFunction::kDragonFlight && target >= 0) {   // do 52: beside the target, then the kick (as the owner's)
-            if (in_town(level)) return;
-            auto& unit = pet.monster.unit;
-            put_near(*level, crowd, unit, foe.x, foe.y);
-            unit.path.clear(); unit.walking = false;
+        if (skill->srvdofunc == ServerDoFunction::kDragonFlight) {   // do 52: beside the target, or the kick (as the owner's)
+            // The flight while the target exists (FUN_00553490 drops only a freed unit), a corpse too; the kick at a live one.
+            const int there = pet.target >= 0 && !monsters[std::size_t(pet.target)].gone ? pet.target : -1;
+            if ((dragon_part & 1) && there >= 0) {
+                if (in_town(level)) return;
+                auto& unit = pet.monster.unit;
+                const auto& beside = monsters[std::size_t(there)].unit;
+                put_near(*level, crowd, unit, beside.x, beside.y);
+                unit.path.clear(); unit.walking = false;
+            }
+            if (!(dragon_part & 2) || target < 0) return;
             auto fighter = shadow_fighter(pet, actor->pf_kick);
             auto swing = skill_swing(*skill, lvl, calc_env(), false);
             add_charges(pet.charges, fighter, swing, false);
@@ -1373,7 +1449,7 @@ auto Fight::pet_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd) -> void
         }
         if (!alive) { monsters[std::size_t(target)].corpse_used = true; return; }
         if (std::hypot(monsters[std::size_t(target)].unit.x - monster.unit.x, monsters[std::size_t(target)].unit.y - monster.unit.y) <= kMeleeReach + 0.3f)
-            pet_strike(pet, std::size_t(target), d2d::rules::player_blow(pet_swing(pet), target_of(std::size_t(target)), monster.stats.level, rng), now_ms);
+            pet_strike(pet, std::size_t(target), d2d::rules::player_blow(pet_swing(pet), target_of(std::size_t(target)), monster.stats.level, rng, {}, &monster.seed), now_ms);
     }
 
 }  // namespace d2d::game

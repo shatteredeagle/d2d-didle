@@ -1,10 +1,10 @@
 # Drops — treasure classes and item quality (1.14d game.exe)
 
-Our port: `components/rules/drops.hpp` (`tc_upgrade`, `roll_drops`,
+Our port: `components/rules/items/drops.hpp` (`tc_upgrade`, `roll_drops`,
 `roll_quality`, `made_quality`, `stand_quality`, `chest_round`,
-`gold_amount`, `add_auto_treasure`), `components/rules/shrines.hpp`
+`gold_amount`, `add_auto_treasure`), `components/rules/world/shrines.hpp`
 (`open_container`, `stand_item`), loaded in
-`components/game/gamedata/gamedata_load.cpp`, used by `components/game/loot.hpp`
+`components/game/gamedata/gamedata_load.cpp`, used by `components/game/items/loot.hpp`
 (kills) and `world/` (chests). Checked against game.exe by
 `tools/emu/drops.py` (see the end) and `tests/game/test_game_tables.cpp`.
 
@@ -284,16 +284,14 @@ classic game, non-zero in an expansion one, see above).
 6. No quality won: `((record +0x80 & 0x40) | 0x20) >> 5`, that is 3
    (superior) with the bit and 1 (low quality) without.
 
-d2d: `stand_quality` (components/rules/drops.hpp) ports the expansion path
-only: it agrees on the try order, `past / d`, the no-draw win under 1 and the
-superior fall-through. It differs from game.exe in: no classic path (no
-version-0 ItemRatio row, qlvl is always taken off, divisors always, computed
-odds `b - past / d` under 1 never draw, where classic sets them to 1 and draws); no ItemTypes row 0x34 override; and a failed round
-ends in superior whatever the 0x40 bit (d2d's stands set it, so the common
-case agrees; low quality, 1, is the other result in game.exe). The loader
-(`gamedata_load.cpp:1034`) keeps the highest Version <= 100 row per class /
-uber pair, as the expansion call does; it has no lookup for the version-0 row (it
-only lands on one if a pair has no row above 0).
+d2d: `stand_quality` (components/rules/items/drops.hpp) ports both paths: the
+classic one on the Version 0 rows (`Tables::quality_ratio_classic`, kept by the
+loader as FUN_00637910(.., 0) finds them; ItemRatio has them for the plain and
+uber pairs only, so a classic class item, which no classic game makes, falls
+back to the expansion rows where game.exe would fault 0x486), the misc
+override and the 0x40 bit (`superior`). A drop with its quality asked for
+still runs the classic roll's draws first (FUN_00557450 calls FUN_00556f60
+before it takes record +0x30): `Loot::put`. `tests/test_stand_quality.cpp`.
 Re-check: `python3 tools/ghidra/fn.py 00556f60 00637910 00629bb0`.
 
 ## A new character's items — FUN_00534f10, FUN_00534d60, FUN_00534c70
@@ -339,7 +337,8 @@ Checked by `tools/emu/new_character_stacks.py` (`jav 60`, `stat 0x6b 36 =
 
 FUN_0065fec0 (item, row, kind: 1 superior, 3 unique, 4 set, 0 / 2 / 5
 affixes, through FUN_0065fe10) runs each mod's Properties.txt row through
-FUN_0065fd70: up to 7 (func, stat, set, val) entries, each func off the
+FUN_0065fd70 (an item of version 0 takes a table of its own instead: "A
+classic item's mods" below): up to 7 (func, stat, set, val) entries, each func off the
 table at 0x7462f8, called with ECX = kind and (item, mod, set, stat, val,
 first, ...). `first` is what the first func returned; later funcs reuse
 it. The value draw (FUN_0065e9e0) is min + rand(max - min + 1), none
@@ -349,6 +348,16 @@ when min == max; each func draws only when it needs one:
   / 8 / 9 / 10 / 14 / 24 reuse `first` (0: a draw). 17 is the param (0: a
   draw). 15 / 16 are min / max. 11 / 18 / 20 / 23 don't draw; 19 draws
   the charges.
+- The plain funcs, each nothing (0) for no mod: 1 (FUN_0065eb30) draws
+  and stores the stat with param 0; the ac rule when the item is a unit
+  of type 4 and ECX is 1. 2 (FUN_0065eba0) is the same with the ac rule
+  on any item. 3 / 4 (FUN_0065ec10 / FUN_0065ec80) are 1 / 2 with `first`
+  in place of the draw when it's nonzero. 8 (FUN_0065f2b0): `first` or a
+  draw, no ac rule. 24 (FUN_0065f390): the same with param = the mod's
+  param (+4). 9 (FUN_0065f310): `first` or a draw (0: nothing), param the
+  mod's param only when it is a Skills row (0 up to `[0x744304] + 0xba0`),
+  else nothing. 10 (FUN_0065f3f0): `first` or a draw (0: nothing), param
+  p % 3 + p / 3 × 8.
 - FUN_0065ea50 stores (stat, param, value) on the item's list and
   returns the value; nothing (and 0) for no stat or a 0. Stat 58 (poison
   max) adds 326 = 1.
@@ -460,11 +469,15 @@ that can't be rare (FUN_0062e990), else FUN_005c1bf0 for an expansion item
 
 A rare that fails goes magic (FUN_00557380), as a failed set does.
 `tools/emu/drops.py rare` runs FUN_00557450 whole for a rare asked of
-every base in turn. d2d: `generate_item` (quality 6 with a unit seed; the
-pick shared with magic as `choose`), names from `Tables::rare_prefix_names`
-/ `rare_suffix_names`; `test_rare_roll`. Before, d2d's rare was 3..6
-alternating slots with no coin, any name, rows without the rare column, and
-no tail (so never ethereal, no class affix).
+every base in turn. d2d: `generate_item` (quality 6; the pick shared with
+magic as `choose`), names from `Tables::rare_prefix_names` /
+`rare_suffix_names`; `test_rare_roll`. Names, count and picks come off the
+own seed alone, so a rare (and a magic item) with no unit seed (an imbue,
+tests) rolls them the same (`test_affix_own_seed`); only the base rolls and
+FUN_00557450's tail need the unit seed. Before, a rare with no unit seed was
+3..6 alternating slots with no coin, any name and rows without the rare
+column, a magic item 1/4 prefix, 1/4 suffix, 1/2 both. The ponytail note
+that tied this to FUN_0065e8e0 was wrong: that is an elixir's base roll.
 
 ## Chests — FUN_00585b90
 
@@ -639,10 +652,11 @@ rooms (`tests/test_drop_placement.cpp`, `tests/game/test_drop_no_floor.cpp`).
 Evidence: `python3 tools/ghidra/fn.py 00556b60`, `python3 tools/ghidra/fn.py 00627e70`,
 `python3 tools/ghidra/fn.py 0062bc20`, `python3 tools/ghidra/fn.py 0062bcb0`.
 d2d: reads the same, cited from the decompile, no oracle run, for version 100+ (`generate_item`'s `finish`: `rng(100) < 33`, `start % capped + 1`,
-the 3 / 4 / 6 caps, `!stackable`). Not ported: the version-0 branch, the row 3 / row 0x25
-tests, and the record flags (those are the forced picks the `ponytail:` there lists). d2d keeps
-quality 2..3 itself; the game's own test here is only `quality >= 2`, the caller's choice
-(`FUN_00557450`) was not read for this. Cited from the decompile, no oracle run.
+the 3 / 4 / 6 caps, `!stackable`), and the version-0 branch with its row 3 / row 0x25 tests
+(`roll_sockets`, `tests/test_classic_items.cpp`). Not ported: the record flags (the forced picks
+the `ponytail:` there lists). FUN_00557450's tail calls it for quality 1..3 (`iVar7 - 1U < 3`),
+so with its own `quality >= 2` test only normal and superior items roll. Cited from the
+decompile, no oracle run.
 
 ## The per-type fix-ups after an item is made (`FUN_00556e80`)
 
@@ -680,9 +694,127 @@ d2d: `rules::books_row`, set by `generate_item` on a normal scroll or tome (`Ite
 `test_books_row`: the oracle's cases with the data, hand-made tables without). Before, a made
 tome or scroll kept -1 and its 5 save bits were written as 0, Town Portal's row, an Identify
 one's too (not traced: which field `FUN_0062cbe0` reads them back into). Not ported (`ponytail:` there): the charm path (row 0xd), whose two
-rolls repeat magic's that just failed, and the body-part `+0x28` (no drop makes one); the
-classic branch with the rest of the classic rules.
-Evidence: `python3 tools/ghidra/fn.py 00556e80 00556f30 005c2540 00629df0 00627fb0`.
+rolls repeat magic's that just failed, and the body-part `+0x28` (no drop makes one).
+
+The classic `FUN_00556d80` switches on the item's own type (`d2d_item_unit_type`): 7 and 0x28
+the `+0x28` store, 0xd the charm path, 0x12 / 0x16 the Books row, and any other type the staff
+mods (`FUN_005c1260`) then a socket roll (`FUN_00556b60`), so a classic normal item rolls its
+sockets twice, here and in FUN_00557450's tail. d2d: `roll_item`'s `fix_ups` and
+`classic_rest`, `tests/test_classic_items.cpp`.
+Evidence: `python3 tools/ghidra/fn.py 00556e80 00556f30 00556d80 005c2540 00629df0 00627fb0`.
+
+## A classic item's rules (version 0)
+
+An item's version (item data `+0x30`) is the game's `+0x78`: 101 in an expansion game, 0 in a
+classic one (FUN_0055a550). FUN_00557450 and its helpers branch on it (`FUN_0062a670`):
+
+- Low (case 1, `d2d_item_low_quality_if_v0` → `FUN_005c2af0`): as `FUN_005c2d40` but the
+  durability's most is the base's / 3 (at least 1), not × 33 / 100, and no staff mods.
+- Staff mods (`FUN_005c1260` → `d2d_item_props_apply`, 0x5c0d70): the count roll as
+  `FUN_005c0f90`'s (0 below 31, 1 below 71, 2 below 91, else 3), tiers 1..4 by ilvl (12, 19,
+  25), each skill `rand % 5 + (tier − 1) × 5 + first` redrawn while it is 0x49 or taken (no
+  item-type test, no try limit, no low cap), its level 1 / 2 / 3 below 60 / 90.
+- The tail: no ethereal (`FUN_00556ca0`) and no class affix, both version 100+ only.
+- Unique (`FUN_005566b0`): with durability, x5 (capped 255) first; then the first UniqueItems
+  row of version < 100, enabled, of the item's code, not ladder outside a ladder game, whose
+  found bit (`d2d_unique_found_test`) is clear or the base a quest item: no draw, no level
+  test, and `FUN_00556530` (the found mark) isn't called. None: FUN_00557450 adds no x3
+  (version 100+ only) and remakes it rare.
+- Set (`FUN_005c2940` → `d2d_set_pick_old`, 0x5c2740): durability x2; n the Sets rows before
+  the first of version 100+; rand(n) on the item's own seed (none for n < 1); from that set,
+  all n round, each set's first member (`+0x110`, `+0xc` of them) of the item's code. The
+  loop doesn't stop, so the last found wins. None: the own seed back to its start
+  (`FUN_00650e40`), no x2 in FUN_00557450, remade magic.
+- Magic and rare affixes (`FUN_005c18e0` / `FUN_005c1940` → `FUN_005c12f0`; `EDX` 1, the
+  spawnable test): the coin; the rows of version < 100, spawnable (`+0x54`), level (`+0x58`)
+  at most ilvl + 2 (1..99), that `FUN_0065e620` takes (a version-0 item: none when stackable
+  or throwable), 0x1ff at most; `rand(count)` (`0x472280`, `EDX` 0) over them: no weights,
+  max level, rare column, class or group test.
+- Rare (`FUN_005c21a0` → `FUN_005c1e80`): the two names as `FUN_005c1ab0`'s (`FUN_005c19a0`
+  is the same code); the count `rand(2) + 3` for a jewel (own type 0x3a), else `rand(3) + 4`
+  (`0x5c1f06`..`0x5c1f14`); each slot a coin, a suffix when the prefixes are 3 or the
+  suffixes aren't and it's odd; up to 252 forced picks until one shares no row or group
+  (`+0x5c`) with that side's slots; a pick of none or the tries spent leave the slot empty.
+  Then each slot's mods and the staff mods.
+
+d2d: `roll_item(..., classic)`, passed by drops (`Loot::put`), stores, gambling and the Cube
+from the character's expansion flag; `tests/test_classic_items.cpp`.
+Evidence: `python3 tools/ghidra/fn.py 00557450 005c2af0 005c1260 005c0d70 005566b0 005c2740 005c12f0 005c1e80`.
+
+### A classic item's mods — FUN_0065fe10's table
+
+FUN_0065fe10 (one mod; 3 callers, FUN_0065fec0 among them) sends an item
+of version 1 or more (`FUN_0062a670`) to FUN_0065fd70 and the
+Properties.txt funcs ("Item mods" above). An item of version 0 never
+reads those funcs. Its mod's Properties row (mod `+0`) indexes a
+compiled-in table of (handler, stat) pairs at `0x745b58`, 8 bytes a row
+(`0x65fe87`, `0x65fe98`). Rows 0..243 run in Properties.txt order (row 0
+`ac` is stat 31, row 41 `res-all` has no stat). The expansion func table
+at `0x7462f8` follows straight after. A row of -1, below 0 or not below
+the Properties count (`[0x744304] + 0xac`) does nothing; a null handler
+too. The handler gets ECX = the kind, EDX = FUN_0065fe10's second
+argument (0 from FUN_0065fec0), and on the stack the item, the mod (`+4`
+param, `+8` min, `+0xc` max), the row's stat, a remove flag
+(FUN_0065fec0's last argument), the stat list's state and flags (0 and
+0x40 from FUN_0065fec0), and FUN_0065fec0's second argument (`ret
+0x1c`). `first` isn't passed and the result isn't kept: each row stands
+alone.
+
+The draw. Every handler that draws the mod's value (all but FUN_0065dbc0,
+whose draw is the charges) does it as FUN_0065cf40 does: min ==
+max is min, no draw; else the two in order and min + rand(max - min) on
+the item's own seed, the `+ 1` added only for version 1 or more
+(`0x65cf71`: `cmp ax, 1` / `jb`). Only version 0 reaches this table, so a
+classic mod's value is min..max − 1: its max never rolls.
+
+The handlers, in address order (row numbers are Properties.txt rows):
+
+| Handler | Rows | What it does |
+|---|---|---|
+| `FUN_0065ce40` | (helper) | For stat (`EAX`) 6..11 or 0xd8 / 0xd9, shifts the value at `ECX` left by 8: life, mana and stamina, and the life and mana per-level stats, are kept in 1/256 units. |
+| `FUN_0065cf40` | (helper) | The classic stat add: the draw, then the ac rule (FUN_0065ccc0) when its flag is set or the kind is 1; a value of 0 does nothing. Scaled (FUN_0065ce40), the item's stat list (FUN_0065cbf0, fatal id 0x29d when none); with the remove flag the list's value negated (FUN_00625d00), else the value, added (FUN_00627030); stat 0x3a (poison max) also adds 0x146 = 1. |
+| `FUN_0065d070` | (helper) | The same add with the value given and the stat in `EDI`: no draw. The ac rule when its flag is set or the kind is 1; 0 does nothing; fatal id 0x2c5 with no list. |
+| `FUN_0065d110` | 141..177, 179, 180 (the `/lvl` rows, rep-dur, rep-quant) | No draw: the value is the mod's param; 0 does nothing. The ac rule for stats 0x10..0x12 or kind 1, then as FUN_0065d070. |
+| `FUN_0065d1c0`, `FUN_0065d2b0` | most single-stat rows; `FUN_0065d2b0` has ac%, mana%, hp%, dmg-to-mana, dur%, regen-stam, regen-mana, att%, dmg-demon, dmg-undead | FUN_0065cf40 with the row's stat, its flag 0 / 1 (1: the ac rule on any kind). |
+| `FUN_0065d1f0`, `FUN_0065d2e0` | none | FUN_0065d070 with its flag 0 / 1. Orphans: no call, jump or pointer (`f0 d1 65 00` and `e0 d2 65 00` found nowhere). |
+| `FUN_0065d220` | 133 sock | Item flag 0x800 (FUN_006280d0), then FUN_0062be00(item, the mod's param): no draw. FUN_0062be00 takes the grid (Items `+0x10f` × `+0x110`; 6 at most, `0x62be4e`; 0 or less sets nothing), caps it by FUN_0062bc20, takes the param as 1 at least and caps it by that (`0x62be72`..`0x62be80`), then sets flag 0x800 and stat 0xc2. No mod is fatal (id 0x312). |
+| `FUN_0065d270` | 242 indestruct | Sets stats 0x49 and 0x48 (max durability, durability) to 0 (FUN_00627260) on the item, or on the last argument when that is a unit of type 4. |
+| `FUN_0065d310`, `FUN_0065d4b0` | 41 res-all, 42 res-all-max | Version 0: FUN_0065cf40 four times, stats 0x27 / 0x29 / 0x2b / 0x2d (0x28 / 0x2a / 0x2c / 0x2e for max), each its own draw. The version-1 branch (one draw, FUN_0065d070 four times) can't be reached from the table. They return their stat argument. |
+| `FUN_0065d650`, `FUN_0065d7d0` | 27 dmg-min, 28 dmg-max | One draw. With the base (FUN_006335f0 of the item, or of `EDX` when that is an item): the one-hand stat 0x15 / 0x16 unless a weapon (type 0x2d) whose one-hand byte (`+0xfe` / `+0xff`) is 0 and two-hand byte (`+0x102` / `+0x103`) isn't; the two-hand stat 0x17 / 0x18 unless a weapon the other way round; the throw stat 0x9f / 0xa0 unless a weapon that isn't throwable (FUN_0062ba80). Each through FUN_0065d070, so the value goes in as drawn. |
+| `FUN_0065d950` | 29 dmg% | Version 0 (`0x65db44`): FUN_0065cf40 with flag 1 for stat 0x11, then 0x12: two draws. The version-1 branch (one draw, and 1 added to the max-damage stats when the percentage of the larger max byte rounds to 0 on a weapon) can't be reached from the table. |
+| `FUN_0065db90` | 104 allskills | FUN_0065cf40 for stat 0x7f. |
+| `FUN_0065dbc0` | 243 charged | Func 19's level, charges and packing (FUN_0065f6a0, "Item mods" above): the same draw, rand(c − c / 8) + c / 8 + 1 (`0x65dcf0`..`0x65dd1d`, `0x65f7e2`..`0x65f80e`), and the same (now & 0xff) + c × 256 with param skill << `[0x744304] + 0xc6c` + (level & the word at `+0xc70`) (`0x65dd2a`..`0x65dd5b`). It returns 1 where FUN_0065f6a0 returns c, and has no item check. |
+| `FUN_0065dd80` | 195..230 (the `/time` rows) | Func 18's packing (FUN_0065f870) without its stat-row check; max below min is fatal (id 0x444). |
+| `FUN_0065de40` | 134..136, 139, 140 (dmg-fire, -ltng, -mag, -throw, -norm) | No draw: min to the stat, max to stat + 1 (both scaled). For 0x15 (dmg-norm) the hands as FUN_0065d650, but the one-hand pair tests the max bytes (`+0xff`, `+0x103`) and the two-hand pair `+0x103` then `+0xfe`; the throw pair only when throwable (`0x65df76`: no weapon test first, unlike FUN_0065d650). |
+| `FUN_0065e070` | 137 dmg-cold, 138 dmg-pois | No draw: min, max and param to stats n, n + 1, n + 2 (length); stat 0x39 adds 0x146 = 1. Fatal id 0x4ad with no list. |
+| `FUN_0065e170` | 123 skill | A draw; the param must be a Skills row (below `[0x744304] + 0xba0`), else nothing; stat 0x6b, layer the param. |
+| `FUN_0065e230` | 103 fireskill | A draw (0: nothing); stat 0x7e, layer 1. |
+| `FUN_0065e2d0` | 67..71, 121, 122 (the class skill rows) | A draw (0: nothing); stat 0x53, layer by the row's stat: 0x53..0x57 → 0..4, 0xb3 → 5, 0xb4 → 6. |
+| `0x65e440` | 124..132, 178, 182..194, 231..241 | `mov eax, 1` / `ret 0x1c`, which Ghidra has no function for: these rows do nothing on a classic item. |
+| `FUN_0065e450` | 55..57, 76..87 (swing, move, balance, block, cast 1..3) | A draw, then FUN_0065d070 with the row's stat. |
+
+Rows 244..267 aren't in the table, but the bound is the whole Properties
+count, so they read the func table at `0x7462f8` as pairs: bugs.md #137.
+
+d2d: `apply_mod` hands an item of version 0 to `apply_classic_mod`
+(components/rules/items/classic_mod.cpp), the table by code in row
+order. Before, a classic item took the Properties.txt funcs as an
+expansion one does, so its draws could give the max, res-all and dmg%
+were one draw, dmg-min / dmg-max held a nonzero base, sock drew its
+count, indestruct put stat 152, and Wizendraw's `pierce-cold` (row 234,
+UniqueItems version 0) applied. `tools/emu/classic_mods.py` runs
+FUN_0065fe10 on a version-0 item for every row 0..243 against
+`tests/test_classic_mods` (14 bases: armor, one- and two-hand, thrown,
+a bow, a ring, an amulet; min above or below max; kinds 0..5; charged
+and skill params past Skills too). The README's "A classic item's mods"
+row prints the differences: none for `gen 2000 1` and `gen 6000 7`
+(2026-11-24). `tests/classic_mods_cases.inc` is `gen 2000 1`. The classic data
+reaches no row past 243: version-0 rows of MagicPrefix, MagicSuffix and
+UniqueItems, and the members of the 16 version-0 Sets, checked against
+Properties.txt.
+
+Evidence: `python3 tools/ghidra/fn.py 0065fe10 0065cf40 0065d070 0065d310 0065d950 0065de40`;
+the table: 244 × 8 bytes at file offset of `0x745b58` (Ghidra: `read_memory 0x745b58`).
 
 ## The class choice and its helpers (`FUN_005a6600` and what it calls)
 

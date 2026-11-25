@@ -1,0 +1,38 @@
+# SOURCE: Storm intrusive list helpers — game.exe 1.14d
+
+`SOURCE` rows (Storm, statically linked) of `build/gaps/functions.tsv`
+that were `untouched` on 2026-11-24, with a setter next to the cited
+`storm_get_7792f4` of [source-frontier.md](source-frontier.md).
+`tools/gaps.py` counts no callers for them but one for `FUN_00420750`
+(`FUN_00420790`) and one for `FUN_0041c770`; rows ending in `_2` are a
+second copy of the same code. A list keeps its link offset at `+0` and its terminator
+link at `+4`; a link keeps the previous link at `+0` and the next node at
+`+4`, or the terminator's address complemented (negative) after the last
+node; a list's terminator `+8` is its first node. Read from the
+disassembly; each row is run by `tools/emu/storm_list.py` (its
+`gaps-runs` line) on well-formed lists of 0 to 6 nodes against a model,
+with `--mutation-check`. Re-check with `tools/ghidra/fn.py <address>`. The
+**d2d** column is as in [game-frontier.md](game-frontier.md); d2d keeps
+its lists in standard containers.
+
+| Address | Name | Reading | d2d |
+|---|---|---|---|
+| `FUN_0041c560` | `slist_link_or_terminator_2` | Another copy of `slist_link_or_terminator` (`FUN_00420520`): the same reading, run on the same cases | no counterpart |
+| `FUN_0041c630` | `slist_next_node_2` | Another copy of `slist_next_node` (`FUN_004205f0`): the same reading, run on the same cases | no counterpart |
+| `FUN_0041c690` | `slist_unlink_2` | Another copy of `slist_unlink` (`FUN_00420650`): the same reading, run on the same cases | no counterpart |
+| `FUN_0041c700` | `slist_raw_next_2` | Another copy of `slist_raw_next` (`FUN_004206e0`): the same reading, run on the same cases | no counterpart |
+| `FUN_0041c770` | `slist_clear_2` | Another copy of `slist_clear` (`FUN_00420750`): the same reading, run on the same cases | no counterpart |
+| `FUN_0041c7b0` | `slist_destroy_2` | Another copy of `slist_destroy` (`FUN_00420790`): the same reading, run on the same cases | no counterpart |
+| `FUN_0041c840` | `slist_new_node_2` | As `slist_new_node` (`FUN_00420820`) with the tag `".?AUHANDLER@"` (0x708434) | no counterpart |
+| `FUN_0041c8a0` | `slink_delete_2` | Another copy of `slink_delete` (`FUN_00420880`): the same reading, run on the same cases | no counterpart |
+| `FUN_004203a0` | `storm_set_7792f4` | Value (`RET 4`): `DAT_007792f4` = value, returns 1 (the getter is `storm_get_7792f4`) | no counterpart |
+| `FUN_004203f0` | `slink_next_link` | `ECX` link, offset (`RET 4`): the next link: a negative next `+4` complemented (the terminator); else next + offset, and for a negative offset the link's own offset, link − its previous link's next | no counterpart |
+| `FUN_00420520` | `slist_link_or_terminator` | `ECX` list, link (`RET 4`): the link, or the terminator `+4` when it is 0 | no counterpart |
+| `FUN_00420540` | `slist_link` | `ECX` list, node, mode, anchor (`RET 0xc`; the node is its own link, offset 0; anchor 0 is the terminator): a linked node is first unlinked as `slist_unlink`; mode 1 links it after the anchor (the anchor's next link, as `slink_next_link` with the list's offset `+0`, takes it as previous), any other mode before it | no counterpart |
+| `FUN_004205f0` | `slist_next_node` | `ECX` list, link (`RET 4`; 0 for the terminator): the link's next node `+4` when positive (signed), else 0, so the first node for 0 and 0 past the last | no counterpart |
+| `FUN_00420650` | `slist_unlink` | `ECX` list, link (`RET 4`; 0 for the terminator): with a non-zero previous link, the next link (as `slink_next_link` with the link's own offset) takes the previous link, the previous link's next takes the link's next, and the link becomes 0, 0; nothing when its previous link is 0 | no counterpart |
+| `FUN_004206e0` | `slist_raw_next` | `ECX` list, link (`RET 4`): the link's next `+4`, or the list's first node `+8` when the link is 0, as stored (negative at the end) | no counterpart |
+| `FUN_00420750` | `slist_clear` | `ECX` list: while the first node `+8` is positive, unlinks it as `slist_unlink` taking the node itself as its link (a link offset of 0) | no counterpart |
+| `FUN_00420790` | `slist_destroy` | `ECX` list: `slist_clear`, then unlinks the terminator `+4` itself, which ends 0, 0 | no counterpart |
+| `FUN_00420820` | `slist_new_node` | `ECX` list, mode, size, flags (`RET 0xc`): `FUN_00413020(size + 0xc, ".?AUWNDREC@@" 0x708850, -2, flags | 8)` (`SMemAlloc`); a non-null node gets a 0, 0 link, and a non-zero mode links it as `slist_link(node, mode, 0)`; returns the node | no counterpart |
+| `FUN_00420880` | `slink_delete` | `ECX` node, flags (`RET 4`): unlinks the node's link at `+0` as `slist_unlink`; with flags bit 0, `FUN_00412650(node, 0x6cc824, -1, 0)` (`SMemFree`); returns the node | no counterpart |

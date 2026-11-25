@@ -4,6 +4,7 @@
 #include "ai.hpp"
 #include "fight.hpp"
 #include "gamedata.hpp"
+#include "level.hpp"
 #include "log.hpp"
 #include "world.hpp"
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <d2s_items.hpp>
 #include <format>
+#include <hire.hpp>
 #include <iterator>
 #include <monster_ids.hpp>
 #include <quests.hpp>

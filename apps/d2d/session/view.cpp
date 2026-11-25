@@ -3,16 +3,16 @@
 // frame. The rest is in this directory.
 #include "session.hpp"
 
-#include "bar_pick.hpp"
 #include "common.hpp"
-#include "ingame.hpp"
 #include "internal.hpp"
-#include "panels.hpp"
+#include "panels/panels.hpp"
 #include "platform.hpp"
+#include "render/bar_pick.hpp"
+#include "render/ingame.hpp"
+#include "render/tile_blit.hpp"
+#include "render/world_view.hpp"
 #include "scene.hpp"
-#include "tile_blit.hpp"
 #include "ui.hpp"
-#include "world_view.hpp"
 
 #include <combat.hpp>
 #include <cues.hpp>
@@ -26,6 +26,7 @@
 #include <panel_view.hpp>
 #include <quests.hpp>
 #include <rules.hpp>
+#include <spawning.hpp>
 #include <uniques.hpp>
 #include <userdir.hpp>
 #include <weather.hpp>
@@ -263,7 +264,12 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         out.push_back({ monster.unit.x, monster.unit.y, &anim, monster.unit.dir, selectable ? &monster.npc.name : nullptr,
                         row ? now_ms - mpf * std::uint32_t(monster.seq_frame) - mpf / 2 : down && monster.mode != "S1" ? 0u : monster.unit.mode_ms, -10 - int(i) });
         out.back().reverse = down;
-        if (!row && !down && monster.mode != "GH") out.back().rate = float(100 + anim_rate_pct(scene, monster, monster.mode)) / 100.f;   // as its mode's length (set_mode): auras, MonProp IAS / FCR; GH has get_hit_rate below
+        if (!row && !down && monster.mode != "GH") {
+            if (monster.scheduled_anim_position)
+                out.back().composite_elapsed = (*monster.scheduled_anim_position / 256) * mpf;
+            else
+                out.back().rate = float(100 + anim_rate_pct(scene, monster, monster.mode)) / 100.f;
+        }
         out.back().hold = !row && monster.mode == "DT";             // a death outlasting its frames (the host's 1500 ms) stays on the last, not back to the first
         if (!row && !down && monster.mode == "GH") out.back().get_hit_rate = std::uint16_t(d2d::rules::get_hit_rate(int(anim.speed ? anim.speed : anim.cof_speed), monster.props.fhr));   // struck: its frame steps at the get-hit rate (rules::get_hit_frame)
         out.back().overlay_class = monster.npc.overlay_class;

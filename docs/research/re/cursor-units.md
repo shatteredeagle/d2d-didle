@@ -83,7 +83,26 @@ and each room's units from its list's head (room +0x74, the next at unit
 +0xe8). `FUN_0064c2c0` adds a unit at the head (and `FUN_0064c370` takes
 it out), so a room lists its newest unit first. The 0x20 is a count of
 placed labels (0x7c54a0, `cmp edi, 0x20` at 0x4c08d6): past it the walk
-goes on, placing none. The spot is the item's client position less the
+goes on, placing none. How a room's list comes to be in that order (server
+side `FUN_00537b50`, run when a player's room changes, read from the
+decompile): each room of the new room's near list (`d2d_act5_rooms_near`)
+that is not in the old one's goes through `FUN_0053a8e0`, which walks the
+server room's own list from its head (+0x74, next +0xe8, so newest first,
+`FUN_0064c2c0` heading it the same way) and calls `FUN_00571f90` for each
+unit but the player's; for an item (type 4) that sends the add packet only
+when unit flag `+0xc4` bit 4 is set (`FUN_0053ec00` / `FUN_0053ec90`; what
+the bit means was not traced). Each room only in the old list goes through
+`FUN_0053a9b0`, which calls `FUN_00571600` for each unit of the room (the
+removal packet; the client's side not read). The client heads its room list
+with each arriving item (`FUN_004c1910` modes 3 and 5: `FUN_00620ae0`,
+`FUN_00620a70`, `d2d_unit_link_in`), so a drop made while the room is in
+play lists first, and the items a room brings with it when it comes into play
+list after, oldest first (the reverse of their server order). d2d keeps
+`View::ground`'s one order (`rank_ground_labels` takes the last first): right
+for items dropped in play, reversed for a floor that comes back with its
+room; the level come back to and a room re-entering play on a walk both
+need the arrival order kept, which `world/tick.cpp`'s push and
+`world/view.cpp`'s copy would carry, so it is not ported. The spot is the item's client position less the
 view's, 16 up: x = `FUN_00620650` − `FUN_0045afc0`, y = `FUN_006206b0` −
 0x10 − `FUN_0045afd0` (an item's static path +4 / +8). The rect: left =
 x − (w + 8) / 2 (`sar`), right = left + w + 8, top = y − h + 4, bottom =
@@ -312,7 +331,7 @@ Read from the code; `FUN_004623c0`, `FUN_00461840`, `FUN_004677b0` and
   is one for both buttons, `0x7a6a94`: a left or right press sets it
   (`FUN_00467a70`) or, with nothing under the cursor, clears it
   (`FUN_00466fe0`), and `FUN_00467a10` checks it each frame. d2d:
-  `apps/d2d/hand_hold.hpp`, used by `ClientSession::input` for both hands.
+  `apps/d2d/input/hand_hold.hpp`, used by `ClientSession::input` for both hands.
 
 Not traced: the byte +0x14 meaning, `FUN_00467a10`, `FUN_00462930`,
 `FUN_00462a20` and `FUN_00462d00` itself (read from the code only; that
@@ -347,7 +366,13 @@ the mask table at 0x6ce268 (1, 2, 4, ..., 0x80): TargetableOnly +6 & 0x10
    (`FUN_00466de0`, x / y = `FUN_0045adf0` / `FUN_0045ae20`, target null).
    A click on the player's own subtile calls `FUN_004c51e0`.
 2. A held frame (flag 8) with flag 1 and without shift (0x20), while the player
-   walks or runs (`FUN_00622d00`: mode 2, 3 or 6) keeps the target.
+   walks or runs (`FUN_00622d00`: mode 2, 3 or 6) keeps the target and runs no
+   search. Flag 1 is the left button's (`FUN_00462d00` ORs 9 for kind 1, 0xa
+   for the right's held kind 4, 5 / 6 for the presses): the right hand's held
+   frame is not gated. d2d: `rules::skill_search_goes` (click_spot.hpp), asked
+   by `ClientSession::input`'s `use_hand` on a held frame; oracle
+   `tools/emu/search_gate.py` runs `FUN_00467880` itself (the searches, the
+   status and the walking test hooked) over every flag byte.
 3. The skill's status (`FUN_004d9fc0`) not 0 keeps it. d2d: the World leaves
    each hand's status in the View (`World::hand_statuses`,
    `View::hand_status`), and `ClientSession::input`'s `use_hand` searches only at 0.
@@ -389,6 +414,38 @@ rest; 49 rows, 35 of them class skills), so a shift-click at the ground beside a
 it. SearchEnemyNear (`FUN_00467490`, below) is on Raise Skeleton, Corpse
 Explosion, Psychic Hammer, Fist of the Heavens, Taunt and the other corpse
 skills.
+
+**The facing (`FUN_006238c0`, `ret 4`, the unit on the stack)** reads the unit's
+subtile (a player's or monster's dynamic path +2 / +6 through `FUN_006488c0` /
+`FUN_00648900`; a type 2, 4 or 5 unit's static path +0xc / +0x10) and compares
+it with the path's target words (`FUN_00648a00` / `FUN_00648a10`: path +0x10 /
++0x12, SP1, path.md). Both equal: the answer is the path's +0x65
+(`FUN_00648810`, the facing it turns to). Else the way from the unit's subtile
+to that target, `FUN_00621dc0` -> `FUN_0064fdc0` (rules::direction64, 64 ways),
+whatever +0x65 holds (nothing in it asks whether the unit walks; whether the
+target stays set after a walk ends is not traced). `tools/emu/search_facing.py` runs it natively on
+4000 cases (the target on the unit, one off, a few and far away; the model
+matches, and each of its three mutants is caught). d2d: `rules::search_facing`
+(`search_walk.hpp`, fixture `search_facing_cases.inc`, 1500 of them,
+`test_search_facing`), used by `ClientSession::shift_pick` for a walking
+player with its `goal_x` / `goal_y` (SP3, path +0x18) as the target.
+
+**The walk order (`FUN_00641cb0`).** Its `FUN_00619790` near list is the room's
+own array (room +0 the rooms, +0x24 their count: `d2d_act5_rooms_near`), and
+it takes each room in that order, each room's units from the list head
+(+0x74, next +0xe8), the first that covers the spot and passes the filter.
+`tools/emu/search_walk.py` runs `FUN_00467660` natively over a 5 x 5 room level
+with the player near the room edges and units on both sides, each room's list by
+a stamp (the highest first, equal: the later unit first, the order d2d keeps in
+`UnitState::room_stamp`, `rules::room_order`): 6000 cases, 0 differ against
+a model of it, and the view-order and tie-order mutants are caught.
+`rules::search_enemy_xy_walk` (`search_walk.hpp`, fixture
+`search_walk_cases.inc`, 2000; `gen 20000 3`: 9817 picks, no difference;
+`test_search_walk`, which also counts the cases the view order gets wrong) is
+`ClientSession::shift_pick`'s call. Not covered: the order of the near list on a
+real level (d2d's `near_rooms`, not game.exe's room array) and the room stamps,
+which `Fight::restamp` sets only when a server rule asks, so a client's
+copies are as old as that.
 
 Oracle: `tools/emu/search_enemy_xy.py` runs `FUN_00467660` and everything
 under it but the hooks its docstring lists, on generated rooms (units of
@@ -446,9 +503,23 @@ picks, no difference). d2d: `ClientSession::near_pick` (apps/d2d/session/input.c
 each cast of such a skill from the mouse, with the client's monsters (and
 for Iron Golem its ground items) in view order.
 
-Not traced: the click flag 2, `FUN_004c51e0`, `FUN_00466de0`, and the order
-of units across near rooms in `FUN_00641cb0` (the oracle puts all of them
-in the player's room).
+**The finder's walk order (`FUN_0065ac70`).** `tools/emu/search_walk_near.py` runs
+`FUN_00467490` natively on the 5 x 5 room level of `search_walk.py` with the
+local player near the room edges and units on both sides: the finder takes
+the near list of the player's room (`FUN_0065a6b0` picks the room alone when
+the square of 9 lies inside it, which gives the same units), each room's units
+from its list head, and the first of equally near units wins. 6000 cases, 0
+differ against a model of it; the view-order and tie-order mutants are caught.
+`rules::search_enemy_near_walk` (`search_walk.hpp`, fixture
+`search_walk_near_cases.inc`, 3000; `gen 20000 3`: 9407 picks, no difference;
+`test_search_walk_near`, which counts the cases the view order gets wrong) is
+`ClientSession::near_pick`'s call; a unit outside the near rooms stays only as
+the click's target. Not covered: the near list's order on a real level, and the
+items' places in their room's list.
+
+Not traced: the click flag 2, `FUN_004c51e0`, `FUN_00466de0`, other players as
+units of the finder (`FUN_00466870` -> `FUN_00465c60` for a player target),
+and pets as units of either search (`FUN_00465c60` with a pet, the pet list).
 
 ## The label helpers of `FUN_00454f30`
 
@@ -698,6 +769,6 @@ counter n that runs on through all four runs (starting 0, `++n` before use):
 | corners | 0, 1, 8, 9 | (x0, y0 + 12), (R − 12, y0 + 12), (x0, B + 1), (R − 12, B + 1) |
 
 d2d reads the same, cited from the decompile, no oracle run:
-`apps/d2d/controls.cpp` (the `box` lambda at line 434) has the same runs,
+`apps/d2d/panels/controls.cpp` (the `box` lambda at line 434) has the same runs,
 steps, limits, frame formulas and corners (the draw call is the cel getter,
 and the frame choice is plain arithmetic).

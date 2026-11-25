@@ -15,34 +15,34 @@
 //   --scale <n>       window = 800x600 * n, SDL zooms (also `scale` in d2d.cfg)
 //   --seed <n>        map seed: act 1's layout and the Blood Moor
 
-#include "audio.hpp"
+#include "audio/audio.hpp"
 #include "build_info.hpp"
 #include "common.hpp"
-#include "controls.hpp"
-#include "cursor.hpp"
-#include "cursor_anim.hpp"
 #include "devctl/verbs.hpp"
 #include "devctl_dump.hpp"
-#include "frontend.hpp"
-#include "gamepad.hpp"
-#include "gamepad_map.hpp"
-#include "hw_cursor.hpp"
-#include "keyconfig.hpp"
+#include "frontend/frontend.hpp"
+#include "frontend/lobby.hpp"
+#include "frontend/roster.hpp"
+#include "frontend/title_rules.hpp"
+#include "frontend/video.hpp"
+#include "input/cursor_anim.hpp"
+#include "input/gamepad.hpp"
+#include "input/gamepad_map.hpp"
+#include "input/hw_cursor.hpp"
+#include "input/keyconfig.hpp"
+#include "input/pointer_events.hpp"
+#include "input/touch/input.hpp"
+#include "items/cursor.hpp"
 #include "load.hpp"
-#include "lobby.hpp"
 #include "lockstep.hpp"
+#include "panels/controls.hpp"
 #include "platform.hpp"
-#include "pointer_events.hpp"
-#include "roster.hpp"
+#include "render/world_view.hpp"
 #include "scene.hpp"
 #include "session.hpp"
-#include "title_rules.hpp"
-#include "touch/input.hpp"
 #include "ui.hpp"
-#include "video.hpp"
 #include "watchdog.hpp"
 #include "window.hpp"
-#include "world_view.hpp"
 
 #include <character_name.hpp>
 #include <d2s.hpp>
@@ -53,6 +53,7 @@
 #include <join.hpp>
 #include <lan.hpp>
 #include <log.hpp>
+#include <log_file.hpp>
 #include <mpq.hpp>
 #include <framefeed.hpp>
 #include <palette.hpp>
@@ -1827,8 +1828,8 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                     text_this_frame.clear();
                 }
                 session.typed = text_this_frame;
-                // The act's palette follows the player's level.
-                if (const int act = session.view_act(); act != scene->palette_act)
+                // The act palette follows the player's level: its Levels.txt Pal (Level::palette_act).
+                if (const int act = session.view.level ? session.view.level->palette_act() : session.view_act(); act != scene->palette_act)
                     load_act_palettes(*scene, scene->mpqs, act);
                 session.update(framebuffer, mouse, keys_this_frame, screen, audio, now_ms, last_ms);
                 // A panel key moved the cursor with the view (FUN_00468770's SetCursorPos):
@@ -2160,7 +2161,7 @@ int main(int argc, char** argv) {
     // Warnings in colour: escape codes only work once VT processing is on.
     if (const HANDLE console = GetStdHandle(STD_ERROR_HANDLE); console != INVALID_HANDLE_VALUE) {
         DWORD mode = 0;
-        d2d::log::g_windows_vt = GetConsoleMode(console, &mode) && SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        d2d::log::set_windows_vt(GetConsoleMode(console, &mode) && SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING));
     }
 #endif
 

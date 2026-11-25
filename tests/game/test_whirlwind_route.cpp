@@ -16,8 +16,10 @@
 #include <gamedata.hpp>
 #include <gamedata_load.hpp>
 #include <item_text.hpp>
+#include <level.hpp>
 #include <rules.hpp>
 #include <skills.hpp>
+#include <wear.hpp>
 #include <world.hpp>
 
 #include <cassert>

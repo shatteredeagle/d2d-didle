@@ -6,15 +6,15 @@
 #include "session.hpp"
 
 #include "common.hpp"
-#include "controls.hpp"
-#include "ingame.hpp"
 #include "internal.hpp"
-#include "mini_panel.hpp"
-#include "panels.hpp"
-#include "party.hpp"
+#include "panels/controls.hpp"
+#include "panels/mini_panel.hpp"
+#include "panels/panels.hpp"
+#include "panels/party.hpp"
+#include "panels/storage_close.hpp"
 #include "platform.hpp"
+#include "render/ingame.hpp"
 #include "scene.hpp"
-#include "storage_close.hpp"
 #include "ui.hpp"
 
 #include <cues.hpp>
@@ -89,7 +89,7 @@ auto ClientSession::take_view(std::span<const std::uint8_t> bytes, const View* l
         character.panel = view.panel;
         // A quest's log state sent (S->C 0x5d, FUN_004a2cb0): the Quest Log
         // button, or the open log picks it.
-        // ponytail: acts 1 and 2 and a3q1 .. a3q5 (and a4q1's 0x18) aren't sent at their records' own
+        // ponytail: a1q1 .. a1q4, a1q6, act 2 and a3q1 .. a3q5 (and a4q1's 0x18) aren't sent at their records' own
         // FUN_00544300 flag-1 sites yet: a change in the View's log state stands in for each send of theirs,
         // none at the game's first View (the join sends none). The others' sends are events
         // (rules::quest_log_sent_by_event). FUN_00544190's act test (the player's level's act against the
@@ -128,6 +128,7 @@ auto ClientSession::enter() -> void {
         automap_reveal.new_game();                // its rooms' tiles come with clear flags
         other_automaps.clear();
         quest_log = {};                           // done animations play again in a new game
+        net_alerts.reset();
         alert_clocks.clear();                      // ClientSession is reused when a second game starts on the same level
         spark_trail.clear();                       // ... and the trails were the last game's
         alert_level = nullptr;

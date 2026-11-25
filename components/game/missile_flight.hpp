@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ai.hpp"
+#include "level.hpp"
 
 #include <missiles.hpp>
 #include <rules.hpp>
@@ -107,6 +108,15 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                      std::uint32_t now_ms, Reach&& reach, HitsMonster&& hits_monster, OwnerAlive&& owner_alive, FlightOver&& flight_over) {
     std::vector<Missile> laid;
     const int frame = int(now_ms / 40);
+    // FUN_005a8730, its unit filter: with an owner (EDI), only a unit hostile to it (FUN_00554200)
+    // unless the row has CollideFriend (+0x187); never the owner itself (FUN_00554200 returns 0
+    // when both are one unit, a pet's owner standing for it). The foes past the
+    // players' side are the monsters, with their alignments (Fight::world's monster_foes).
+    const auto hostile = [](const Missile& missile, const Foe& foe) {
+        if (missile.owner < 0) return true;
+        if (foe.monster && foe.monster->id == missile.owner) return false;
+        return (missile.info && missile.info->collide_friend) || !d2d::rules::friends(missile.owner_align, foe.monster ? foe.monster->align : 2);
+    };
     const auto spent = [&](Missile& missile) {
         missile.flight.crossed.clear();
         const bool moving = missile.velocity_x != 0 || missile.velocity_y != 0;
@@ -159,8 +169,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
         // count (data +0x28) is out, one (FUN_004ce530, flags 2) aimed n-ish subtiles off, rand(2n + 1) - n
         // on each axis on its client seed (both 0: x rand(n - 1) + 1), its way that offset, the count CltParam1;
         // likewise its CltSubMissile2 (data +0x2c, flags 0x102: a rand(5) + 1 drawn first, the offset, then its
-        // data +0x28 rand(5) once made), the count CltParam2; each count steps down a frame.
-        // ponytail: the rocks' client hit 33 (CltHitSubMissile1: the small rocks) isn't ported.
+        // data +0x28 rand(5) once made: its hit 33's count), the count CltParam2; each count steps down a frame.
         const auto client_seed = [&]() -> d2d::rules::Rng& {
             if (!missile.client_seeded) {
                 missile.client_seed = client_unit_seed(level, room_of(level, missile.x, missile.y));
@@ -200,7 +209,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                     (void)seed(5);                                  // record +0x30
                     const auto [off_x, off_y] = offset();
                     laid.push_back(aimed(*rock, off_x, off_y));
-                    (void)seed(5);                                  // the rock's data +0x28
+                    laid.back().clt_count[0] = int(seed(5));        // the rock's data +0x28
                     missile.clt_count[1] = missile.info->clt_params[1];
                 }
                 --missile.clt_count[1];
@@ -233,8 +242,15 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
         // A monster's guided one (missile do 7, FUN_005ae780: Bone Spirit)
         // turns to its foe every Param1 frames (0: 5) while that's 4..24 off
         // (FUN_006416d0: each axis less half the sizes, (short + 2 long) / 2);
-        // its owner dead (FUN_005541b0), it ends.
-        if (missile.info && missile.info->srv_do == 7 && !owner_alive(missile.owner)) return true;
+        // its owner dead (FUN_005541b0), FUN_005ae780 returns 2 and FUN_005adbb0
+        // frees it (FUN_00555600): no hit function (FUN_005adf10 isn't run), no
+        // HitSubMissile, and no remove packet (S->C 0x0a, FUN_0053bda0, sends
+        // nothing for a missile), so the client's copy flies on to its own end:
+        // here the server half goes, the drawn half stays.
+        if (missile.info && missile.info->srv_do == 7 && !owner_alive(missile.owner)) {
+            missile.visual_only = true;
+            return false;
+        }
         if (missile.info && missile.info->srv_do == 7 && missile.target >= 2) {          // past the player and merc: found again by id, or lost
             const auto found = std::ranges::find(foes, missile.target_id, &Foe::id);
             missile.target = found == foes.end() ? -1 : int(found - foes.begin());
@@ -298,13 +314,38 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                 return false;
             }
             if (missile.info->srv_do != 5) return false;
-            std::erase_if(*missile.struck, [&](int key) { return key / 16 < frame; });
+            // Keys this frame's: (frame mod 0x40000) x 4096 + the foe's index (the monsters' past the players'
+            // side when they're foes); an older frame's go, a wrapped one's at the latest a round later.
+            const int keyed = frame % 0x40000;
+            std::erase_if(*missile.struck, [&](int key) { return key < 0 || key / 4096 != keyed; });
             // FUN_005ae1f0 -> FUN_00641cb0: the first unit its footprint finds (standing_struck, by the
             // unit's size), that one alone this frame (FUN_005adf10); overlapping flames each burn.
-            // ponytail: the first is the foes' order, not the near rooms' unit lists (newest first).
-            for (auto& foe : foes) {
-                const int key = frame * 16 + int(&foe - foes.data());
-                if (!foe.alive || !standing_struck(missile, foe.x, foe.y, foe.size) || std::ranges::contains(*missile.struck, key)) continue;
+            // FUN_00641cb0 walks its room's near list (room +0 / +0x24: missile.rooms past its own
+            // rect, in that order), each room's units newest first (room +0x74; rules::room_order).
+            std::vector<int> walk;
+            if (missile.rooms.empty()) missile.rooms = reach(missile.x, missile.y);   // a standing one: where it lies
+            if (missile.rooms.size() > 1) {
+                const int origin_x = level.world_x * 5, origin_y = level.world_y * 5;
+                std::vector<int> rooms;
+                for (int listed = 1; listed < int(missile.rooms.size()); ++listed) rooms.push_back(listed);
+                std::vector<d2d::rules::RoomUnit> listed_units;
+                listed_units.reserve(foes.size());
+                for (const auto& foe : foes) {
+                    const int at_x = origin_x + int(std::floor(foe.x * 5)), at_y = origin_y + int(std::floor(foe.y * 5));
+                    const auto holds = std::ranges::find_if(rooms, [&](int listed) {
+                        const auto& rect = missile.rooms[std::size_t(listed)];
+                        return at_x >= rect[0] && at_y >= rect[1] && at_x < rect[0] + rect[2] && at_y < rect[1] + rect[3];
+                    });
+                    listed_units.push_back({ holds == rooms.end() ? -1 : *holds, true, foe.room_stamp });
+                }
+                walk = d2d::rules::room_order(listed_units, rooms);
+            } else {
+                for (int index = 0; index < int(foes.size()); ++index) walk.push_back(index);   // no rooms kept: the foes' order
+            }
+            for (const int index : walk) {
+                auto& foe = foes[std::size_t(index)];
+                const int key = keyed * 4096 + index;
+                if (!foe.alive || !hostile(missile, foe) || !standing_struck(missile, foe.x, foe.y, foe.size) || std::ranges::contains(*missile.struck, key)) continue;
                 missile.struck->push_back(key);
                 const auto& row = *missile.row;
                 const int burn = d2d::rules::resisted_fine(rng.range(row.elo, row.ehi) - d2d::rules::frame_rate_flat(foe.fighter.mdr, missile.info->damage_rate),
@@ -331,6 +372,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
         if (last_unit && missile.last_hit_ms == now_ms) return false;
         for (auto& foe : foes) {
             if (!foe.alive || (moving ? !missile_struck(level, missile, foe.x, foe.y, foe.size) : !standing_struck(missile, foe.x, foe.y, foe.size))) continue;
+            if (!hostile(missile, foe)) continue;
             if (last_unit) {
                 if (missile.last_hit == foe.id) continue;
                 missile.last_hit = foe.id;
@@ -346,7 +388,16 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
             if (taken.hit && missile.info) foe.struck_by(missile.info->hit_class);
             if (missile.info && missile.info->hit_func == 19 && missile.skill >= 0) foe.marked = { missile.skill, missile.level };   // FUN_005ab110
             if (missile.info && missile.info->return_fire && missile.owner >= 0) foe.fired_by.push_back(missile.owner);
-            return !missile.info || missile.info->collide_kill;
+            const bool ends = !missile.info || missile.info->collide_kill;
+            // The client's copy meets the unit too (ClientCol, FUN_004d30c0 -> FUN_004d2d70): with
+            // CollideKill 0 it flies on, but its ExplosionMissile goes off at its spot first.
+            if (!ends && moving && missile.info->client_col && missile.info->explosion && !missile.visual_only) {
+                const auto* explosion = missile.info->explosion;
+                Missile burst{ explosion, missile.x, missile.y, 0, 0, 0, now_ms, now_ms + std::uint32_t(std::max(explosion->range, 1)) * 40, {} };
+                burst.visual_only = true;
+                laid.push_back(std::move(burst));
+            }
+            return ends;
         }
         return false;
     };
@@ -355,8 +406,12 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
     // explosion starts at frame 0: RandStart (+0x17c) is read only by the
     // client's grid maker FUN_004ced60, not by FUN_004cdba0 or FUN_0059fa30
     // (missiles.md).
-    // ponytail: one that flies on through units (CollideKill 0) doesn't
-    // burst at each; a guided one losing its owner bursts as a hit.
+    // One that flies on through units (CollideKill 0) with ClientCol bursts
+    // at each unit the client's copy meets (FUN_004d2d70 runs ExplosionMissile
+    // before it tests CollideKill, then returns 0); a row with no ClientCol
+    // (impfireball, spidergoolay) tests no units there. Not traced: the unit
+    // flag the client reads (+0xc4 bit 2) and FUN_004cd310's change to the
+    // hit mask; a friendly missile's burst per unit (Fight, not here).
     // At its end Baal Taunt's lightning control (hit 58, FUN_005acdf0) sends
     // HitSubMissile1 at a random subtile within sHitPar1 (at least 1) of it,
     // drawn x then y on its seed (+0x20) set to {its subtile x, 666};
@@ -395,9 +450,38 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
         ring(0, 2, sub->param1);
         ring(1, spread, sub->param2);
     };
+    // The client's hit 33 (FUN_004d07e0: mephistoflyingrocksbig's) as it goes off (FUN_004d2d70): its
+    // data +0x28 (the count do 26 gave it) CltHitSubMissile1s (flags 0x102) from where it is, each a
+    // rand(5) + 1 for its record +0x30, then aimed rand(2n + 1) - n subtiles off on each axis (both 0:
+    // x rand(n) + 1), n cHitPar1 (at least 3), its way that offset; all on its client seed (+0x20).
+    const auto rock_shards = [&](Missile& missile) {
+        const auto* shard = missile.info ? missile.info->clt_hit_subs[0] : nullptr;
+        if (!shard || missile.info->clt_hit != 33) return;
+        if (!missile.client_seeded) {
+            missile.client_seed = client_unit_seed(level, room_of(level, missile.x, missile.y));
+            missile.client_seeded = true;
+        }
+        auto& seed = missile.client_seed;
+        const int spread = std::max(missile.info->clt_hit_pars[0], 3);
+        const float speed = missile_speed(*shard, missile.level);
+        for (int made = 0; made < missile.clt_count[0]; ++made) {
+            (void)seed(5);                                          // record +0x30
+            int off_x = int(seed(2 * spread + 1)) - spread;
+            const int off_y = int(seed(2 * spread + 1)) - spread;
+            if (off_x == 0 && off_y == 0) off_x = int(seed(spread)) + 1;
+            const float length = std::max(std::hypot(float(off_x), float(off_y)), 0.01f);
+            Missile small = missile_from(missile, *shard, missile.x, missile.y, float(off_x) / length * speed, float(off_y) / length * speed, now_ms);
+            small.visual_only = true;
+            small.aim_at = std::pair{ missile.x + float(off_x) / 5, missile.y + float(off_y) / 5 };
+            small.way_x = off_x; small.way_y = off_y;
+            small.subtile_x = int(std::floor(missile.x * 5)); small.subtile_y = int(std::floor(missile.y * 5));
+            laid.push_back(std::move(small));
+        }
+    };
     std::erase_if(ms_, [&](Missile& missile) {
         if (!spent(missile)) return false;
         if (now_ms >= missile.dies || missile.flight_over) hit_spawn(missile);
+        if (now_ms < missile.dies || (missile.info && missile.info->always_explode)) rock_shards(missile);
         if (const auto* explosion = missile.info ? missile.info->explosion : nullptr; explosion && !missile.visual_only && (now_ms < missile.dies || missile.info->always_explode)) {
             Missile burst{ explosion, missile.x, missile.y, 0, 0, 0, now_ms, now_ms + std::uint32_t(std::max(explosion->range, 1)) * 40, {} };
             burst.visual_only = true;

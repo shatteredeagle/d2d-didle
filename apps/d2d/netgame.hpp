@@ -8,11 +8,14 @@
 // casts, items or own moves to the host yet (tier C).
 #pragma once
 
-#include "party.hpp"
+#include "panels/party.hpp"
 
+#include <combat.hpp>
+#include <d2gs/s2c.hpp>
 #include <d2s_items.hpp>
 #include <join.hpp>
 #include <net_log.hpp>
+#include <overlays.hpp>
 #include <quests.hpp>
 #include <shake.hpp>
 #include <tcp.hpp>
@@ -50,14 +53,25 @@ struct NetGame {
         int mode = -1;                // a monster's last unit command (0x69..0x6c: 8 dying, 0xa attack, ...), -1 none
         std::uint32_t owner = 0;      // a pet's or merc's player (0xac's owner), 0 none
         std::uint32_t mode_ms = 0;    // when it came (steady ms)
+        std::optional<std::pair<float, float>> attack_aim;
+        d2d::rules::FixedAnimationClock attack_pose;
         std::unordered_map<std::uint32_t, d2d::d2s::Item> worn;   // another player's: by item id (0x9d)
-        int skill = -1;               // a player's last skill (0x4c / 0x4d), Skills.txt id
+        int skill = -1;               // a player or Council skill (0x4c / 0x4d), Skills.txt id
         std::uint32_t skill_ms = 0;   // when (steady ms)
         float skill_x = 0, skill_y = 0;   // where it went
+        std::vector<int> cast_starts;    // received 0x4c / 0x4d starts awaiting the view
+        d2d::rules::OneShots cast_overlays;
+        // The current monster skill command's aim. Target IDs use the units map key.
+        std::optional<std::uint64_t> cast_target;
+        int cast_level = 0;
+        bool cast_action = false;    // the current mode passed its action frame
         std::uint64_t follow = 0;     // a monster's 0x68 target (type << 32 | id), re-pathed to while it walks; 0 none
         std::uint32_t follow_ms = 0;  // when it last was (steady ms)
         int velocity_pct = 100;       // a monster's stat 0x43 velocitypercent, from its moves (0x67 / 0x68)
         std::vector<int> states;      // the States.txt rows the host has on it (0xa8 / 0xaa set, 0xa9 end)
+        std::optional<int> animation_base_velocity;
+        std::unordered_map<int, d2d::net::d2gs::s2c::AnimationStats> animation_states;
+        [[nodiscard]] auto animation_stats() const -> d2d::net::d2gs::s2c::AnimationStats;
         int boss_flags = 0;           // a monster's 0xac boss bits: 1 champion, 2 unique, 4 superunique, 8 minion, 0x10 ghostly
         int super = -1;               // its SuperUniques row, -1 none
         std::vector<int> mods;        // its MonUMod mods
@@ -238,12 +252,14 @@ struct NetGame {
     d2d::rules::QuestLogStates quest_log{};
     d2d::rules::QuestGameFlags game_quests{};
     int den_left = 0;
+    int arreat_left = 0;   // DAT_007bf2ac
     bool quest_log_known = false;
     // An NPC's quest lines as the host has them for us (0x27 mode 1), for
     // the client to take: what its menu greets with and lists under Talk.
     struct NpcQuest { std::uint32_t id = 0; std::vector<d2d::rules::QuestMsg> lines; };
     std::vector<NpcQuest> npc_quests;
     std::vector<std::uint32_t> npc_alerts;
+    bool npc_talk_opened = false;              // 0x28 for another unit than ours (an NPC's talk), for the client to take
     struct Sky { int phase = 0, time = 0; bool eclipse = false; };
     std::optional<Sky> sky;
     bool cube_opened = false;                  // the host opened our Cube (0x77 0x15), for the client to take                    // the act's day the host set (0x53: the Tainted Sun's dark), for the client to take     // NPCs the host balloons for us (0x8a: the "!"), for the client to take

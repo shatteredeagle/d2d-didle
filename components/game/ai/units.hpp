@@ -89,6 +89,7 @@ struct UnitState {
     int room_seen = -2;
     const Level* room_level = nullptr;        // the level room_seen is a room of: crossing to another restamps
     std::uint32_t room_stamp = 0;
+    std::uint32_t made_stamp = 0;             // its first room_stamp: still equal, it hasn't left the room it was made in
     int budget = 0;                   // a monster walk's re-path budget, points (path +0x94)
     int path_points = 0;              // points the route had when made
     std::uint16_t path_word = 0;      // path +0x54: the door bit (0x800) its steps met since its path was made (path_frame)
@@ -114,28 +115,9 @@ struct Crowd {
     // Marks that count while their flag is on: a monster's leap landing (Monster::landing_mark while
     // `leaping`), so one taken mid-frame holds for the monsters that think after it.
     std::vector<std::pair<const UnitState*, const bool*>> held;
-    [[nodiscard]] bool at(float x, float y, const UnitState* self) const {
-        static const UnitShape player;
-        return at(x, y, self ? self->shape : player, self);
-    }
+    [[nodiscard]] bool at(float x, float y, const UnitState* self) const;
     // As something of shape `mover` would stand there, `self` not counted.
-    [[nodiscard]] bool at(float x, float y, const UnitShape& mover, const UnitState* self) const {
-        const int sub_x = int(std::floor(x * 5)), sub_y = int(std::floor(y * 5));
-        const int half = mover.size / 2;
-        auto covers = [&](int cell_x, int cell_y) {
-            if (mover.pattern == 0) return cell_x == sub_x && cell_y == sub_y;
-            if (mover.box()) return cell_x >= sub_x - half && cell_x < sub_x - half + mover.size && cell_y >= sub_y - half && cell_y < sub_y - half + mover.size;
-            return std::abs(cell_x - sub_x) + std::abs(cell_y - sub_y) <= 1;
-        };
-        const auto blocks = [&](const UnitState* other) {
-            if (other == self || !other->shape.stamps() || !(other->shape.bit() & mover.mask)) return false;
-            const int other_x = int(std::floor(other->x * 5)), other_y = int(std::floor(other->y * 5));
-            if (covers(other_x, other_y)) return true;
-            static constexpr std::pair<int, int> kNeighbours[] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
-            return other->shape.box() && std::ranges::any_of(kNeighbours, [&](const auto& step) { return covers(other_x + step.first, other_y + step.second); });
-        };
-        return std::ranges::any_of(units, blocks) || std::ranges::any_of(held, [&](const auto& mark) { return *mark.second && blocks(mark.first); });
-    }
+    [[nodiscard]] bool at(float x, float y, const UnitShape& mover, const UnitState* self) const;
 };
 
 // A monster in the level: its type (MonStats row), composite recipe with
@@ -240,13 +222,19 @@ struct Monster {
     // good one only from list 8. A prisoner (FUN_00588600's) is in none till its
     // think finds its door broken (FUN_005ee3c0 -> FUN_005b1990(8)).
     bool listed = true;
+    int pet_serial = 0;                       // Hero::list_serial when Conversion / Mind Blast put it in its caster's list (FUN_005b1900 at 0x5d0501 / 0x5d73xx), 0 never
     int seq_sound = 0, seq_sounds = 0;        // a Jab sequence's event-3 rows passed and its dosound b: played or dropped each frame (Fight::monster_sounds)
     std::uint32_t sound_ms = 0, neutral_ms = 0, step_ms = 0;   // its last sound, Neutral, footstep (unit +0x7c / +0x80 / +0x84)
     std::uint32_t sound_tick = 0;             // the tick its Neutral last rolled
     int hit_class = 0;                        // the last hit's (unit +0xb0): the impact its GH / KB / DT plays
     int struck_by = -1;                       // the Foe::id that last struck at it, -1 none (unit +0xa0, FUN_00621d50 from FUN_0057c6c0)
     std::uint32_t mode_until = 0;             // ms: an attack / get-hit / death ends
+    std::optional<std::uint32_t> scheduled_action_ms;  // action deadline set when the mode starts
+    std::optional<std::uint32_t> scheduled_anim_position;  // visible position, in 256ths of a frame
+    std::uint32_t scheduled_anim_ms = 0;        // last whole tick included in that position
+    std::optional<std::uint32_t> scheduled_older_think_ms;  // think already pending when the mode queued its events
     bool lifeless = false;                    // its life rolled 0 (FUN_00573cb0): held at one point, any landed hit kills it
+    std::uint32_t regen_from = 0;             // ms: a pet's unit event 3 (its regeneration) runs from this frame; 0 not filed
     // Its think event (unit event 2): due at next_act, pending while that's
     // after thought_ms, when its think last ran. One due runs mid-mode too.
     std::uint32_t next_act = 0, thought_ms = 0;
@@ -283,6 +271,7 @@ struct Monster {
     // (FUN_005a6830 returns at once).
     bool no_exp = false, no_drop = false;
     int cage = -1;                            // a5q2's prisoner: its cage's slot (Spawn::cage)
+    bool preset = false;                      // made by its room's preset units (Spawn::preset)
     // Damage over time (life a millisecond, until when) and a chill.
     double poison_rate = 0, bleed_rate = 0, dot_acc = 0;
     std::uint32_t poison_until = 0, bleed_until = 0, chill_until = 0;
@@ -536,7 +525,7 @@ struct Foe {
     // Who struck at it in melee this frame (Shiver Armor), of those whose blow landed (damagedinmelee,
     // FUN_0057c6c0 0x57c7a5: result flag 1 (& 1); Clay Golem's slow) and whose landed with physical damage
     // (Frozen Armor: the record's +8 over 0 in 256ths, Taken::physical_fine; elements alone don't count;
-    // ponytail: an absorb (Energy Shield, event 0xb before the reduction, 0x57c2fc) lowers +8 in game.exe first),
+    // an absorb, Energy Shield or Bone Armor, lowers +8 first: Fight::absorb prunes it after them),
     // by Monster::id: monsters born this frame may move the vector.
     std::vector<int> melee_by, landed_by, damaged_by;
     std::vector<int> fired_by;                // the owners of the ReturnFire missiles that reached it this frame (Chilling Armor)
@@ -575,6 +564,7 @@ struct Foe {
     bool a3q5_done = false;                   // a player, or its pet, with quest 0x15 bit 0 (the zealots spare it)
     int blessed = 0;                          // the wisps' dance's magic find (stat 0x50) put on it this frame
     d2d::rules::DiabloPick pick;              // what Diablo's target score reads off it (FUN_005e8530)
+    int listed = 0;                           // a pet's or merc's place in the player's list: the later it entered (FUN_005b1900), the earlier it is tried
     int id = -1;                              // a pet's or monster's Monster::id; a player's -2 - 2 x Hero::id, their merc's one below
     int striker_id = -1;                      // the Monster::id of the last blow that landed this frame, -1 none (the killer, FUN_0057cee0)
     // `striker`: the Monster::id it came from (FUN_0057cee0's attacker), -1 none.
@@ -612,6 +602,7 @@ struct Missile {
     std::uint32_t born = 0, dies = 0;
     d2d::rules::MonStats src;                 // a monster's: its stats, A2 damage = the missile's
     int owner = -1;                           // a monster's: its Monster::id (unit +0x98, FUN_00552fd0)
+    int owner_align = 0;                      // a monster's: its owner's alignment (FUN_005a8730 strikes only its foes)
     int min = 0, max = 0, attack_rating = 0, level = 1;  // the merc's: damage, attack rating, level; a skill's level
     bool friendly = false;                    // the merc's, the player's: hits monsters, not the player
     int caster = 0;                           // a friendly one's player (Fight::Hero::id), whose credit, leech and skills it carries
@@ -644,7 +635,7 @@ struct Missile {
     float origin_x = 0, origin_y = 0;                     // where it came from (Blade Sentinel goes back and forth)
     int turn = 0;                             // Frozen Orb's direction index (do 15)
     int subtile_x = 0, subtile_y = 0;         // a Bone Wall maker's (do 13) subtile as it last laid or started; `hops` its pieces left, `target_id` the first piece
-    std::array<int, 2> clt_count{};           // client do 26's frames to its next CltSubMissile1 / 2 (missile data +0x28 / +0x2c)
+    std::array<int, 2> clt_count{};           // client do 26's frames to its next CltSubMissile1 / 2 (missile data +0x28 / +0x2c); a rock's [0], its hit 33's count
     int way_x = 0, way_y = 0;                 // client do 27's way in subtiles (data +0x28 / +0x2c): its target is its spot plus it
     int pierce = 0;                           // the player's: pierce charges left (stat 0x148: FUN_0059f940 sets, FUN_005ada80 spends)
     int last_hit = -1;                        // the monster it last struck (missile data +0x1c, FUN_0064a400), -1 none
