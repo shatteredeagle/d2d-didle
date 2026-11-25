@@ -401,6 +401,10 @@ void relevel(Level& level, const std::vector<std::size_t>& came_up, const GameDa
 // The near list of the room holding (x, y) cells: each (level, room index) in game.exe's order; empty outside
 // every room.
 std::vector<std::pair<const Level*, int>> near_rooms(const GameData& game_data, const Level& level, float x, float y);
+// The pad a teleport pad (OperateFn 27, FUN_00581bf0) takes the player to: another pad of its row in its own
+// room, else one in the first room of its near list (same level) that has one; -1 none. `npc_index` is the
+// Level::npcs index. The one rule World::operate and `debug pads` share.
+int teleport_pad_target(const GameData& game_data, const Level& level, int npc_index);
 // The room holding (x, y) cells (its Level::rooms index), -1 none.
 int room_of(const Level& level, float x, float y);
 // Room `index`'s rect, level tiles: its Level::rooms entry, or the camp's
