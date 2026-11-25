@@ -423,6 +423,22 @@ void DebugVerbs::add_level() {
         d2d::game::relevel(level, came_up, session.world.game_data, &session.world.fight.spawning);   // the camp's rooms next door kept; `debug tiles server` shows it
         return std::format("ok {}\n", came_up.size());
     });
+    // `debug rooms up`: every room of the level comes into play (its preset objects, NPCs and monsters made) with the player staying
+    // where it stands. NPCs and objects exist only as their room is up (Fight::rooms_up -> player_moved), at arrival the near list only:
+    // in Kurast Docktown 9 of 48 rooms, so `npcs` lists Hratli and Natalya but not Ormus, Meshif, Alkor, Asheara or Cain. The verb
+    // runs the very call a walk makes for each room's middle (what a `debug warp` lattice did), then once for the player's own room.
+    add("rooms", [this](const Args& args) -> Reply {
+        if (args.size() < 3 || args[2] != "up" || !session.level || !session.world.game_data) return std::nullopt;
+        if (session.net_game) return std::string("err state joined game: the rooms are the host's\n");
+        const auto& level = *session.level;
+        const auto npcs_before = level.npcs.size(), monsters_before = session.world.fight.monsters.size();
+        const float home_x = session.player.x, home_y = session.player.y;
+        for (const auto& room : level.rooms)
+            session.world.fight.rooms_up(level, float(room.x) + float(room.width) / 2, float(room.y) + float(room.height) / 2, false);
+        session.world.fight.rooms_up(level, home_x, home_y, false);
+        return std::format("ok rooms={} npcs={}->{} monsters={}->{}\n", level.rooms.size(), npcs_before, level.npcs.size(),
+                           monsters_before, session.world.fight.monsters.size());
+    });
     add("tiles", [this](const Args& args) -> Reply {   // every picked tile: `x y wall|floor|shadow o<orientation> <dt1>:<index>` (whisper town's form, level cells)
         if (!session.level) return std::nullopt;
         const auto& level = *session.level;

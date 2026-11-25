@@ -107,6 +107,7 @@ void DebugVerbs::add_lab() {
             { "missiles", "missiles: one row per live missile: unit, id, x, y, dx, dy (unit vector), speed (cells/s), owner type, owner unit, ttl ticks, friendly, name" },
             { "pin", "pin on [radius 3..8 subtiles]|off|status: wall the player into a pocket (collision ring), or take it down" },
             { "quest", "quest <q> [show|reset]: done (bit 0) | quest list: nonzero records | quest words: all 48 live words of the three difficulties | quest set <q> <flags 0..0xffff> | quest bit <q> <0..15> on|off | quest join: re-run the act's join" },
+            { "rooms", "rooms up: every room of the level into play with the player where it stands (NPCs, objects, monsters of the whole level exist; SETUP)" },
             { "spawn", "spawn <MonStats id|row> [n 1..20] [near] [champion|unique [mod ids]]: monsters round the player (field level) | spawn super <name|index> [group]: a named superunique with its own mods and treasure class (SuperUniques.txt; index = its row without Expansion)" },
             { "states", "states: the player buffs and cursed monsters | states set <skill> [level] | states clear <skill>|all: the player self states (offline --no-save only)" },
             { "stat", "stat <0..15> <value>: a character stat (14 purse, 15 stash)" },
