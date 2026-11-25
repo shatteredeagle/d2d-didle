@@ -31,6 +31,11 @@ def mk(s, code, q=2, force=False):
     return rec
 
 
+def vw(text):
+    """The unit's own fields: the ground line's `at=` prefix and the colour suffix are not part of the unit."""
+    return re.sub(r" inv_tint=.*$", "", re.sub(r"^at=\S+ ", "", text))
+
+
 def worn(s):
     rows = {}
     for m in re.finditer(r"^\[(\w+) loc=1 slot=(\d+) .*?id=(\d+)", s.cmd("items"), re.M):
@@ -79,7 +84,7 @@ check(o and o["slot"] == "3" and o["removed"] == [], f"equipdirect torso: {r}")
 w = worn(s)
 check(3 in w and w[3][0] == "qui", "the torso is worn after one call")
 cur = full(s.cmd(f"item full {o['id']}"))[o["id"]]
-check(cur["view"] == torso["view"], "mods intact: the worn unit's view equals the recorded one")
+check(vw(cur["view"]) == vw(torso["view"]), "mods intact: the worn unit's view equals the recorded one")
 check("id'd=1" in cur["view"] or "id'd=1" not in torso["view"], "an identified unit stays identified")
 
 # 2b. swap returns the old hex; the new one is worn
@@ -97,7 +102,7 @@ check(3 not in worn(s), "the torso is gone from the body")
 r, o = eq(s, dict(raw=m.group(2)), 3)
 check(o is not None, f"re-equip the returned hex: {r[:80]}")
 back = full(s.cmd(f"item full {o['id']}"))[o["id"]]
-check(back["norm"] == torso["norm"] and back["view"] == torso["view"], "round trip: same norm and same view")
+check(back["norm"] == torso["norm"] and vw(back["view"]) == vw(torso["view"]), "round trip: same norm and same view")
 check(s.cmd("item unequipdirect 3").startswith("ok") and s.cmd("item unequipdirect 3").startswith("err empty"), "second unequip of an empty slot: err empty")
 
 # 2d. hands: sword + shield, then a two-hander removes both, then a shield removes the two-hander
@@ -105,7 +110,7 @@ eq(s, sword, 4); eq(s, shield, 5)
 check(set(worn(s)) >= {4, 5}, "sword and shield worn")
 r, o = eq(s, two, 4)
 check(o and len(o["removed"]) == 2, f"a two-hander removes sword and shield: {r[:100]}")
-check(5 not in worn(s) and worn(s).get(4, ("",))[0] == "2hs", "only the two-hander is worn")
+check(5 not in worn(s) and worn(s).get(4, ("",))[0] == "2hs", f"only the two-hander is worn in the hands: {worn(s)}")
 shield2 = mk(s, "buc")
 r, o = eq(s, shield2, 5)
 check(o and len(o["removed"]) == 1, f"a shield removes the two-hander: {r[:100]}")
@@ -118,7 +123,7 @@ orb = mk(s, "ob1")
 if orb:
     check(s.cmd(f"item equipdirect {orb['raw']} 5").startswith("err class"), "a Sorceress orb on a Paladin: err class")
 plate = mk(s, "plt")
-s2 = Session(["--lab-verbs"], cls=3)
+s2 = Session(["--lab-verbs", "--vault-verbs"], cls=3)
 plate2 = mk(s2, "plt")
 r = s2.cmd(f"item equipdirect {plate2['raw']} 3")
 check(r.startswith("err str") or r.startswith("err level"), f"plate mail at clvl 1: err str|level ({r.strip()[:60]})")
