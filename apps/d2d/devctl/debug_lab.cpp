@@ -135,7 +135,7 @@ void DebugVerbs::add_lab() {
     add("layout", [this](const Args& /*args*/) -> Reply {   // where the act's levels sit (act tiles): level, x, y, width, height
         if (!session.world.game_data || !session.level) return std::nullopt;
         std::string out;
-        for (const auto& placed : session.world.game_data->layout_of(session.level->id))
+        for (const auto& placed : session.world.game_data->layouts.layout_of(session.level->id))
             out += std::format("{}\t{}\t{}\t{}\t{}\n", placed.level, placed.x, placed.y, placed.width, placed.height);
         return out + "ok\n";
     });
