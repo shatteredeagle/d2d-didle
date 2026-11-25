@@ -7,7 +7,7 @@
 
 #include "ai.hpp"
 #include "inventory.hpp"
-#include "panels.hpp"
+#include "panels/panels.hpp"
 #include "session.hpp"
 
 #include <d2s_items.hpp>
