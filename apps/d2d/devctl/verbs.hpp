@@ -81,6 +81,55 @@ inline void click_mods_end_frame() {
     SDL_SetModState(click_saved_mods());
 }
 
+// `cmd skillhold <id> <x> <y> <unit> <frames> [left]` (fork lab, bot design input-cast-verbs.md section 2): the
+// hand's skill held for `frames` game frames (40 ms world ticks). It sets the hand as `cmd select` does, then sends
+// one held frame's UseSkill per world tick, as a held button does (input.cpp hold_hand: the latched unit while it is
+// alive and targetable, else the spot, kSkill), and lets go at the end: there is no release message (a held
+// button only stops sending), so letting go is: nothing more is sent. It also lets go, early, when the hero dies,
+// the level changes or the game is left; `cmd skillhold status` reads the last hold.
+struct VerbHold {
+    int skill = 0, unit = -1, frames = 0, sent = 0, casts = 0, level = -1;
+    float x = 0, y = 0;
+    bool left = false, active = false, was_busy = false;
+    std::uint32_t last_tick = ~0u;
+    std::string end = "none";
+};
+inline VerbHold& verb_hold() { static VerbHold hold; return hold; }
+
+inline std::string verb_hold_status() {
+    const auto& hold = verb_hold();
+    return std::format("held={} casts={} frames={} state={}\n", hold.sent, hold.casts, hold.frames, hold.active ? "running" : hold.end);
+}
+
+// Once a frame from main()'s loop (beside click_mods_end_frame).
+inline void verb_hold_frame(ClientSession& session, bool in_game) {
+    auto& hold = verb_hold();
+    if (!hold.active) return;
+    const auto let_go = [&](const char* why) { hold.active = false; hold.end = why; };
+    if (!in_game || !session.world.actor || !session.world.fight.actor) return let_go("left");
+    if (session.world.fight.dead()) return let_go("dead");
+    if (!session.level || session.level->id != hold.level) return let_go("level");
+    // casts: the hero's sequences that started while held (pmode none -> a mode)
+    const bool busy = session.world.fight.actor->pmode >= 0;
+    if (busy && !hold.was_busy) ++hold.casts;
+    hold.was_busy = busy;
+    if (hold.sent >= hold.frames) return let_go("done");
+    const std::uint32_t tick = session.world.now / 40;
+    if (tick == hold.last_tick) return;    // one held frame per game frame
+    hold.last_tick = tick;
+    int unit = hold.unit;
+    float x = hold.x, y = hold.y;
+    if (unit >= 0) {
+        const int index = session.world.fight.monster_index(unit);
+        const auto* monster = index >= 0 ? &session.world.fight.monsters[std::size_t(index)] : nullptr;
+        if (monster && monster->alive() && monster->targetable()) { x = monster->unit.x; y = monster->unit.y; }
+        else unit = hold.unit = -1;        // the latched target is gone: the spot (hand_hold::Held::kSkill)
+    }
+    const auto pick = session.skillbar.hand(hold.left);
+    session.send(cmd::UseSkill{ hold.skill, x, y, unit, hold.left, pick.skill == hold.skill ? pick.item : -1 });
+    ++hold.sent;
+}
+
 // A screen's name in `state` replies.
 const char* screen_name(Screen screen) {
     switch (screen) {
@@ -178,6 +227,21 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
             if (session.net_game) session.net_game->hand(skill, left);
             session.send(cmd::SelectSkill{ skill, left });
         }
+        else if (verb == "skillhold" && verb_args.size() >= 3 && verb_args[2] == "status") return verb_hold_status() + "ok\n";
+        else if (verb == "skillhold" && verb_args.size() >= 7) {
+            const int skill = int_arg(2, 0), frames = int_arg(6, 0);
+            const bool left = int_arg(7, 0) != 0;
+            if (!session.world.actor || session.world.fight.dead() || !session.level) return std::string("err skillhold: not in a game or dead\n");
+            if (frames < 1 || frames > 2500) return std::string("err skillhold: frames 1..2500\n");
+            if (skill != 0 && !session.skill_known(session.skillbar.character.name, skill)) return std::string("err skillhold: skill ") + std::to_string(skill) + " is not on the hero\n";
+            if (verb_hold().active) return std::string("err skillhold: a hold is running\n");
+            session.skillbar.choose(left, { skill, -1 });          // the hand, as `cmd select`
+            if (session.net_game) session.net_game->hand(skill, left);
+            session.send(cmd::SelectSkill{ skill, left });
+            verb_hold() = VerbHold{ .skill = skill, .unit = int_arg(5), .frames = frames, .level = session.level->id,
+                                    .x = float_arg(3), .y = float_arg(4), .left = left, .active = true };
+            return std::format("ok hold={} skill={} {}\n", frames, skill, left ? "left" : "right");
+        }
         else if (verb == "repair" && verb_args.size() >= 3) session.send(cmd::Repair{ int_arg(2) });   // <item id>, or -1 for the repair-all button (needs the vendor's panel open: the store npc)
         else if (verb == "tobelt" && verb_args.size() >= 3) session.send(cmd::ToBelt{ int_arg(2, 0) });   // the held item into belt box n (0..15)
         else if (verb == "belt" && verb_args.size() >= 4 && verb_args[2] == "put") {   // belt put <item> [box]: a pack item to the belt (no shift-click in d2d)
@@ -206,7 +270,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         else if (verb == "sell" && verb_args.size() >= 3) session.send(cmd::Sell{ int_arg(2) });
         else if (verb == "close") session.send(cmd::CloseTrade{});
         else return std::string("err cmd move <x> <y> | skill <id> <x> <y> [unit] [left] | interact <npc> | pickup <unit> | resurrect"
-                                " | stat <stat> [n] | skillpt <index> | select <skill> <left> | belt <slot> | belt put <item> [box] | tobelt <box> | waypoint <npc> <level>"
+                                " | stat <stat> [n] | skillpt <index> | select <skill> <left> | skillhold <id> <x> <y> <unit> <frames> [left] | skillhold status | belt <slot> | belt put <item> [box] | tobelt <box> | waypoint <npc> <level>"
                                 " | caravan <npc> | imbue <npc> [item] | place <object> [item] | hand <item> | body <slot> | drop <item> | idwith <tool> <item> | stashgold <n> deposit|withdraw | grid <col> <row> | use <item> | said <npc> <string> | chat <npc|-1>"
                                 " | trade <npc> [gamble] | buy <stock> | sell <item> | repair <item|-1> | close\n");
         return std::string("ok\n");
@@ -336,7 +400,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     // Capabilities the bot can feature-detect: `caps` lists the verb names this build answers (item verbs only with
     // --lab-verbs; they are lab tooling like the debug set-ups).
     channel.on("caps", [](const std::vector<std::string>&) {
-        std::string list = "state.caps,input.select,input.repair,input.menu-choose,input.item-equip,input.item-unequip,input.item-move,input.item-identify,input.item-drop,input.gold-stash,input.buy,input.sell,input.waypoint,input.portal,input.pickup";
+        std::string list = "state.caps,input.select,input.repair,input.menu-choose,input.item-equip,input.item-unequip,input.item-move,input.item-identify,input.item-drop,input.gold-stash,input.buy,input.sell,input.waypoint,input.portal,input.pickup,input.use-item,input.cast-unit,input.cast-point,input.cast-hold";
         if (DebugVerbs::item_verbs()) list += ",ui.labels";
         if (DebugVerbs::item_verbs()) list += ",item.equip,item.unequip,item.move,item.identify,item.drop,gold.stash,item.merc-equip,item.merc-unequip";
         if (DebugVerbs::read_combat()) list += ",read.minions,read.skillstate,read.combat-events";

@@ -2087,6 +2087,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             if (d2d::lockstep::clock().lockstep) channel.wait(5);
             else pace_frame(frame_start_ns, frame_budget(win.window));
         }
+        verb_hold_frame(session, screen == Screen::InGame);
         click_mods_end_frame();
         d2d::lockstep::after_frame(channel);
     }
