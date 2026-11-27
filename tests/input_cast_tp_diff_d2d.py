@@ -360,43 +360,76 @@ if "cast" in parts_wanted:
         v.close(); r.close()
 
 
-# ---- hold: `cmd skillhold` against a held right button at the same spot ---------------------------------------------
+# ---- hold: `cmd skillhold` against a held mouse button --------------------------------------------------------------
+# Only the LEFT button can be held from devctl: main.cpp drops mouse.rdown every frame unless SDL_GetMouseState shows the
+# right button, and a pushed event does not set that state (V by source read and by this test: a pushed right press casts
+# once, the hold never repeats). So the twin is a left-hand hold latched on a monster (hand_hold::Held::kLatched); the
+# right-hand holds (a channel and a repeat) are checked on the verb run alone: more than one cast while held, none after.
+def hold_digest(s):
+    d = cast_digest(s)
+    d.pop("left"); d.pop("right")    # both end with the held skill on the hand
+    return d
+
+
 if "hold" in parts_wanted:
-    for cls, skill, left, name in ((SORC, 41, False, "Inferno (channel), right hand"), (SORC, 36, False, "Fire Bolt (repeat), right hand")):
-        v, r = Session(cls), Session(cls)
+    frames = 50
+    v, r = Session(PALADIN), Session(PALADIN)
+    try:
+        for s in (v, r):
+            setup_caster(s, (106,))    # Zeal: a repeat skill of the left hand
+            assert s.cmd("debug spawn fallen1 1 near").startswith("ok"); s.step(2)
+            m = next(m for m in s.monsters() if m["code"] == "fallen1")
+            assert s.cmd(f"debug mon set {m['id']} maxlife 4000 life 4000").startswith("ok")
+            s.step(1)
+        def verb_hold(s):
+            s.step(2, True)
+            m = next(m for m in s.monsters() if m["code"] == "fallen1")
+            reply = s.cmd(f"cmd skillhold 106 {m['x']:.2f} {m['y']:.2f} {m['id']} {frames} 1")
+            s.step(frames - 1, True)
+            return reply
+        def mouse_hold(s, _reply):
+            s.cmd("cmd select 106 1"); s.step(1, True)
+            m = next(m for m in s.monsters() if m["code"] == "fallen1")
+            s.cmd(f"move {m['sx']} {m['sy']}"); s.step(1, True)
+            s.cmd(f"click {m['sx']} {m['sy']} down"); s.step(frames - 1, True)
+            s.cmd(f"click {m['sx']} {m['sy']} up")
+        step("hold", "Zeal held on a Fallen, left hand (skillhold against a held left button)", v, r, verb_hold, mouse_hold, hold_digest, 1)
+        print(f"     verb status: {v.cmd('cmd skillhold status').splitlines()[0]}  mana {v.state()['mana']} / {r.state()['mana']}  "
+              f"fallen {[m['hp'] for m in v.monsters() if m['code'] == 'fallen1']} / {[m['hp'] for m in r.monsters() if m['code'] == 'fallen1']}")
+        v.step(30); r.step(30)
+        a, b = hold_digest(v), hold_digest(r)
+        late = sorted(k for k in a if a[k] != b[k])
+        results.append(("hold", "Zeal after the release, 30 ticks on", late))
+        print(f"{'OK  ' if not late else 'DIFF'} hold  Zeal after the release, 30 ticks on" + (f"  differs: {late}" if late else ""))
+        for k in late:
+            print(f"     verb {k}: {a[k]}\n     ref  {k}: {b[k]}")
+    finally:
+        v.close(); r.close()
+    for skill, name in ((41, "Inferno (channel), right hand"), (36, "Fire Bolt (repeat), right hand")):
+        v = Session(SORC)
         try:
-            for s in (v, r):
-                setup_caster(s, (skill,))
-                assert s.cmd("debug spawn fallen1 3 near").startswith("ok"); s.step(2)
-            frames = 50
-            def verb_hold(s):
-                s.step(2, True)
-                cx, cy = (float(x) for x in s.state()["cam"].split(","))
-                reply = s.cmd(f"cmd skillhold {skill} {cx + 3:.2f} {cy + 1:.2f} -1 {frames} {1 if left else 0}")
-                s.step(frames - 1, True)
-                return reply
-            def mouse_hold(s, _reply):
-                s.cmd(f"cmd select {skill} {1 if left else 0}"); s.step(1, True)
-                sx, sy = SCREEN_W // 2 + round((3 - 1) * ISO_W / 2), VIEW_Y + round((3 + 1) * ISO_H / 2)
-                s.cmd(f"move {sx} {sy}"); s.step(1, True)
-                s.cmd(f"{'click' if left else 'rclick'} {sx} {sy} down"); s.step(frames - 1, True)
-                s.cmd(f"{'click' if left else 'rclick'} {sx} {sy} up")
-            def hold_digest(s):
-                d = cast_digest(s)
-                d.pop("left"); d.pop("right")    # both end with the held skill on the hand
-                return d
-            dv, dr = step("hold", name, v, r, verb_hold, mouse_hold, hold_digest, 1)
-            status = v.cmd("cmd skillhold status")
-            print(f"     verb status: {status.splitlines()[0]}")
-            v.step(30); r.step(30)
-            a, b = hold_digest(v), hold_digest(r)
-            late = sorted(k for k in a if a[k] != b[k])
-            results.append(("hold", name + " (after the release, 30 ticks on)", late))
-            print(f"{'OK  ' if not late else 'DIFF'} hold  {name} after the release: {v.cmd('cmd skillhold status').splitlines()[0]}" + (f"  differs: {late}" if late else ""))
-            for k in late:
-                print(f"     verb {k}: {a[k]}\n     ref  {k}: {b[k]}")
+            setup_caster(v, (skill,))
+            mana0 = int(v.state()["mana"].split("/")[0])
+            cx, cy = (float(x) for x in v.state()["cam"].split(","))
+            reply = v.cmd(f"cmd skillhold {skill} {cx + 3:.2f} {cy + 1:.2f} -1 {frames} 0")
+            seen = set()
+            for _ in range(frames // 5):
+                v.step(5)
+                seen |= {(m[0], m[1], m[2]) for m in cast_digest(v)["missiles"]}
+            v.step(2)
+            status = v.cmd("cmd skillhold status").splitlines()[0]
+            mana1 = int(v.state()["mana"].split("/")[0])
+            v.step(100)
+            quiet = cast_digest(v)["missiles"]
+            mana2 = int(v.state()["mana"].split("/")[0])
+            # held: missiles of more than one cast came while held (distinct cells over the hold); let go: done, none left
+            # after 100 ticks and mana only regenerates
+            ok = "state=done" in status and len(seen) > 2 and not quiet and mana2 >= mana1
+            results.append(("hold", name + " (verb run only)", [] if ok else ["HOLD-PROPERTY"]))
+            print(f"{'OK  ' if ok else 'DIFF'} hold  {name} (verb run only): {reply.strip()} -> {status}; mana {mana0} -> {mana1} at the release -> {mana2} 100 ticks after; "
+                  f"missile sightings while held {len(seen)}, after {len(quiet)}")
         finally:
-            v.close(); r.close()
+            v.close()
 
 bad = [(p, n, d) for p, n, d in results if d]
 print(f"steps: {len(results)}  differences: {len(bad)}")
