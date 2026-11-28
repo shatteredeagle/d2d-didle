@@ -21,6 +21,7 @@
 #include <d2s_items.hpp>
 #include <level_ids.hpp>
 #include <log.hpp>
+#include <save_file.hpp>
 #include <userdir.hpp>
 
 #include <algorithm>
@@ -79,10 +80,9 @@ auto ClientSession::load_keys() -> void {
 // FUN_00469780).
 auto ClientSession::save_keys(bool shared) const -> void {
         if (key_dir.empty()) return;
-        const auto write = [](const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {
-            std::ofstream file(path, std::ios::binary);
-            file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-            if (!file) d2d::log::warn("{}: not written", path.string());
+        const auto write = [](const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {   // didle: atomic (save_file.hpp)
+            if (const auto why = d2d::d2s::write_file_atomic(path, bytes); !why.empty())
+                d2d::log::error("SAVE FAILED, kept the previous {}: {}", path.string(), why);
         };
         write(key_dir / (character.name + ".key"), keys::write_character(key_table));
         if (shared) write(key_dir / "default.key", keys::write_default(key_table));
