@@ -65,7 +65,8 @@ inline std::string buy(ClientSession& session, const std::optional<Scene>& scene
     if (result == Trade::no_gold) return refuse("gold", "not enough gold for " + stocked.code);
     if (result == Trade::no_room) return refuse("space", "no room in the backpack for " + stocked.code);
     if (result != Trade::done) return refuse("refused", "the vendor refused the sale");
-    session.send(cmd::Buy{ stock, tab, fill });
+    if (stocked.id < 0) return refuse("refused", "the stock item has no unit id yet");   // upstream names the stock item by its unit id (C->S 0x32 +5)
+    session.send(cmd::Buy{ stocked.id, fill });
     return reply(std::format("{{\"verb\":\"buy\",\"code\":{},\"stock\":{},\"tab\":{},\"price\":{},\"gold_after\":{}}}",
                              json_text(stocked.code), stock, tab, before - purse(stats), stats.get(d2d::d2s::kGold)));
 }
