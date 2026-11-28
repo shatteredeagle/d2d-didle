@@ -365,6 +365,7 @@ auto Fight::boss_missile(const Monster& monster, const char* name, float dx, flo
         const float speed = missile_speed(missile_info, lvl), distance = std::max(std::hypot(dx, dy), 0.01f);
         Missile x{ &missile_info, monster.unit.x, monster.unit.y, dx / distance * speed, dy / distance * speed, missile_heading(dx, dy), now_ms, now_ms + std::uint32_t(std::max(missile_info.range, 1)) * 40, stats };
         x.struck = ring; x.level = lvl; x.owner = monster.id; x.owner_align = monster.align;
+        seed_made(x);
         pending.push_back(std::move(x));
     }
 
@@ -519,7 +520,7 @@ auto Fight::gain_exp(std::int64_t share, const Monster& monster, std::uint32_t n
         const auto save_class = std::size_t(std::max(actor->character.character_class, 0));
         const auto exp = d2d::rules::kill_award(int(std::min<std::int64_t>(share, 0x7fffffff)), int(actor->character.stats.get(d2d::d2s::kLevel)), monster.stats.level,
                                                 int(actor->psum[d2d::d2s::kAddExperience]), game_data->exp_ratio, game_data->exp_ratio_shift, game_data->max_level);   // item_addexperience: the experience shrine
-        const int levels_gained = d2d::rules::gain_exp(actor->character.stats, exp, game_data->exp_next, game_data->class_gains[save_class]);
+        const int levels_gained = d2d::rules::gain_exp(actor->character.stats, exp, game_data->exp_next, game_data->class_gains[save_class], game_data->max_level);
         d2d::log::info("{} killed {} (+{} exp){}", actor->character.name, monster.npc.name, exp, levels_gained ? std::format(", level {}", actor->character.stats.get(d2d::d2s::kLevel)) : "");
         if (levels_gained) {
             actor->character.panel = panel_stats(*game_data, actor->character.header, actor->character.items, actor->character.stats);
@@ -535,8 +536,7 @@ auto Fight::merc_strike(std::size_t target, const d2d::rules::Swing& swing, std:
         const int thorns = monsters[target].props.thorns;
         // No steal divisor: FUN_0057c420 divides a player's leech by DifficultyLevels' LifeStealDivisor / ManaStealDivisor
         // (0x57c49e..0x57c4ce), a hireling's not (it joins that path at 0x57c4d1); land() heals the merc.
-        auto struck = merc_target(target);
-        struck.life_steal_divisor = struck.mana_steal_divisor = 1;
+        const auto struck = merc_target(target);                   // its divisors 1
         const auto blow = d2d::rules::player_blow(fighter, struck, actor->merc_st.level, rng, swing);
         merc_blow = true;
         const bool landed = land(target, blow, false, now_ms, merc_foe_id());

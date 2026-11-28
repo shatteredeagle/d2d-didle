@@ -56,7 +56,12 @@ struct Fighter {
     int kick_lo = 0, kick_hi = 0, kick_pct = 0;
     int smite_lo = 0, smite_hi = 0, smite_pct = 0;  // the shield's (Smite, FUN_005ce9f0 -> FUN_0057b420 on the shield)
     bool blunt = false;                             // the weapon is a Blunt type (ItemTypes Equiv chain: club, hammer, mace, scepter, wand, staff)
+    bool two_handed = false;                        // the weapon is a two-hander (weapons.txt 2handed, Items +0x11c, FUN_006289c0)
     int undead_pct = 0;                             // stat 122 (item_undeaddamage_percent) over all the gear (the game reads the unit's own stat)
+    int demon_pct = 0;                              // stat 121 (item_demondamage_percent), the same way: against demons, melee or missile
+    int ignore_target_def = 0;                      // stat 115: any nonzero ignores a plain monster's defense (target_defense)
+    int target_def_pct = 0;                         // stat 116: -n% target defense
+    int demon_tohit = 0, undead_tohit = 0;          // stats 123 / 124: attack rating against demons / the undead
     std::array<std::pair<int, int>, 5> elem{};      // added damage (poison: its total over poison_len)
     int cold_len = 0, poison_len = 0;               // ticks
     int stun_len = 0;                               // stat 66 (gear), ticks
@@ -87,6 +92,10 @@ struct Fighter {
     int life_regen = 0, mana_regen = 0;             // hpregen; manarecoverybonus %
     int prime_evil_pct = 100;                       // FUN_0057c060's percent on a prime evil's blow: a hireling 200, a player's other pet 400
 };
+
+// A weapon's base damage pair as its stats hold it: the record's min / max
+// bytes, low quality's 3/4 and ethereal's 3/2 (`thrown`: the throw pair).
+std::pair<int, int> weapon_base_damage(int min_byte, int max_byte, bool low, bool ethereal, bool thrown);
 
 // Builds the Fighter from the worn weapon / shield, the summed item stats (`sum`.
 Fighter make_fighter(const Tables& tables, const d2d::d2s::Item* weapon, const d2d::d2s::Item* shield,
@@ -336,8 +345,17 @@ struct Target {
     // DifficultyLevels HireableBossDamagePercent (row +0x38). 100 none.
     int pair_pct = 100;
     bool special = false;                           // a champion, unique or superunique (monster data +0x16 & 12, FUN_005a0180): Open Wounds takes half
+    // For target_defense: the unit type (0 a player, 1 a monster, -1 none), a MonStats boss (+0xc & 0x40,
+    // FUN_0063e9f0), a superunique (data +0x16 & 2) and a hireling class (FUN_0063ee90).
+    int unit_type = 1;
+    bool boss = false, superunique = false, hireling = false;
     [[nodiscard]] std::int64_t paired(std::int64_t field) const { return field > 0 && pair_pct != 100 ? field * pair_pct / 100 : field; }
 };
+// A player's attack rating (before its %) and the target's defense as the gear changes them: ignore target's
+// defense, -n% target defense, attack rating against demons and the undead.
+void target_defense(const Fighter& fighter, const Target& target, int& attack, int& defense);
+// The attack rating and the defense a player's to-hit roll compares: target_defense, then the rating's % on top.
+std::pair<int, int> player_to_hit(const Fighter& fighter, const Target& target, int swing_ar_pct);
 // What one player hit does: the instant damage (physical after resistance,
 // fire / lightning / cold / magic, crushing blow), leeched life and mana,
 // poison (total and ticks), chill ticks, and whether it bled, knocked back.
@@ -460,7 +478,7 @@ struct Swing {
     int ar_pct = 0, ed_pct = 0, flat = 0, srcdam = 128;
     bool kick = false, knockback = false;
     int skill_lo = 0, skill_hi = 0;
-    int row_lo = 0, row_hi = 0;           // a missile row's own physical (256ths): in the roll with the weapon's, so a crit doubles it
+    int row_lo = 0, row_hi = 0;           // a missile row's own physical (256ths): in the roll with the weapon's, not scaled by srcdam
     int stun_ticks = 0;                   // EType stun: the target stands this long (FUN_0057aae0)
     int hit_class = 0;                    // the skill's HitClass, OR-ed into the weapon's
     int conv_type = -1, conv_pct = 0;     // calc4 % of the physical becomes this element (Skill::etype order)
@@ -472,7 +490,10 @@ struct Swing {
     // marked built (flags 2), so FUN_0057dbf0 skips FUN_0057b7d0: no crit,
     // gear elements, leech, crushing blow or open wounds.
     bool smite = false;
-    bool missile = false;                 // a missile's blow: Crushing Blow's divisor doubled (event 6, FUN_005bffc0)
+    // A missile's blow: its record and hit path (missile_physical: FUN_0064b860 + FUN_005a89a0),
+    // no SrcDam scale after the crit, and Crushing Blow's divisor doubled (event 6, FUN_005bffc0).
+    bool missile = false;
+    bool half_2h_src = false;             // the missile row's Half2HSrc: srcdam halved from a two-hander (missile_physical)
 };
 
 // A player's leech of a blow, in 256ths.
@@ -484,6 +505,22 @@ int leech_fine(int physical_fine, const Target& target, int steal, int divisor);
 // takes the life left / the target's divisor (less physical resistance). `damage_rng`
 // is the attacker's unit seed when its physical roll is separate from the fight rolls.
 Blow player_blow(const Fighter& fighter, const Target& target, int clvl, Rng& rng, const Swing& swing = {}, Rng* damage_rng = nullptr);
+
+// A melee blow's record enhanced damage % (FUN_0057b7d0's +0xc before FUN_0057b420): the swing's, + the demons' and
+// the undead's against such a monster.
+int melee_record_pct(const Fighter& fighter, const Target& target, const Swing& swing);
+// A missile blow's physical in 256ths (FUN_0064b860's record, FUN_005a89a0's hit): the range the hit rolls
+// (low + rand(high - low); both 0 for none), the record's +0x78 percent and the hit's, which scales the roll.
+struct MissilePhysical { std::int64_t low = 0, high = 0; int record_pct = 0, hit_pct = 0; };
+MissilePhysical missile_physical(const Fighter& fighter, const Target& target, const Swing& swing);
+// The owner's gear elements, cold length and leech a SrcDamage missile carries: each scaled by
+// the SrcDamage (after Half2HSrc) / 128 toward zero (FUN_0064b860 -> FUN_0064aa60).
+Fighter missile_owner_share(const Fighter& fighter, const Swing& swing);
+// FUN_005a89a0: a rolled physical plus its `pct` %, toward zero.
+std::int64_t missile_scaled(std::int64_t roll, int pct);
+// A SrcDamage missile's own physical moved from `damage` into `swing`'s record (FUN_0064b860): one roll with
+// the weapon's, before missile_blow adds the element.
+void row_into_record(MissileDamage& damage, Swing& swing);
 
 // A monster's attack on the player (`motion`.
 // `missile`: a spike rather than a swing): hit chance against defense plus
@@ -515,11 +552,17 @@ std::int64_t kill_award(int exp, int clvl, int mlvl, int add_pct, std::span<cons
 // A kill's experience shared by the party members who share it, by their character levels.
 std::vector<std::int64_t> party_shares(int exp, std::span<const int> levels);
 
-// Adds experience; every level reached (exp_next[level] = experience for
-// level + 1) gives StatPerLevel stat points, a skill point and the class's
-// life/stamina/mana per level (quarter points, 8.8 fixed stats), and fills
-// all three. Returns the levels gained.
-int gain_exp(d2d::d2s::Stats& stats, std::int64_t exp, const std::vector<std::int64_t>& exp_next, const ClassGains& gains);
+// The experience after an award: a 32-bit add, at most `cap` (Experience.txt's row MaxLvl - 1) compared unsigned.
+std::uint32_t exp_after_award(std::uint32_t exp, std::int32_t award, std::uint32_t cap);
+
+// Adds experience (exp_after_award, capped at exp_next[max_level - 1]) and
+// stores the signed 32-bit gain in stat 29; every level reached
+// (exp_next[level] = experience for level + 1) gives
+// StatPerLevel stat points, a skill point and the class's life/stamina/mana
+// per level (quarter points, 8.8 fixed stats), and fills all three. Returns
+// the levels gained.
+int gain_exp(d2d::d2s::Stats& stats, std::int64_t exp, const std::vector<std::int64_t>& exp_next, const ClassGains& gains,
+             int max_level = 99);
 
 // Stamina a running frame costs outside town.
 int stamina_drain(int run_drain, int armor_speed, int slower_pct);

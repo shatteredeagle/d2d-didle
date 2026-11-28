@@ -36,6 +36,8 @@
 
 namespace d2d::game {
 
+// A View's bytes for a client, against what `enc` sent last (each other
+// player carries its ghost and hostile bytes).
 std::vector<std::uint8_t> encode_view(const GameData& game_data, const View& view, ViewEncoder& enc) {
     wire::Out out;
     out.u8(0x70);                                              // our own id: game.exe has no packet for a whole view
@@ -47,6 +49,7 @@ std::vector<std::uint8_t> encode_view(const GameData& game_data, const View& vie
     {
         wire::Out chunk;
         wire::unit(chunk, view.player);
+        chunk.f32(view.path_target_x).f32(view.path_target_y);
         chunk.u8(view.running).u8(view.dead).u8(view.poisoned).u8(view.chilled).u8(view.stamina_blue).u8(view.stamina_shrine).i32(view.life_preview).i32(view.mana_preview).i32(view.curse).u8(view.stunned).i32(view.pmode).f32(view.prate).i32(view.walk_percent).u32(view.seq_frame_ms).u8(view.seq_loop).u8(view.uninterruptable);
         wire::one_shots(chunk, view.one_shots);   // its one-shot overlays (its casts': FUN_004c6140)
         chunk.u32(view.pmode_until).u8(view.knocked).i32(view.fhr);   // its get-hit's drawn frame (session/draw.cpp, FUN_00463390)
@@ -56,7 +59,11 @@ std::vector<std::uint8_t> encode_view(const GameData& game_data, const View& vie
         std::string merc_type;
         if (view.merc) for (const auto& [merc_key, merc] : game_data.mercs) if (&merc.npc == view.merc->npc) merc_type = std::to_string(merc_key);
         chunk.u8(view.merc && !merc_type.empty());
-        if (view.merc && !merc_type.empty()) { chunk.str(merc_type).str(view.merc->mode); wire::unit(chunk, view.merc->unit); chunk.i32(view.merc->fhr); wire::one_shots(chunk, view.merc->one_shots); }
+        if (view.merc && !merc_type.empty()) {
+            chunk.str(merc_type).str(view.merc->mode); wire::unit(chunk, view.merc->unit); chunk.i32(view.merc->fhr); wire::one_shots(chunk, view.merc->one_shots);
+            chunk.u16(int(view.merc->states.size()));
+            for (const auto state : view.merc->states) chunk.str(state);
+        }
         chunk.u8(view.merc_sheet.has_value());             // the Hireling screen's numbers
         if (const auto& sheet = view.merc_sheet) {
             chunk.i32(sheet->level).i32(sheet->str).i32(sheet->dex).i32(sheet->min).i32(sheet->max).i32(sheet->defense).i32(sheet->life).i32(sheet->max_life).i32(sheet->cls);
@@ -84,6 +91,11 @@ std::vector<std::uint8_t> encode_view(const GameData& game_data, const View& vie
         chunk.u8(view.hand_status[0]).u8(view.hand_status[1]);
         chunk.u16(int(view.buffs.size()));
         for (const int buff : view.buffs) chunk.i32(buff);
+        chunk.u16(int(view.effects.size()));
+        for (const auto& effect : view.effects)
+            chunk.u8(effect.kind).i32(effect.code).u32(std::uint32_t(effect.instance)).u32(std::uint32_t(effect.instance >> 32)).u32(effect.remaining_ms).u8(effect.dismissible);
+        chunk.u16(int(view.aura_states.size()));
+        for (const auto state : view.aura_states) chunk.str(state);
         wire::section(out, enc.section[0], std::move(chunk.bytes));
     }
     // 1: pets and the other players, 2: missiles.
@@ -100,7 +112,7 @@ std::vector<std::uint8_t> encode_view(const GameData& game_data, const View& vie
             for (const auto look_byte : other.gfx) chunk.u8(look_byte);
             chunk.u16(int(other.states.size()));
             for (const auto state : other.states) chunk.str(state);
-            chunk.u8(other.ghost).i32(other.walk_percent); wire::one_shots(chunk, other.one_shots);
+            chunk.u8(other.ghost).u8(other.hostile).i32(other.walk_percent); wire::one_shots(chunk, other.one_shots);
         }
         chunk.u8(view.ghost).u8(view.all_dead).u16(int(view.bodies.size()));
         for (const auto& body : view.bodies) {
@@ -253,6 +265,7 @@ std::vector<std::uint8_t> encode_view(const GameData& game_data, const View& vie
     return out.bytes;
 }
 
+// encode_view's inverse onto `view`: false on malformed bytes.
 bool apply_view(const GameData& game_data, std::span<const std::uint8_t> bytes, View& view) {
     if (bytes.empty() || bytes[0] != 0x70) return false;
     wire::In input{ bytes };
@@ -273,6 +286,7 @@ bool apply_view(const GameData& game_data, std::span<const std::uint8_t> bytes, 
     };
     body([&] {
         view.player = wire::unit(input);
+        view.path_target_x = f32(); view.path_target_y = f32();
         view.running = byte(); view.dead = byte(); view.poisoned = byte(); view.chilled = byte(); view.stamina_blue = byte(); view.stamina_shrine = byte(); view.life_preview = i32(); view.mana_preview = i32(); view.curse = i32(); view.stunned = byte(); view.pmode = i32(); view.prate = f32(); view.walk_percent = i32(); view.seq_frame_ms = u32(); view.seq_loop = byte(); view.uninterruptable = byte();
         view.one_shots = wire::one_shots(input);
         view.pmode_until = u32(); view.knocked = byte() != 0; view.fhr = i32();
@@ -289,7 +303,10 @@ bool apply_view(const GameData& game_data, std::span<const std::uint8_t> bytes, 
             const auto unit = wire::unit(input);
             const int fhr = i32();   // its faster hit recovery: its get-hit's drawn frames (session/view.cpp)
             auto shots = wire::one_shots(input);
-            if (const auto found = game_data.mercs.find(std::atoi(type.c_str())); found != game_data.mercs.end()) view.merc = View::Merc{ unit, &found->second.npc, mode, fhr, std::move(shots) };
+            std::vector<std::string_view> states;
+            for (int count = u16(); count > 0 && input.ok; --count) states.push_back(wire::intern(input.str()));
+            if (const auto found = game_data.mercs.find(std::atoi(type.c_str())); found != game_data.mercs.end())
+                view.merc = View::Merc{ unit, &found->second.npc, mode, fhr, std::move(shots), std::move(states) };
         }
         view.merc_sheet.reset();
         if (byte()) {
@@ -324,6 +341,17 @@ bool apply_view(const GameData& game_data, std::span<const std::uint8_t> bytes, 
         view.hand_status = { byte(), byte() };
         view.buffs.clear();
         for (int count = u16(); count > 0 && input.ok; --count) view.buffs.push_back(i32());
+        view.effects.clear();
+        for (int count = u16(); count > 0 && input.ok; --count) {
+            const int kind = byte(), code = i32();
+            const std::uint64_t low = u32(), high = u32();
+            const auto remaining = u32();
+            const int dismissible = byte();
+            if (kind > 1 || dismissible > 1) { input.ok = false; break; }
+            view.effects.push_back({ kind, code, low | (high << 32), remaining, dismissible != 0 });
+        }
+        view.aura_states.clear();
+        for (int count = u16(); count > 0 && input.ok; --count) view.aura_states.push_back(wire::intern(input.str()));
     });
     body([&] {
         for (auto* pets : { &view.pets, &view.party_pets }) {
@@ -345,7 +373,7 @@ bool apply_view(const GameData& game_data, std::span<const std::uint8_t> bytes, 
             other.cls = byte(); other.name = input.str(); other.id = u32(); other.mode = i32(); other.running = byte() != 0;
             for (auto& look_byte : other.gfx) look_byte = std::uint8_t(byte());
             for (int states = u16(); states > 0 && input.ok; --states) other.states.push_back(wire::intern(input.str()));
-            other.ghost = byte() != 0; other.walk_percent = i32();
+            other.ghost = byte() != 0; other.hostile = byte() != 0; other.walk_percent = i32();
             other.one_shots = wire::one_shots(input);
             view.others.push_back(std::move(other));
         }

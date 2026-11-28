@@ -236,8 +236,8 @@ auto Fight::frenzy(const d2d::rules::Skill& skill, std::uint32_t now_ms) -> void
         const auto found = std::ranges::find(actor->self_states, skill.id, &SelfState::skill);
         const int frenzy_charges = std::min(found == actor->self_states.end() ? 1 : found->level + 1, lvl);
         const auto until = now_ms + std::uint32_t(std::max(d2d::rules::eval_calc(game_data->skills, skill.auralen, env, skill.id, lvl), 1)) * 40;
-        if (found == actor->self_states.end()) actor->self_states.push_back({ skill.id, frenzy_charges, until });
-        else *found = { skill.id, frenzy_charges, until };
+        if (found == actor->self_states.end()) actor->self_states.push_back({ skill.id, frenzy_charges, until, actor->next_effect_instance() });
+        else *found = { skill.id, frenzy_charges, until, found->instance };
     }
 
 auto Fight::next_target() -> bool {
@@ -430,7 +430,8 @@ auto Fight::plain_missile_hits(Missile& missile, std::size_t monster_index, std:
         // as its swing's blow (merc_strike): its gear's elements, leech, Crushing Blow (halved), Open Wounds, item_slow,
         // which a record with SrcDamage carries into the owner's event 6 (record flag 0x20, 0x5ad893).
         // Its row's own physical (rogue1's MinDamage / MaxDamage 1, Fight::merc_shot) goes in the roll with the weapon's.
-        // ponytail: explodingarrow's explosion (its hit function) isn't run on this path.
+        // ponytail: explodingarrow's blast (hit function 4) isn't run on this path. Off the merc's RogueMissile it
+        // takes RogueMissile's damage, none (Fight::damage_skill), so only the empty hit's other effects are missing.
         d2d::rules::Swing flight{ .srcdam = missile.info ? missile.info->src_damage : 128 };
         flight.missile = true;
         if (missile.by_merc && missile.info) {
@@ -438,7 +439,7 @@ auto Fight::plain_missile_hits(Missile& missile, std::size_t monster_index, std:
             flight.row_hi = missile_phys(*game_data, *missile.info, merc_calc_env(), -1, missile.level, true);
         }
         auto struck = missile.by_merc ? merc_target(monster_index) : target_of(monster_index);
-        struck.life_steal_divisor = struck.mana_steal_divisor = 1;   // a hireling's leech: no divisor (merc_strike)
+        struck.life_steal_divisor = struck.mana_steal_divisor = 1;   // a hireling's leech: no divisor (merc_target; the plain path's other owners too)
         auto blow = missile.by_merc && actor->merc ? d2d::rules::player_blow(merc_fighter(), struck, actor->merc_st.level, rng, flight)
                                                    : d2d::rules::player_blow(d2d::rules::simple_fighter(missile.min, missile.max, missile.attack_rating), struck, missile.by_merc ? actor->merc_st.level : missile.level, rng);
         if (missile.info) blow.hit_class = missile.info->hit_class;   // an arrow's, not hand to hand's (as a skill's missile, Missiles.txt HitClass)
@@ -479,6 +480,15 @@ auto Fight::restamp() -> void {
 auto Fight::world(bool in_moor, std::uint32_t now_ms, float elapsed, const Crowd& crowd) -> void {
         Hero& acting = *actor;
         if (now_ms >= acting.curses[0].until) acting.curses[0] = {};   // its state's end, in town too (blood_mana asks for it gone)
+        // The mercs' curses and potion states end in town too, each hero's (merc_turn runs for all of them
+        // below): merc_fighter (a sheet, a walk) reads one still held, and merc_foe, which drops them out of
+        // town, doesn't run there.
+        const auto merc_states_end = [now_ms](Hero& hero) {
+            if (now_ms >= hero.curses[1].until) hero.curses[1] = {};
+            for (auto& state : hero.merc_potion_states) if (now_ms >= state.until) state = {};
+        };
+        merc_states_end(acting);
+        for (Hero* hero : heroes) merc_states_end(*hero);
         // Monsters think while a player is near (D2 runs the rooms around
         // each player); what they hit comes off that player's life, and a hit
         // of a twelfth of max life or more makes them flinch (GH).
@@ -609,6 +619,8 @@ auto Fight::world(bool in_moor, std::uint32_t now_ms, float elapsed, const Crowd
             boss_events(foes, now_ms);
             monster_dots(now_ms, elapsed);
             for (auto& monster : monsters) { monster.in_aura = false; monster.res_cut = {}; }
+            // Each pet foe's blows and Crushing Blows the pet loop applied (a monster missile's come after: missiles_update).
+            std::vector<std::size_t> pet_blows_taken(allies, 0), pet_crushes_taken(allies, 0);
             for (const auto& side : sides) {
                 act_as(*side.hero);
                 if (now_ms >= actor->curses[0].until) actor->curses[0] = {};   // its state's end (blood_mana asks for it gone)
@@ -629,12 +641,16 @@ auto Fight::world(bool in_moor, std::uint32_t now_ms, float elapsed, const Crowd
                     auto& pet = actor->pets[k];
                     const auto& foe = foes[side.pets + k];
                     for (const auto& blow : foe.blows) pet_hurt(pet, blow.damage, now_ms, blow.hit_class, blow.marked, blow.frac);   // a record a blow, as the monsters'
-                    for (const int divisor : foe.crushed)                // Crushing Blows, after the hits (FUN_005bffc0)
-                        if (pet.monster.alive()) pet_hurt(pet, int(crushing_blow(pet.monster.hit_points, divisor, foe.pick.damage_resist)), now_ms);
+                    for (const int divisor : foe.crushed) pet_crushed(pet, divisor, foe.pick.damage_resist, now_ms);   // after the hits (FUN_005bffc0)
+                    pet_poisoned(pet, foe, now_ms);
                     if (foe.knocked_from && pet.monster.alive()) knock_back(pet.monster, foe.knocked_from->first, foe.knocked_from->second, now_ms);
                     clay_slows(pet, foe, now_ms);
                     if (const auto curse = monster_curse(foe.cursed, now_ms); curse.skill >= 0 && pet.monster.alive()) { pet.curse = curse; pet_buffs(pet); }
                     if (foe.flashed >= 0) d2d::rules::add_one_shot(pet.monster.one_shots, foe.flashed, now_ms);
+                    pet_blows_taken[side.pets + k] = foe.blows.size();
+                    pet_crushes_taken[side.pets + k] = foe.crushed.size();
+                    foes[side.pets + k].poison = foes[side.pets + k].poison_ticks = 0;   // taken: what's left after the missiles is theirs
+                    foes[side.pets + k].knocked_from.reset();
                 }
                 pets_turn(now_ms, elapsed, crowd);
                 player_shots(now_ms);
@@ -732,6 +748,20 @@ auto Fight::world(bool in_moor, std::uint32_t now_ms, float elapsed, const Crowd
             for (const auto& side : sides) {
                 act_as(*side.hero);
                 hurt_side(std::span(foes).subspan(side.at, 2), now_ms);
+                // A monster's missile that struck a pet (missiles_update: Foe::take, monprop_hit) after the pet loop read
+                // its foe: those blows, Crushing Blows, poison and knockback now, in the pet loop's order, the pet found
+                // by its id (pets_turn may have dropped or added some).
+                for (std::size_t slot = side.pets; slot < allies && foes[slot].pet; ++slot) {
+                    const auto& foe = foes[slot];
+                    const auto pet = std::ranges::find_if(actor->pets, [&](const Pet& owned) { return owned.monster.id == foe.id; });
+                    if (pet == actor->pets.end()) continue;
+                    for (std::size_t index = pet_blows_taken[slot]; index < foe.blows.size(); ++index)
+                        pet_hurt(*pet, foe.blows[index].damage, now_ms, foe.blows[index].hit_class, foe.blows[index].marked, foe.blows[index].frac);
+                    for (std::size_t index = pet_crushes_taken[slot]; index < foe.crushed.size(); ++index)
+                        pet_crushed(*pet, foe.crushed[index], foe.pick.damage_resist, now_ms);
+                    pet_poisoned(*pet, foe, now_ms);
+                    if (foe.knocked_from && pet->monster.alive()) knock_back(pet->monster, foe.knocked_from->first, foe.knocked_from->second, now_ms);
+                }
             }
         }
         for (Hero* hero : heroes) {
@@ -808,6 +838,8 @@ auto Fight::cancel_swing() -> void {
         actor->item_charge = {};
     }
 
+// Resolves one side's queued blows on the player and its allies, with the hits sent back (Iron Maiden's
+// record, FUN_005c5f50) and their get-hit gate (FUN_0057cee0).
 auto Fight::hurt_side(std::span<Foe> side, std::uint32_t now_ms) -> void {
         side[1].damage += std::exchange(actor->merc_hurt, 0);      // its swings' thorns (merc_strike), its poison (apply_regen)
         if (side[1].poison > 0 && side[1].poison_ticks > 0) {       // one at a time: a new one at least as strong replaces it (FUN_0057ac50)
@@ -959,7 +991,7 @@ auto Fight::hurt_side(std::span<Foe> side, std::uint32_t now_ms) -> void {
             if (const auto back = d2d::rules::iron_maiden_fine(true, false, false, physical, striker.reflect_pct, 0, 0)) {
                 const int fine = d2d::rules::resisted_fine(*back, std::max(striker.target(*game_data).res[0], -100));
                 const bool out_of_gh = striker.mode != "GH";
-                if (hurt(*game_data, striker, fine >> 8, now_ms, fine & 255, maiden->hit_class)) { killed(std::size_t(index), now_ms); continue; }   // the player's record (FUN_005c5f50's B)
+                if (hurt(*game_data, striker, fine >> 8, now_ms, fine & 255, maiden->hit_class, false, 0, record_gets_hit(maiden->result_flags | 0x20))) { killed(std::size_t(index), now_ms); continue; }   // FUN_005c5f50's record: ResultFlags | 0x20, a GH only with flag 4 (FUN_0057cee0)
                 if (out_of_gh) striker.struck_event = true;   // 0x4021: FUN_0057cee0's 0x4000 branch raises event 4
             }
         }
@@ -1121,6 +1153,7 @@ auto Fight::shrine_missiles(int code, float x, float y, int clvl, std::uint32_t 
             const float dir_x = float(dx) / 5, dir_y = float(dy) / 5, speed = missile_speed(missile_info, lvl), distance = std::hypot(dir_x, dir_y);
             Missile missile{ &missile_info, x, y, dir_x / distance * speed, dir_y / distance * speed, missile_heading(dir_x, dir_y), now_ms, now_ms + std::uint32_t(std::max(missile_info.range, 1)) * 40, {} };
             missile.friendly = true; missile.caster = actor->id; missile.row = damage; missile.burst = missile_info.hit_par1;
+            seed_made(missile);
             pending.push_back(std::move(missile));
         }
     }

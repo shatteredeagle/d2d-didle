@@ -60,10 +60,17 @@ NpcMenuState open_hire_menu(const Scene& scene, int npc, const std::vector<d2d::
         list.rows.push_back({ { name + space + string_id(scene, 0xf9c) + space + stat(0xd28, offer.level) + space + space + stat(0xd26, offer.life) + space + space +
                                     stat(0xd27, offer.def) + space + space + stat(0xd29, offer.cost),
                                 space + space + (desc ? d2d::rules::hire_description(string_id(scene, desc)) : std::string()) },
-                              int(i) });
+                              offer.name });   // C->S 0x36's name (FUN_004b5c60 -> FUN_0054bbd0)
     }
     if (list.rows.empty()) list.rows.push_back({ { string_id(scene, 0xd25), std::string() }, -1 });
     return menu;
+}
+
+Scene::InvLayout store_grid(int panel_x) {
+    Scene::InvLayout layout;
+    layout.grid_x = panel_x + (96 - kCharPanelX); layout.grid_y = 123; layout.box_w = layout.box_h = 29;
+    layout.cols = layout.rows = 10;
+    return layout;
 }
 
 int store_item_at(const Scene& scene, const Store& store, int mouse_x, int mouse_y, int panel_x) {
@@ -128,8 +135,7 @@ void draw_store(std::vector<std::uint8_t>& framebuffer, const Scene& scene, cons
         break;
     }
     // Stock, Monster2 grid.
-    Scene::InvLayout layout;
-    layout.grid_x = panel_x + (96 - kCharPanelX); layout.grid_y = 123; layout.box_w = layout.box_h = 29;
+    const auto layout = store_grid(panel_x);
     const d2d::d2s::Item* hover = nullptr;
     std::array<int, 4> hover_box{};
     for (const auto& item : store.tabs[std::size_t(store.tab)]) {

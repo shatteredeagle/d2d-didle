@@ -5,6 +5,7 @@
 
 #include "ai.hpp"
 #include "character.hpp"
+#include "effect_policy.hpp"
 #include "fight.hpp"
 #include "gamedata.hpp"
 #include "internal.hpp"
@@ -44,10 +45,13 @@
 
 namespace d2d::game {
 
+// What a client draws this frame. Another local player is never hostile:
+// no hosted World keeps FUN_004dc440's relation nodes yet.
 auto World::view() const -> View {
         View view;
         view.level = level;
         view.player = actor->player;
+        view.path_target_x = actor->target_x; view.path_target_y = actor->target_y;
         view.running = actor->running;
         view.dead = fight.dead();
         view.poisoned = std::ranges::any_of(actor->regen, [](const Fight::Regen& regen_entry) { return regen_entry.poison; });
@@ -73,7 +77,9 @@ auto World::view() const -> View {
         view.seq.assign(actor->seq.begin(), actor->seq.end()); view.seq_frame_ms = actor->seq_frame_ms; view.seq_loop = actor->seq_loop;
         view.gfx = fight.gfx();
         if (actor->merc && actor->merc_npc) {
-            view.merc = View::Merc{ actor->merc->unit, actor->merc_npc, actor->merc->mode, 0, actor->merc->one_shots };
+            view.merc = View::Merc{ actor->merc->unit, actor->merc_npc, actor->merc->mode, 0, actor->merc->one_shots, {} };
+            if (actor->merc->alive() && actor->merc->mode != "DT")   // its own aura runs while it lives (Fight::auras_at)
+                view.merc->states = fight.aura_states_on(actor->merc->unit.x, actor->merc->unit.y, actor->merc_aura);
             const auto fighter = fight.merc_fighter();
             view.merc->fhr = fighter.fhr;
             const auto gear = fight.merc_gear();
@@ -100,6 +106,9 @@ auto World::view() const -> View {
             }
         for (const auto& player : players) {                  // the party's mercs and summons, as ours
             if (player.get() == actor || !here(*player)) continue;   // split levels: this level's party
+            // ponytail: a party merc's aura states (and the other players' in View::others) aren't
+            // worked out: Fight::aura_states_on reads the acting player's auras alone. Nor are
+            // the summons' (View::pets): a skeleton in the player's Might wears no state.
             if (player->merc && player->merc_npc)                  // its life isn't shown (our own pets' portraits only)
                 view.party_pets.push_back({ player->merc->npc, player->merc->unit, player->merc->mode, "hireable", 100, {},
                                             int(fight.merc_gear(*player).sum[std::size_t(d2d::d2s::kFasterGetHitRate)]) });
@@ -120,7 +129,7 @@ auto World::view() const -> View {
                     if (const auto* skill = now < state.until ? game_data->skills.get(state.skill) : nullptr) states.push_back(skill->aurastate);
                 view.others.push_back({ player->player, cls, player->character.name, std::uint32_t(player->id),
                                         player->character.appearance ? *player->character.appearance : game_data->starting_gear[std::size_t(cls)],
-                                        player->ghost ? -1 : player->pmode, running(*player), std::move(states), player->ghost, walk_percent(*player, now),
+                                        player->ghost ? -1 : player->pmode, running(*player), std::move(states), player->ghost, false, false, walk_percent(*player, now),
                                         player->one_shots });
             }
         for (const auto& player : players)
@@ -182,7 +191,16 @@ auto World::view() const -> View {
             keys_of(*neighbour.level);
         }
         if (now < actor->boost.until) { view.boost = actor->boost.stats; view.boost_code = shrine_code(actor->boost.shrine); }
+        if (now < actor->boost.until)
+            view.effects.push_back({ 1, shrine_code(actor->boost.shrine), actor->boost.instance, actor->boost.until - now, dismiss_effects && actor->boost.instance != 0 && dismissible_shrine_effect(shrine_code(actor->boost.shrine), actor->boost.stats) });
+        for (const auto& state : actor->self_states) {
+            if (now >= state.until) continue;
+            const auto* skill = game_data->skills.get(state.skill);
+            view.effects.push_back({ 0, state.skill, state.instance, state.until - now,
+                                     dismiss_effects && state.instance != 0 && skill && dismissible_self_effect(skill->name) });
+        }
         view.aura = actor->aura;
+        view.aura_states = fight.aura_states_on(actor->player.x, actor->player.y, actor->aura);
         view.gold_lost = int(actor->gold_lost);
         view.hand_status = actor->hand_status;
         for (const auto& state : actor->self_states) view.buffs.push_back(state.skill);

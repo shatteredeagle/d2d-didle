@@ -32,6 +32,8 @@
 #include <d2s_items.hpp>
 #include <font.hpp>
 #include <hire.hpp>
+#include <hover_box.hpp>
+#include <level.hpp>
 #include <level_ids.hpp>
 #include <light.hpp>
 #include <log.hpp>
@@ -120,18 +122,22 @@ auto ClientSession::draw(std::vector<std::uint8_t>& framebuffer, const Mouse& mo
     if (screen_w == int(kScreenWidth)) {
         draw_view(framebuffer, nullptr, mouse, frame_ms);
         draw_touch(framebuffer);
+        draw_touch_effects(framebuffer);
         draw_combat_previews(framebuffer);
+        draw_loot(framebuffer);
         draw_coop_portraits(framebuffer, left_panel_open());
         return;
     }
     const int off = (screen_w - int(kScreenWidth)) / 2;
     ui_buffer.resize(std::size_t(kScreenWidth) * kScreenHeight * 4);
     draw_view(ui_buffer, &framebuffer, mouse, frame_ms);
-    draw_touch(ui_buffer);
     for (std::size_t y = 0; y < kScreenHeight; ++y)
         std::copy_n(ui_buffer.begin() + std::ptrdiff_t(y * kScreenWidth * 4), kScreenWidth * 4,
                     framebuffer.begin() + std::ptrdiff_t((y * std::size_t(screen_w) + std::size_t(off)) * 4));
+    draw_touch(framebuffer);
+    draw_touch_effects(framebuffer);
     draw_combat_previews(framebuffer);
+    draw_loot(framebuffer);
     draw_coop_portraits(framebuffer, left_panel_open());       // on the whole frame: widescreen's spare width
 }
 
@@ -208,7 +214,18 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             else cairn_flash.reset();
         }
         view_units(*scene, view, cam_x, cam_y, &merc_label, extra, client_effects, frame_ms, &character.name, std::max(character.character_class, 0), &state_clock);
-        if (view.level) rank_ground_labels(*world.game_data, *view.level, unit.x, unit.y, extra);
+        if (view.level) {
+            if (ground_arrival_level != view.level) { ground_arrival.clear(); ground_arrival_level = view.level; }
+            std::vector<std::pair<int, int>> lying;
+            for (const auto& item : view.ground) lying.emplace_back(item.id, d2d::game::room_of(*view.level, item.x, item.y));
+            std::vector<int> in_play;
+            for (const auto& [room_level, room] : d2d::game::near_rooms(*world.game_data, *view.level, unit.x, unit.y))
+                if (room_level == view.level) in_play.push_back(room);
+            ground_arrival.step(lying, in_play);
+            std::vector<std::uint32_t> arrival;
+            for (const auto& item : view.ground) arrival.push_back(ground_arrival.of(item.id));
+            rank_ground_labels(*world.game_data, *view.level, unit.x, unit.y, extra, arrival);
+        }
         for (const auto& critter : critters)                      // the client's critters: walking or standing, never hovered
             if (std::size_t(critter.row) < world.game_data->mon_npc.size() && std::abs(critter.x - cam_x) < 14 && std::abs(critter.y - cam_y) < 14) {
                 const auto& anim = scene->npc_anim(world.game_data->mon_npc[std::size_t(critter.row)], critter.walking ? std::string_view("WL") : std::string_view("NU"));
@@ -359,7 +376,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                       cube_open ? (transmute_down ? 2 : 1) : 0, &npc_menu, &speech, &automap, &store, stat_pressed,
                       nullptr, nullptr, nullptr, extra, rate, light.pal ? &light : nullptr, &rain,
                       !(pmode == kModeDD && !view.corpses.empty()),    // dead, the corpse lies there instead
-                      &player_look, alt_held || pad_show_items || function_held(keys::kShowItems),   // Alt, or a slot bound to Show Items
+                      &player_look, alt_held || pad_show_items || touch_show_loot_labels() || function_held(keys::kShowItems),   // Alt, or a slot bound to Show Items
                       Hud{ view.poisoned, view.running, run_down, character.header.weapon_set != 0, coop_hud_hidden() || touch_compact,
                           left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes);
         for (const auto& body : view.bodies)                       // local co-op: a body being raised
@@ -403,7 +420,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             }
         }
         if (pad_target) hovered_npc = pad_hover_npc(pad_action_pick());
-        if (const int hovered = hovered_monster(); hovered >= 0 && scene) {        // FUN_00466de0: the unit the cursor took,
+        if (const int hovered = hovered_monster(); hovered >= 0) {        // FUN_00466de0: the unit the cursor took,
             // picked this frame against this view (a later publish can refill the index)
             const int hover_class = view.monsters[std::size_t(hovered)].type;
             if (hover_class >= 0 && std::size_t(hover_class) < scene->monsters.types.size()) {
@@ -415,7 +432,10 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                 }
             }
         }
-        view_overlays(framebuffer, *scene, view, hovered_monster(), cam_x, cam_y, unit.x, unit.y, &light);
+        // FUN_00454880's panels: the left ones, the right ones (inventory, skill tree), and those that hide the bar.
+        const bool left_up = char_open || quest_log.open || waypoint.open || party.open || hireling.open;
+        const auto bar_span = d2d::rules::monster_bar_span(int(kScreenWidth), left_up, inv_open || tree_open, store.npc >= 0 || stash_open || cube_open);
+        view_overlays(framebuffer, *scene, view, hovered_monster(), cam_x, cam_y, unit.x, unit.y, &light, bar_span);
         draw_hold_cue(framebuffer);
         if ((!coop_hud_hidden() || skillbar.picking) && (!touch_hides_classic_hud() || skillbar.picking != 0))
             skillbar.draw(framebuffer, held ? -1 : mouse.x, held ? -1 : mouse.y, tip_env());
@@ -880,7 +900,7 @@ auto ClientSession::draw_portraits(std::vector<std::uint8_t>& framebuffer, bool 
         int first_class = first ? first->npc.hc_idx : -1, first_life = first ? first->life : -1;
         if (net_game) {
             const auto row = int(&type - game_data.pet_types.data());
-            for (const auto& pet : net_game->pets) {
+            for (const auto& pet : net_game->pets) {                 // FUN_00478ee0: the nodes of this row and owner
                 if (pet.owner != net_game->self_id || pet.pettype != row) continue;
                 if (count++ == 0) { first_class = pet.cls; first_life = pet.life == 0 ? -1 : std::min(pet.life, 100); }
             }

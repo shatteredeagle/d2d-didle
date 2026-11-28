@@ -34,6 +34,53 @@ int hit_chance(int attack_rating, int def, int alvl, int dlvl) {
     return int(std::clamp<std::int64_t>(chance * 2 * alvl / std::max(alvl + dlvl, 1), 5, 95));
 }
 
+// A loaded weapon's base damage stats (FUN_0062cbe0, 0x62d495..0x62d6f9):
+// low quality (FUN_00627e70 == 1) sets each melee stat whose byte isn't 0 to
+// byte x 3 >> 2, at least 1 (min) or 2 (max), and the throw pair (0x9f /
+// 0xa0) only when the max byte isn't 0, the min at least 1 even from a 0
+// byte; any other quality takes the bytes as they are (the throw pair again
+// only with a max). Ethereal (FUN_0062a8d0) then takes each x 3 / 2, as
+// FUN_0065e4d0 does on a new one.
+std::pair<int, int> weapon_base_damage(int min_byte, int max_byte, bool low, bool ethereal, bool thrown) {
+    int low_end = 0, high_end = 0;
+    if (thrown && max_byte == 0) return { 0, 0 };
+    if (low) {
+        if (min_byte != 0 || thrown) low_end = std::max(min_byte * 3 >> 2, 1);
+        if (max_byte != 0) high_end = std::max(max_byte * 3 >> 2, 2);
+    } else {
+        low_end = min_byte;
+        high_end = max_byte;
+    }
+    if (ethereal) { low_end = low_end * 3 / 2; high_end = high_end * 3 / 2; }
+    return { low_end, high_end };
+}
+
+// FUN_0057d8a0 (SUnitDmg.cpp), from FUN_0057d9b0 for a player attacker before the rating's %, in its 32-bit math:
+// stat 115 nonzero zeroes the defense of a monster that is not a champion, unique or superunique (data +0x16 & 10,
+// FUN_005a0180), a MonStats boss (FUN_0063e9f0) or a hireling (FUN_0063ee90); stat 116 over 0 is halved (toward
+// zero) against a player and against such a boss, superunique (+0x16 & 2) or hireling, kept to 0..100, and takes
+// MulDiv(defense, it, 100) off the defense; stats 123 / 124, nonzero, join the rating against a demon (MonStats
+// +0xd & 0x20, FUN_0063e940) / the undead (+0xd & 0x18, FUN_0063e990). tools/emu/target_ac.py.
+void target_defense(const Fighter& fighter, const Target& target, int& attack, int& defense) {
+    const bool monster = target.unit_type == 1;
+    if (fighter.ignore_target_def != 0 && monster && !target.special && !target.boss && !target.hireling) defense = 0;
+    if (int pct = fighter.target_def_pct; pct > 0) {
+        if (target.unit_type == 0 || (monster && (target.boss || target.superunique || target.hireling))) pct /= 2;
+        pct = std::min(pct, 100);
+        defense = int(std::uint32_t(defense) - std::uint32_t(mul_div(defense, pct, 100)));
+    }
+    if (fighter.demon_tohit != 0 && monster && target.demon) attack = int(std::uint32_t(attack) + std::uint32_t(fighter.demon_tohit));
+    if (fighter.undead_tohit != 0 && monster && target.undead) attack = int(std::uint32_t(attack) + std::uint32_t(fighter.undead_tohit));
+}
+
+// FUN_0057d9b0's player branch: the rating (FUN_00622560) and the defense through target_defense, then the rating's
+// % (119, the mastery's, the swing's) on top.
+std::pair<int, int> player_to_hit(const Fighter& fighter, const Target& target, int swing_ar_pct) {
+    int attack = fighter.ar_base, defense = target.armor_class;
+    target_defense(fighter, target, attack, defense);
+    return { std::max(int(std::int64_t(attack) * (100 + fighter.ar_pct + swing_ar_pct) / 100), 1), defense };
+}
+
 // Builds the Fighter from the worn weapon / shield, the summed item stats
 // (`sum`: everything worn and carried; `weapon_sum`: the weapon and what's
 // socketed in it), the character's stats and class; defense and
@@ -71,14 +118,19 @@ Fighter make_fighter(const Tables& tables, const d2d::d2s::Item* weapon, const d
     const ItemBase* weapon_base = nullptr;
     if (weapon && item_usable(*weapon)) if (const auto found = tables.item_base.find(weapon->code); found != tables.item_base.end()) weapon_base = &found->second;   // a broken or 0x4000 one's stats are off (FUN_0055f850, FUN_0055dbc0)
     if (weapon) if (const auto found = tables.item_base.find(weapon->code); found != tables.item_base.end() && found->second.hit_class) fighter.hit_class = found->second.hit_class;
+    if (weapon) if (const auto* info = info_of(tables, *weapon)) fighter.two_handed = info->two_handed;   // FUN_006289c0 on the owner's weapon (FUN_00623990, 0x64bab3)
     // In 256ths, as game.exe keeps them.
     // `thrown`: the weapon's throw damage (FUN_0064b860: stats 0x9f / 0xa0, minmisdam / maxmisdam).
-    const int base_min = weapon_base ? (thrown ? weapon_base->min_misdam : weapon_base->mindam) : 0, base_max = weapon_base ? (thrown ? weapon_base->max_misdam : weapon_base->maxdam) : 0;
+    // The record's bytes through low quality and ethereal (weapon_base_damage), as the weapon's stats hold them.
+    const bool low_quality = weapon && weapon->quality == 1, ethereal = weapon && weapon->ethereal;
+    const auto [melee_min, melee_max] = weapon_base ? weapon_base_damage(weapon_base->mindam, weapon_base->maxdam, low_quality, ethereal, false) : std::pair{ 0, 0 };
+    const auto [throw_min, throw_max] = weapon_base ? weapon_base_damage(weapon_base->min_misdam, weapon_base->max_misdam, low_quality, ethereal, true) : std::pair{ 0, 0 };
+    const int base_min = thrown ? throw_min : melee_min, base_max = thrown ? throw_max : melee_max;
     std::int64_t low = (weapon_base ? base_min * (100 + weapon_stat(kMinDamagePercent)) / 100 : 1) + stat(kMinDamage) + stat(kNormalDamage),
                  high = (weapon_base ? base_max * (100 + weapon_stat(kMaxDamagePercent) + weapon_stat(kMaxDamagePercentPerLevel) * clvl / 8) / 100 : 2) + stat(kMaxDamage) + stat(kMaxDamagePerLevel) * clvl / 8 + stat(kNormalDamage);
     if (weapon_base) {
-        fighter.throw_lo = int(weapon_base->min_misdam * (100 + weapon_stat(kMinDamagePercent)) / 100 + stat(kMinDamage));
-        fighter.throw_hi = int(weapon_base->max_misdam * (100 + weapon_stat(kMaxDamagePercent) + weapon_stat(kMaxDamagePercentPerLevel) * clvl / 8) / 100
+        fighter.throw_lo = int(std::int64_t(throw_min) * (100 + weapon_stat(kMinDamagePercent)) / 100 + stat(kMinDamage));
+        fighter.throw_hi = int(std::int64_t(throw_max) * (100 + weapon_stat(kMaxDamagePercent) + weapon_stat(kMaxDamagePercentPerLevel) * clvl / 8) / 100
                                + stat(kMaxDamage) + stat(kMaxDamagePerLevel) * clvl / 8);
     }
     fighter.unit_min_pct = int(stat(kMinDamagePercent) - weapon_stat(kMinDamagePercent));
@@ -95,6 +147,7 @@ Fighter make_fighter(const Tables& tables, const d2d::d2s::Item* weapon, const d
         fighter.blunt = (info != tables.item_info.end() && type_is(tables, info->second.type, "blun")) || (!weapon_base->type2.empty() && type_is(tables, weapon_base->type2, "blun"));
     }
     fighter.undead_pct = int(stat(kUndeadDamagePercent));
+    fighter.demon_pct = int(stat(kDemonDamagePercent));
     fighter.min = int(std::max<std::int64_t>((low + low * pct / 100) >> 8, 1));
     fighter.max = int(std::max<std::int64_t>((high + high * pct / 100) >> 8, fighter.min));
     fighter.ar_base = int(dex * 5 - 35 + gains.to_hit + stat(kToHit) + stat(kToHitPerLevel) * clvl / 8);
@@ -130,6 +183,8 @@ Fighter make_fighter(const Tables& tables, const d2d::d2s::Item* weapon, const d
     fighter.item_slow = int(stat(kItemSlow));
     fighter.knockback = stat(kKnockback) > 0;
     fighter.prevent_heal = stat(kPreventHeal) > 0;
+    fighter.ignore_target_def = int(stat(kIgnoreTargetDefense)); fighter.target_def_pct = int(stat(kTargetDefensePercent));
+    fighter.demon_tohit = int(stat(kDemonToHit)); fighter.undead_tohit = int(stat(kUndeadToHit));
     fighter.life_steal = int(stat(kLifeDrainMinDamage)); fighter.mana_steal = int(stat(kManaDrainMinDamage));
     fighter.ias = int(stat(kFasterAttackRate)); fighter.wsm = weapon_base ? weapon_base->speed : 0; fighter.frw = int(stat(kFasterMoveVelocity)); fighter.fhr = int(stat(kFasterGetHitRate)); fighter.fbr = int(stat(kFasterBlockRate)); fighter.fcr = int(stat(kFasterCastRate));
     fighter.defense = defense;
@@ -148,6 +203,7 @@ Fighter simple_fighter(int min, int max, int attack_rating, int defense) {
     Fighter fighter;
     fighter.min = min; fighter.max = std::max(max, min); fighter.attack_rating = fighter.ar_base = attack_rating; fighter.defense = defense;
     fighter.phys_lo = min << 8; fighter.phys_hi = fighter.max << 8;
+    fighter.stat_lo = min; fighter.stat_hi = fighter.max;
     return fighter;
 }
 
@@ -719,10 +775,111 @@ int leech_fine(int physical_fine, const Target& target, int steal, int divisor) 
     return amount / 64;
 }
 
-Blow player_blow(const Fighter& fighter, const Target& target, int clvl, Rng& rng, const Swing& swing, Rng* damage_rng) {
+// FUN_0057b7d0 for a player (or an alignment 2 unit, FUN_006259b0) against a monster, before FUN_0057b420: the
+// record's enhanced damage (+0xc) takes the unit's stat 121 against a demon when it is over 0 (0x57b857..0x57b86f),
+// then FUN_0057b660's against the undead: 50 with a Blunt weapon plus stat 122, when that sum is over 0. A merc or a
+// Shadow is not excluded here.
+int melee_record_pct(const Fighter& fighter, const Target& target, const Swing& swing) {
+    const int demon_bonus = target.demon ? std::max(fighter.demon_pct, 0) : 0;
+    const int undead_bonus = target.undead ? std::max((fighter.blunt ? 50 : 0) + fighter.undead_pct, 0) : 0;
+    return swing.ed_pct + demon_bonus + undead_bonus;
+}
+
+// A missile's record (FUN_0064b860) from its owner's weapon: stats 21 / 22 x 256 x SrcDamage / 128 toward zero
+// (0x64bc43..0x64bc67, only the weapon's part), + the row's own physical (FUN_0064af20 / FUN_0064aff0, 0x64bdf7).
+// Its +0x78 (0x64bdc2..0x64bddc): the unit's stat 25, the mastery % and the str / dex bonus (d2d: phys_pct), + the
+// missile's stat 25 (ed_pct) + the larger of the unit's stats 18 / 17, at least -90. Its +0x6c is the unit's stat
+// 121 and +0x70 its stat 122, + 50 with a Blunt weapon (FUN_00629bb0 type 0x39, 0x64bbf9). FUN_0064ac60 puts them
+// on the missile as stats 21 / 22 / 25 / 121 / 122. The hit (FUN_005a89a0, 0x5a89bf..0x5a89fd) rolls the lower
+// end + rand(the gap) on the missile's seed, the ends swapped when the min is the larger, none unless both are over
+// 0; then its % (0x5a8b09..0x5a8bde): stat 25, + 121 against a demon, + 122 against the undead (no floor of its own),
+// at least -90. SrcDamage 0 takes none of the unit's (0x64bcfe).
+// A row with Half2HSrc (Missiles.txt +4 bit 14, the loader's field at 0x662b8a; the test is byte +5 & the mask
+// 0x6ce280 holds, 0x40) shot with a two-hander in hand (FUN_006289c0 on the unit's weapon, 0x64bb09) halves the
+// SrcDamage first, toward zero (0x64bb12..0x64bb1a): Blade Fury's, Blade Sentinel's and Blade Shield's rows.
+// tools/emu/half_2h_src.py runs it.
+// The attacker's stat 0xb4 (ItemStatCost row 180, damage_vs_montype) % against a monster of its layer's MonType
+// (FUN_005a89a0 0x5a8b8e..0x5a8bd4: FUN_0057a830(layer, MonStats +0x1c); melee's FUN_0057b6a0 too) isn't here:
+// only Properties.txt's dmg-mon% sets it, and no 1.14d UniqueItems, SetItems, Sets, Runes, MagicPrefix,
+// MagicSuffix, Automagic, Gems, CubeMain, MonProp, MonUMod, States, Skills or Hireling row uses it. The row's
+// +0x12e (SrcMissDmg) branch (0x64bd07), the parent missile's damage, is only viper_poisjavcloud's (Missiles.txt
+// row 649, 128), which d2d never makes. The halved value also scales the owner's elemental share
+// (missile_owner_share). phys_lo / phys_hi carry stat 111
+// and make_fighter's floors (at least a point; phys_pct at least -90 before the missile's terms join).
+namespace {
+int missile_srcdam(const Fighter& fighter, const Swing& swing) {
+    return swing.half_2h_src && fighter.two_handed ? swing.srcdam / 2 : swing.srcdam;
+}
+}  // namespace
+
+MissilePhysical missile_physical(const Fighter& fighter, const Target& target, const Swing& swing) {
+    MissilePhysical physical;
+    std::int64_t low = swing.row_lo, high = swing.row_hi;
+    int record_pct = swing.ed_pct, demon_pct = 0, undead_pct = 0;
+    const int srcdam = missile_srcdam(fighter, swing);
+    if (swing.srcdam > 0) {                  // tested before the halving (0x64ba8f); 0x64bc43 scales by the halved one
+        low += std::int64_t(fighter.phys_lo) * srcdam / 128;
+        high += std::int64_t(fighter.phys_hi) * srcdam / 128;
+        record_pct += fighter.phys_pct + std::max(fighter.unit_min_pct, fighter.unit_max_pct);
+        demon_pct = fighter.demon_pct;
+        undead_pct = fighter.undead_pct + (fighter.blunt ? 50 : 0);
+    }
+    physical.record_pct = std::max(record_pct, -90);
+    physical.hit_pct = std::max(physical.record_pct + (target.demon ? demon_pct : 0) + (target.undead ? undead_pct : 0), -90);
+    if (low > 0 && high > 0) {
+        physical.low = std::min(low, high);
+        physical.high = std::max(low, high);
+    }
+    return physical;
+}
+
+// FUN_0064b860 0x64bebe..0x64bedf: with the SrcDamage after Half2HSrc (ESI, [EBP-0xc]) not 0, the record takes
+// the owner's stats (FUN_0064a930) and FUN_0064aa60 scales them by it / 128 toward zero, unless it is 128: fire,
+// lightning, magic and cold min / max (+0xc..+0x2c), cold length (+0x30), poison min / max (+0x34, +0x38),
+// stat 0x146 (+0x40), life and mana drain (+0x44, +0x4c) and +0x60..+0x68; poison length (+0x3c) isn't.
+// tools/emu/missile_owner_share.py runs it.
+// ponytail: game.exe scales the elements in 256ths (stats 0x30..0x37 << 8) and the poison per frame;
+// d2d's whole-point ends (and its poison total over the length) lose the fraction; +0x40 and +0x60..+0x68
+// have no Fighter field.
+Fighter missile_owner_share(const Fighter& fighter, const Swing& swing) {
+    Fighter share = fighter;
+    const int srcdam = missile_srcdam(fighter, swing);
+    if (srcdam == 128) return share;
+    const auto scale = [srcdam](int value) { return int(std::int64_t(value) * srcdam / 128); };
+    for (auto& [low, high] : share.elem) {
+        low = scale(low);
+        high = scale(high);
+    }
+    share.cold_len = scale(share.cold_len);
+    share.life_steal = scale(share.life_steal);
+    share.mana_steal = scale(share.mana_steal);
+    return share;
+}
+
+// FUN_005a89a0 (0x5a8be3..0x5a8bff): the roll x the hit's % / 100 toward zero, + the roll; a crit doubles it after.
+std::int64_t missile_scaled(std::int64_t roll, int pct) {
+    return roll * pct / 100 + roll;
+}
+
+// FUN_0064b860 adds the missile's own physical, a skill's (d2d_skills_skill_phys / FUN_00647d00) or the row's
+// (FUN_0064af20 / FUN_0064aff0), to the weapon's share in the record (0x64bdf7) for every missile; FUN_005a89a0
+// rolls the whole once, so the crit, the hit's % and stat 121 take that part too.
+void row_into_record(MissileDamage& damage, Swing& swing) {
+    swing.row_lo += damage.phys_lo;
+    swing.row_hi += damage.phys_hi;
+    damage.phys_lo = damage.phys_hi = 0;
+}
+
+// A player's blow: melee's record (FUN_0057b7d0 -> FUN_0057b420), a missile's from its record
+// at the hit (FUN_0064b860 -> FUN_005a89a0): the roll, the %, the crit, the blow's events. A missile's
+// gear elements and leech are the owner's share (missile_owner_share).
+Blow player_blow(const Fighter& attacker, const Target& target, int clvl, Rng& rng, const Swing& swing, Rng* damage_rng) {
+    std::optional<Fighter> shared;
+    if (swing.missile) shared = missile_owner_share(attacker, swing);
+    const Fighter& fighter = shared ? *shared : attacker;
     Blow blow{ .hit_class = fighter.hit_class | swing.hit_class };
-    const int attack_rating = std::max(int(std::int64_t(fighter.ar_base) * (100 + fighter.ar_pct + swing.ar_pct) / 100), 1);
-    if (!swing.smite && rng(100) >= hit_chance(attack_rating, target.armor_class, clvl, target.level)) return blow;
+    const auto [attack_rating, defense] = player_to_hit(fighter, target, swing.ar_pct);
+    if (!swing.smite && rng(100) >= hit_chance(attack_rating, defense, clvl, target.level)) return blow;
     blow.prevent_heal = !swing.smite && fighter.prevent_heal;
     if (target.block > 0 && rng(100) < target.block) {
         blow.blocked = true;
@@ -730,6 +887,7 @@ Blow player_blow(const Fighter& fighter, const Target& target, int clvl, Rng& rn
     }
     blow.hit = true;
     std::int64_t low, high;                                  // 256ths
+    int missile_pct = 0;                                     // a missile's hit %: on the roll, not on its ends
     if (swing.smite) {
         const std::int64_t smite_pct = std::max<std::int64_t>(fighter.smite_pct + swing.ed_pct, -90);
         // FUN_0057b420 makes a minimum below 1 (in 256ths) one point (0x57b4d8) and, when the maximum is not above the minimum, the minimum plus
@@ -744,33 +902,26 @@ Blow player_blow(const Fighter& fighter, const Target& target, int clvl, Rng& rn
         const std::int64_t kick_pct = fighter.kick_pct + swing.ed_pct;
         low = swing.skill_lo + std::int64_t(swing.skill_lo) * swing.ed_pct / 100 + (std::int64_t(fighter.kick_lo) << 8) * (100 + kick_pct) / 100;
         high = swing.skill_hi + std::int64_t(swing.skill_hi) * swing.ed_pct / 100 + (std::int64_t(fighter.kick_hi) << 8) * (100 + kick_pct) / 100;
+    } else if (swing.missile) {
+        // A missile's record (FUN_0064b860) and its hit (FUN_005a89a0): missile_physical, then the hit's % on the roll.
+        const auto physical = missile_physical(fighter, target, swing);
+        low = physical.low;
+        high = physical.high;
+        missile_pct = physical.hit_pct;
     } else {
-        // Against an undead monster FUN_0057b660 adds 50 with a Blunt weapon plus stat 122 to the
-        // record's enhanced damage, only when that sum is over 0. FUN_0057b7d0 asks for it when the attacker is
-        // a player unit or has alignment 2 (FUN_006259b0), so a merc or a Shadow is not excluded here.
-        const int undead_bonus = target.undead ? std::max((fighter.blunt ? 50 : 0) + fighter.undead_pct, 0) : 0;
-        const std::int64_t physical_pct = std::max<std::int64_t>(fighter.phys_pct + swing.ed_pct + undead_bonus, -90);
+        const std::int64_t physical_pct = std::max<std::int64_t>(fighter.phys_pct + melee_record_pct(fighter, target, swing), -90);
         low = fighter.phys_lo + fighter.phys_lo * physical_pct / 100;
         high = fighter.phys_hi + fighter.phys_hi * physical_pct / 100;
-        // A missile row's own physical (FUN_0064af20 / FUN_0064aff0) joins the record's min and max (FUN_0064b860,
-        // 0x64bdf7); the hit (FUN_005a89a0) rolls the sum and scales it by the missile's stat 25, the record's +0x78
-        // (0x64ae64: stat 25, the mastery %, the str / dex bonus, the larger of stats 18 / 17), and the undead's %
-        // (0x5a8b09..0x5a8bff), and a crit doubles it (0x5a8c02..0x5a8c1e). The row's part takes physical_pct as the
-        // weapon's does.
-        // ponytail: SrcDamage scales only the weapon's part in game.exe (0x64bc43..0x64bc67); here the srcdam share
-        // below takes the row's too (the same for rogue1 and explodingarrow, SrcDamage 128). The unit's stats 17 / 18
-        // (0x64bdc2..0x64bddc) and the demons' % (stat 121) aren't in physical_pct, for either part.
-        low += std::int64_t(swing.row_lo) * (100 + physical_pct) / 100;
-        high += std::int64_t(swing.row_hi) * (100 + physical_pct) / 100;
     }
     Rng& physical_rng = damage_rng ? *damage_rng : rng;
     std::int64_t damage = high > low ? low + physical_rng(int(high - low)) : low;
+    if (swing.missile) damage = missile_scaled(damage, missile_pct);
     const int rolled = int(damage >> 8);                       // before crit: what Vengeance's elements are a share of
     // The mastery crit, critical strike and deadly strike are separate
     // rolls in that order; any one doubles (FUN_0057b7d0). Not kicks.
     const auto roll = [&](int chance) { return chance > 0 && rng(100) < chance; };
     if (!swing.kick && !swing.smite && (roll(fighter.mastery_crit) || roll(fighter.critical) || roll(fighter.deadly))) { damage *= 2; blow.deadly = true; }
-    damage = damage * swing.srcdam / 128;
+    if (!swing.missile) damage = damage * swing.srcdam / 128;   // a missile's record took its SrcDamage before the roll
     // A skill's own damage beside the weapon's SrcDam share (Blade Shield:
     // FUN_0056e170 then FUN_0057b7d0); kicks and Smite took theirs above.
     if (!swing.kick && !swing.smite && swing.skill_hi > 0)
@@ -1028,9 +1179,24 @@ std::vector<std::int64_t> party_shares(int exp, std::span<const int> levels) {
     return out;
 }
 
-int gain_exp(d2d::d2s::Stats& stats, std::int64_t exp, const std::vector<std::int64_t>& exp_next, const ClassGains& gains) {
+// FUN_0057e510 (SUnitDmg.cpp; ESI the player, the stack the game, the level before and the award): stat 13 + the
+// award in 32 bits (0x57e533, so a sum past 2^32 wraps), lowered to FUN_00611800(class, FUN_00611830(class) - 1)
+// when above it unsigned (0x57e545 JBE); stat 29 takes the gain (the capped sum less the old), stat 13 the sum; a
+// level other than the one before (FUN_00611860) runs the level-up (FUN_00570880, FUN_005c0c30 event 0xc). Every
+// class's MaxLvl is 99 and its row 98 3520485254 in 1.14d's Experience.txt. tools/emu/exp_add.py.
+std::uint32_t exp_after_award(std::uint32_t exp, std::int32_t award, std::uint32_t cap) {
+    return std::min(exp + std::uint32_t(award), cap);
+}
+
+// Adds an award and its lastexp stat, then applies FUN_0057e510's level-up effects.
+int gain_exp(d2d::d2s::Stats& stats, std::int64_t exp, const std::vector<std::int64_t>& exp_next, const ClassGains& gains, int max_level) {
     using namespace d2d::d2s;
-    stats.values[kExp] += exp;
+    const auto cap_row = std::size_t(std::max(max_level - 1, 0));
+    const std::uint32_t cap = cap_row < exp_next.size() && exp_next[cap_row] > 0 ? std::uint32_t(exp_next[cap_row]) : 0xffffffffu;
+    const std::uint32_t old_exp = std::uint32_t(stats.values[kExp]);
+    const std::uint32_t new_exp = exp_after_award(old_exp, std::int32_t(exp), cap);
+    stats.values[kLastExperience] = std::int32_t(new_exp - old_exp);
+    stats.values[kExp] = new_exp;
     int gained = 0;
     for (;;) {
         const auto lvl = stats.get(kLevel);

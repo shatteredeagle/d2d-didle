@@ -17,6 +17,7 @@
 #include <combat.hpp>
 #include <d2s_items.hpp>
 #include <hire.hpp>
+#include <hit_records.hpp>
 #include <hud_globe.hpp>
 #include <overlays.hpp>
 #include <rules.hpp>
@@ -176,7 +177,7 @@ struct Fight {
         // A trap (do 45) shoots instead: its skill (a monster skill whose
         // missile carries the player's), at its level, `shots` times.
         struct Charge { int skill = 0, level = 0, count = 0; std::uint32_t until = 0; };   // see `charges`
-        struct SelfState { int skill = 0, level = 0; std::uint32_t until = 0; };
+        struct SelfState { int skill = 0, level = 0; std::uint32_t until = 0; std::uint64_t instance = 0; };
         struct Pet {
             Monster monster; int skill = 0, level = 0; int target = -1; int shot_skill = -1, shot_level = 0, shots = 0;   // level: its skill's at the cast
             int listed = 0;                     // Hero::list_serial when it entered the player's list
@@ -259,6 +260,8 @@ struct Fight {
         SkillMove smove;
         float move_x = 0, move_y = 0;          // where the click sent a moving skill
         std::uint32_t whirl_next = 0;
+        // Whirlwind's skill node: +0x24 set (its first pass struck) and flag 0x2000 (weapsel 2's left hand), both clear at its start.
+        bool whirl_begun = false, whirl_left = false;
         // A charge-up's charges (FUN_005d3320: its aurastate, the skill and
         // level in stats 0x15e / 0x15f, the count, at most 3, in aurastat1),
         // until auralencalc ticks after the last one.
@@ -267,6 +270,12 @@ struct Fight {
         // swing does (made with no length; its removal isn't traced), Berserk's
         // calc2 ticks (FUN_005d97f0, 10 when that's 0).
         std::vector<SelfState> self_states;
+        std::uint64_t effect_serial = 0;
+        std::uint64_t next_effect_instance() { return effect_serial == UINT64_MAX ? 0 : ++effect_serial; }
+        // The blows a do-2 skill's swings built as they started (the record FUN_0057dbf0 builds, with
+        // the swing's freeze length), by the monster each is against, till its do lands it (unit +0xac).
+        struct BuiltBlow { d2d::rules::Blow blow; int freeze_len = 0; };
+        d2d::rules::HitRecords<BuiltBlow> hit_records;
         int absorb_pool = 0, absorb_skill = -1;        // Bone / Cyclone Armor's damage left to absorb, whole points
         int absorb_frac = 0;                           // and the 256ths of a point the pool holds beyond them
         std::pair<int, int> blaze_subtile{ -1, -1 };   // the subtile the player stood in at the last Blaze check
@@ -334,7 +343,7 @@ struct Fight {
         std::vector<Regen> regen;
         // A shrine's boost (Shrines.txt booster: its stats, FUN_00583b30), one
         // at a time, until when.
-        struct Boost { int shrine = 0; std::vector<std::pair<int, int>> stats; std::uint32_t until = 0; } boost;
+        struct Boost { int shrine = 0; std::vector<std::pair<int, int>> stats; std::uint32_t until = 0; std::uint64_t instance = 0; } boost;
         double merc_heal_rate = 0, merc_heal_acc = 0;  // the merc's healthpot: life per ms, its fraction
         std::uint32_t merc_heal_until = 0;
         double merc_poison_rate = 0, merc_poison_acc = 0;  // the merc's poison (FUN_0057ac50, as the player's): life per ms, its fraction
@@ -557,6 +566,9 @@ struct Fight {
     // one on the attack's event frame.
     void strike(std::uint32_t now_ms);
     void hit(std::uint32_t now_ms, float reach = -1.f);   // reach < 0: game.exe's (FUN_0057ec10); else the cells
+    // The swing's blow at a monster as it stands now: the to-hit roll, the damage, what it leaves.
+    Hero::BuiltBlow build_blow(std::size_t monster_index);
+    [[nodiscard]] d2d::rules::UnitKey player_key() const { return { 0, actor->id }; }   // the player as unit lists name it
 
     // Charged Strike: calc1 of its missile from the monster struck, on away from the player (to twice its spot
     // less the player's), each wandering as Charged Bolt's.
@@ -624,6 +636,8 @@ struct Fight {
     // A row with no Skill: its own physical and element at level lvl with their synergies (DmgSymPerCalc,
     // EDmgSymPerCalc on `env`), the weapon at its SrcDamage.
     [[nodiscard]] d2d::rules::MissileDamage row_damage(const GameData::MissileInfo& missile_info, int lvl, const d2d::rules::CalcEnv& env, int skill_id) const;
+    // The skill whose damage a missile's hit takes (FUN_0064b860), null for a row with no Skill (row_damage's).
+    [[nodiscard]] const d2d::rules::Skill* damage_skill(const Missile& missile) const;
     // A finishing hit on monster `on` releases every charge (FUN_005d5220):
     // with n charges (1..3) the skill's srvprgfunc n runs — prgstack skills
     // (Fists of Fire, Claws of Thunder, Blades of Ice) run 1..n, each with
@@ -687,6 +701,9 @@ struct Fight {
     // subtiles of its holder, at the holder's level and calc env.
     struct AuraOn { const d2d::rules::Skill* skill = nullptr; int level = 0; d2d::rules::CalcEnv env; };
     [[nodiscard]] std::vector<AuraOn> friendly_auras(float x, float y) const;
+    // The aura states on a unit at (x, y) whose own aura is `own_aura` (0 none), by
+    // States.txt name, for its look: its own aura's, then the friendly auras it stands in.
+    [[nodiscard]] std::vector<std::string_view> aura_states_on(float x, float y, int own_aura) const;
     // Concentration's share at (x, y) of a skill with that Param1, %: Blessed Hammer's.
     [[nodiscard]] int concentration_share(float x, float y, int param1) const;
     // The enemy auras (do 66, Holy Freeze's 81) over the monster the same way.
@@ -737,7 +754,7 @@ struct Fight {
     [[nodiscard]] int ammo_index() const;
     // A bow's or crossbow's shot: magicarrow with stat 157 (item_magicarrow), explodingarrow with 158, else
     // arrow / bolt; null for any other weapon.
-    [[nodiscard]] const GameData::MissileInfo* weapon_missile() const;
+    [[nodiscard]] const GameData::MissileInfo* weapon_missile(int* shot_level = nullptr) const;
     // Whether the shot takes ammo: the plain attack's, a skill with decquant, Throw; the ammo checks too.
     [[nodiscard]] bool needs_ammo(const d2d::rules::Skill& skill) const;
     void spend_ammo(int index = -1);   // that item, or ammo_index()'s
@@ -766,6 +783,8 @@ struct Fight {
     // Missiles from `from` on with no seed yet take their unit seed off the game seed, in order (a
     // visual-only one none): a monster's as its think returns, any left at the frame's missile tick.
     void seed_missiles(std::size_t from);
+    // A missile's unit seed off the game seed as it's made (FUN_0059fa30), unless it's visual only or seeded already.
+    void seed_made(Missile& missile);
     Missile& launch(const GameData::MissileInfo& missile_info, const d2d::rules::Skill& skill, int lvl, float x, float y, float dx, float dy,
                     int range, std::uint32_t now_ms);
     [[nodiscard]] int calc(const d2d::rules::Skill& skill, const d2d::rules::Calc& calc_row, int lvl);
@@ -869,9 +888,16 @@ struct Fight {
     // (traps aren't there to hit).
     [[nodiscard]] Foe pet_foe(const Pet& pet) const;
     void pet_hurt(Pet& pet, int damage, std::uint32_t now_ms, int hit_class = 0, bool marked = false, int fraction = 0);
+    // A Crushing Blow on a pet (crushing_blow at `divisor` less `damage_resist`): off its life, no get-hit, no regen event.
+    void pet_crushed(Pet& pet, int divisor, int damage_resist, std::uint32_t now_ms);
+    // The poison its foe took this frame (Foe::poison, poison_ticks) on a pet, its life event filed for the next frame.
+    void pet_poisoned(Pet& pet, const Foe& foe, std::uint32_t now_ms);
     // The player crossed from `from` to `to` (shifted by dx, dy): the pets
     // with them come along, traps stay where they were set.
     void pets_cross(const Level* from, const Level* destination, float dx, float dy);
+    // Walking over an edge into `destination` (shifted by dx, dy): the monsters
+    // near the players come along, as game.exe's walk from room to room does.
+    void monsters_cross(const Level* destination, float dx, float dy);
     // A pet's enemy aura (Fire Golem's Holy Fire: srvdofunc 66) pulses
     // round the pet, as the player's does round the player (aura_pulse).
     void pet_aura(Pet& pet, std::uint32_t now_ms);

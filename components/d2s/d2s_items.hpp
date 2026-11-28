@@ -108,6 +108,8 @@ struct Item {
     int id = -1;                       // the game's unit id while it's in play (not saved)
     bool wielded = false;              // the inventory's wielded id (+0x1c) is this item's (not saved)
     bool charm_short = false;          // an inventory charm short of its requirements at the last settle (not saved)
+    std::uint32_t set_stamp = 0;       // the order its stats last went on, its set's list rebuilt with it (rules::stats_on; not saved)
+    bool set_list_freed = false;       // its set's list freed by a piece's break, till a piece's stats go on again (rules::free_set_list; not saved)
     int  replenish_in = 0;             // frames to its timer 3 (FUN_00562d30: a replenishing item's next point), 0 none (not saved)
     // Its unit seed (+0x20) as its making in play left it (rules::item_seed),
     // not saved: a loaded item's starts again from uid (FUN_0062cbe0 at 0x62cd16).
@@ -224,7 +226,7 @@ enum StatId { kStr = 0, kEne = 1, kDex = 2, kVit = 3, kStatPts = 4, kSkillPts = 
               kToHit = 19, kToBlock = 20,
               kMinDamage = 21, kMaxDamage = 22, kSecondaryMinDamage = 23, kSecondaryMaxDamage = 24,   // one-handed, two-handed
               kDamagePercent = 25, kManaRecovery = 26,
-              kManaRecoveryBonus = 27, kStaminaRecoveryBonus = 28, kNextExperience = 30,
+              kManaRecoveryBonus = 27, kStaminaRecoveryBonus = 28, kLastExperience = 29, kNextExperience = 30,
               kArmorClass = 31, kArmorClassVsMissile = 32, kArmorClassVsHandToHand = 33,
               kNormalDamageReduction = 34, kMagicDamageReduction = 35, kDamageResist = 36, kMagicResist = 37,
               kFireResist = 39, kLightningResist = 41, kColdResist = 43, kPoisonResist = 45,
@@ -240,12 +242,19 @@ enum StatId { kStr = 0, kEne = 1, kDex = 2, kVit = 3, kStatPts = 4, kSkillPts = 
               kGoldFind = 79, kMagicFind = 80,      // item_goldbonus, item_magicbonus
               kKnockback = 81, kAddExperience = 85, kReducedPrices = 87, kLightRadius = 89,
               kRequirementPercent = 91, kLevelRequirement = 92,   // item_req_percent, item_levelreq
-              kFasterAttackRate = 93, kFasterMoveVelocity = 96, kFasterGetHitRate = 99, kFasterBlockRate = 102,
+              kFasterAttackRate = 93, kFasterMoveVelocity = 96, kFasterGetHitRate = 99,
+              kPoisonOverrideLength = 101,          // skill_poison_override_length: Venom replaces poison length
+              kFasterBlockRate = 102,
               kFasterCastRate = 105,
               kSingleSkill = 107,                   // item_singleskill: +n to one skill (param)
               kPoisonLengthReduction = 110,         // item_poisonlengthresist
-              kNormalDamage = 111, kStupidity = 113, kPreventHeal = 117, kHalfFreezeDuration = 118, kToHitPercent = 119,
+              kNormalDamage = 111, kStupidity = 113,
+              kIgnoreTargetDefense = 115,           // item_ignoretargetac
+              kTargetDefensePercent = 116,          // item_fractionaltargetac: -n% target defense
+              kPreventHeal = 117, kHalfFreezeDuration = 118, kToHitPercent = 119,
+              kDemonDamagePercent = 121,            // item_demondamage_percent
               kUndeadDamagePercent = 122,           // item_undeaddamage_percent
+              kDemonToHit = 123, kUndeadToHit = 124,   // item_demon_tohit, item_undead_tohit
               kAllSkills = 127, kAttackerTakesLightningDamage = 128, kThornsPercent = 131,
               kBoneArmor = 132,
               kOpenWounds = 135, kCrushingBlow = 136, kKickDamage = 137, kDeadlyStrike = 141,
@@ -466,10 +475,12 @@ inline std::optional<NetItem> parse_net_item(std::span<const std::byte> bits_byt
 // of ItemStatCost CSvBits width, until 0x1ff; then "if" + 30 skill bytes,
 // then the items. Life/mana/stamina (6..11) are 8.8 fixed point.
 struct Stats {
-    std::array<std::int64_t, 16> values{};   // by stat id 0..15 (strength .. goldbank)
+    // The save stores ids 0..15; live rules also keep stat 29 (lastexp).
+    std::array<std::int64_t, 30> values{};
     std::size_t items_at = 0;           // byte offset of the item list's "JM"
     std::array<std::uint8_t, 30> skills{};   // "if": the class's 30 skills in Skills.txt order, base levels
-    [[nodiscard]] std::int64_t get(int id) const { return id >= 0 && id < 16 ? values[std::size_t(id)] : 0; }
+    // Returns a live stat value, or zero for an id d2d does not keep.
+    [[nodiscard]] std::int64_t get(int id) const { return id >= 0 && std::size_t(id) < values.size() ? values[std::size_t(id)] : 0; }
     [[nodiscard]] std::int64_t fixed(int id) const { return get(id) >> 8; }   // life/mana/stamina
 };
 

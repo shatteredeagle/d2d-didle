@@ -32,7 +32,7 @@ struct Move { float x = 0, y = 0; bool fresh = false; };
 // again while the button's held keeps an attack going. `item`: the
 // charged entry's item (its unit id; -1 a skill of the character's own),
 // as the skill select carries the entry's owner (SelectSkillLeft's guid).
-struct UseSkill { int skill = 0; float x = 0, y = 0; int unit = -1; bool left = false; int item = -1; bool stand = false; };   // stand: shift (stand still) held, the click flag 0x20
+struct UseSkill { int skill = 0; float x = 0, y = 0; int unit = -1; bool left = false; int item = -1; bool stand = false; int unit_type = 1; };   // stand: shift (stand still) held, the click flag 0x20; unit_type: 0 player, 1 monster
 // 0x13: interact with an object or NPC (walk up, then operate / talk), by
 // its Level::npcs index: objects and NPCs come with their rooms and never
 // go, and every machine makes the same list from the map seed.
@@ -82,23 +82,20 @@ struct Socket { int item = -1; };
 // (stored; its quantity under the max).
 struct ScrollToBook { int book = -1; };
 // NPC deals: 0x38 an NPC's trade / gamble window or hire list (the server
-// rolls the stock / offers); 0x32 buy stock item `stock` (a gamble too);
-// 0x33 sell an item (by unit id; the one in hand too); 0x35 repair one
-// (-1: everything); 0x34 Cain identifies everything; 0x36 hire offer
-// `offer`; closing the window.
-// ponytail: stock and offers by index; game.exe's 0x32 names the stock item by
-// its unit id (+5, FUN_0054bac0 -> FUN_00577830, looked up by FUN_00552f60) and
-// 0x36 the offer by its name id (u16 +5, FUN_0054bbd0 -> FUN_005770e0: the
-// entry's 16-byte record, NameFirst..NameLast, HireEntry::name; npc-menu.md). Porting
-// them takes world/commands.cpp, which others are changing.
+// rolls the stock / offers); 0x32 buy the stock item of unit id `item` (a
+// gamble too: +5, FUN_0054bac0 -> FUN_00577830, found by FUN_00552f60 on any
+// tab); 0x33 sell an item (by unit id; the one in hand too); 0x35 repair one
+// (-1: everything); 0x34 Cain identifies everything; 0x36 hire the entry of
+// name `name` (u16 +5, FUN_0054bbd0 -> FUN_005770e0: HireEntry::name, from
+// NameFirst; npc-menu.md); closing the window.
 struct OpenTrade { int npc = -1; bool gamble = false; };
 struct OpenHire { int npc = -1; };
-struct Buy { int stock = -1; int tab = -1; bool fill = false; };   // the tab the stock index is on (-1: the store's own); fill: shift held on a multibuy item (C->S 0x32's 0x80000000)
+struct Buy { int item = -1; bool fill = false; };   // fill: shift held on a multibuy item (C->S 0x32's 0x80000000)
 struct Sell { int item = -1; };
 struct Repair { int item = -1; };
 struct Identify {};
 struct IdentifyWith { int scroll = -1; int item = -1; };   // a Scroll / Tome of Identify on an item (C→S 0x27, FUN_0054b280)
-struct Hire { int offer = -1; };
+struct Hire { int name = -1; };
 // 0x62 (FUN_00579c00): resurrect the dead merc at hire NPC `npc`.
 struct ResurrectMerc { int npc = -1; };
 struct CloseTrade {};
@@ -137,6 +134,8 @@ struct Waypoint { int npc = -1, level = 0; };
 // puts the bytes on a D2GS socket. One bag item into head, neck, torso,
 // feet or gloves, the old piece into the bag when a cell is free.
 struct EquipFromBag { int item = -1; };
+// d2d only: the host checks the active player, policy, instance and expiry.
+struct DismissEffect { int kind = 0; std::uint64_t instance = 0; };
 // 0x15: a typed chat line, to everyone in the game (a LAN game's; game.exe's
 // C→S 0x15 carries a whisper's target too).
 struct Say { std::string text; };
@@ -146,7 +145,7 @@ using Command = std::variant<cmd::Move, cmd::UseSkill, cmd::Interact, cmd::Picku
                              cmd::StatPoint, cmd::SkillPoint, cmd::SelectSkill, cmd::UseBelt, cmd::UseItem, cmd::ReadScroll,
                              cmd::ToCursor, cmd::Drop, cmd::ToGrid, cmd::ToBody, cmd::ToBelt, cmd::Socket, cmd::ScrollToBook,
                              cmd::OpenTrade, cmd::OpenHire, cmd::Buy, cmd::Sell, cmd::Repair, cmd::Identify, cmd::IdentifyWith, cmd::Hire, cmd::ResurrectMerc, cmd::CloseTrade, cmd::Respec,
-                             cmd::Run, cmd::Chat, cmd::QuestMessage, cmd::Waypoint, cmd::Caravan, cmd::Imbue, cmd::ObjectItem, cmd::Transmute, cmd::StashGold, cmd::DropGold, cmd::SwapWeapons, cmd::MercItem, cmd::AutoBelt, cmd::EquipFromBag, cmd::Say>;
+                             cmd::Run, cmd::Chat, cmd::QuestMessage, cmd::Waypoint, cmd::Caravan, cmd::Imbue, cmd::ObjectItem, cmd::Transmute, cmd::StashGold, cmd::DropGold, cmd::SwapWeapons, cmd::MercItem, cmd::AutoBelt, cmd::EquipFromBag, cmd::DismissEffect, cmd::Say>;
 
 // The wire form of a command (what a transport carries): its id byte —
 // game.exe's packet id where there's one to match — then its fields,
@@ -238,6 +237,7 @@ inline constexpr std::uint8_t kSwapWeapons = 0x60;
 inline constexpr std::uint8_t kMercItem = 0x61;
 inline constexpr std::uint8_t kAutoBelt = 0x63;
 inline constexpr std::uint8_t kEquipFromBag = 0x64;   // d2d only; see cmd::EquipFromBag
+inline constexpr std::uint8_t kDismissEffect = 0x65;   // d2d only
 }  // namespace opcode
 
 // 0x38's first byte: which deal (d2d's numbering; game.exe tells Respec,

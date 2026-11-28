@@ -23,11 +23,13 @@
 #include <d2s_items.hpp>
 #include <drops.hpp>
 #include <hire.hpp>
+#include <hostile_toggle.hpp>
 #include <level_ids.hpp>
 #include <light.hpp>
 #include <monsters.hpp>
 #include <object_ids.hpp>
 #include <overlays.hpp>
+#include <player_relations.hpp>
 #include <quest_clock.hpp>
 #include <quests.hpp>
 #include <quests_act3.hpp>
@@ -130,6 +132,7 @@ using Event = std::variant<ev::LevelChanged, ev::Reassigned, ev::Lightning, ev::
 struct View {
     const Level* level = nullptr;
     UnitState player;
+    float path_target_x = 0, path_target_y = 0;  // player's path +0x10 / +0x12 (SP1), for FUN_006238c0's facing
     bool running = false, dead = false;
     bool poisoned = false;                 // a monster's poison on the player (the life globe's green, state 2)
     bool chilled = false;                  // a monster's cold on the player (state 11, its blue)
@@ -155,7 +158,8 @@ struct View {
     std::uint32_t seq_frame_ms = 40;
     bool seq_loop = false;
     GameData::Appearance gfx{};               // what the character wears
-    struct Merc { UnitState unit; const Npc* npc = nullptr; std::string_view mode; int fhr = 0; d2d::rules::OneShots one_shots; };   // fhr: its faster hit recovery (merc_fighter), for its get-hit's drawn frame
+    // fhr: its faster hit recovery (merc_fighter), for its get-hit's drawn frame; states: its aura states (Fight::aura_states_on)
+    struct Merc { UnitState unit; const Npc* npc = nullptr; std::string_view mode; int fhr = 0; d2d::rules::OneShots one_shots; std::vector<std::string_view> states; };
     std::optional<Merc> merc;
     // The Hireling screen's numbers (FUN_0048a990): level, experience and the
     // next level's, strength, dexterity, damage, defense, the resistances
@@ -190,7 +194,7 @@ struct View {
     // A joined game's other players (a game.exe host's 0x59 / 0x0f): not
     // replicated, the client sets them after each View (apps/d2d netgame).
     struct OtherPlayer { UnitState unit; int cls = 0; std::string name; std::uint32_t id = 0; GameData::Appearance gfx{}; int mode = -1; bool running = false;
-                        std::vector<std::string_view> states; bool ghost = false; int walk_percent = 100; d2d::rules::OneShots one_shots; };   // id: the host's unit; mode: an act, -1 walk / stand; states: the host's on it (States.txt names); ghost: local co-op's dead; walk_percent: as View's (a joined game's: its class's run or walk and chill, no FRW); flash: as View's
+                        std::vector<std::string_view> states; bool ghost = false, hostile = false, dead = false; int walk_percent = 100; d2d::rules::OneShots one_shots; };   // id: the host's unit; mode: an act, -1 walk / stand; states: the host's on it (States.txt names); ghost: local co-op's dead; hostile: relation flag 8 from this client; dead: a joined game's, dying or dead on the host (0x0d command 8 / 9; not replicated); walk_percent: as View's (a joined game's: its class's run or walk and chill, no FRW); flash: as View's
     std::vector<OtherPlayer> others;
     // Local co-op's death (docs/design/local-coop.md): the screen's player a
     // ghost; everyone dead (the death screen, Esc back to town); the bodies
@@ -209,8 +213,11 @@ struct View {
     struct NpcKey { int level = 0, hc_idx = -1, object_id = 0; float x = 0, y = 0; int palace = 0, quest = 0; };
     std::vector<NpcKey> npc_keys;
     std::vector<std::pair<int, int>> boost;   // the shrine boost's stats while it lasts
+    struct Effect { int kind = 0, code = 0; std::uint64_t instance = 0; std::uint32_t remaining_ms = 0; bool dismissible = false; };
+    std::vector<Effect> effects;
     int boost_code = 0;                    // ... its Shrines.txt Code (its state: rules::shrine_state)
     int aura = 0;                          // the aura that's on
+    std::vector<std::string_view> aura_states;   // the player's aura states: its own aura's, then those it stands in (Fight::aura_states_on)
     int gold_lost = 0;                     // goldlost (175) of the last death: the death screen's line
     std::array<int, 2> hand_status{};      // the left / right skill's status (Player::hand_status)
     std::vector<int> buffs;                // skills whose state is on the player (their aurastate: Frozen Armor, Shout ...)
@@ -286,6 +293,8 @@ struct World {
         // refuses for 10 s after (FUN_0054c5d0). Unset: never, as in single player.
         std::optional<std::uint32_t> hostile_at;
         void declare_hostile(std::uint32_t now_ms) { hostile_at = now_ms; }   // FUN_0055b720's store
+        d2d::rules::PlayerRelations relations;       // FUN_0055b140 family: one-way flags and pair stamps
+        int party = -1;                              // FUN_00540710 / FUN_00554630: 0xffff means no party
         // Talk records (by hc_idx) whose menu greeting has played since the
         // player was last out of town: FUN_004b66b0 clears the record's +0x15
         // as it greets, FUN_004b3e10 sets all again as the player leaves town.
@@ -326,6 +335,8 @@ struct World {
     [[nodiscard]] Player& lead() const { return *players.front(); }
     // A new player's slot: the next unit id, in the fight's list.
     Player& add_player();
+    // Apply the host's party-screen hostile action to `other`.
+    d2d::rules::HostileToggle toggle_hostility(Player& other, std::uint32_t requested, std::uint32_t now_ms);
     // `each` for every player in turn, acting as them; the one acting
     // before acts again after.
     template <class Each> void each_player(Each&& each) {
@@ -354,6 +365,7 @@ struct World {
     static constexpr float kRaiseSeconds = 10;           // one channeller's; each more adds as much speed
     static constexpr float kRaiseReach = 2;              // cells from the body
     [[nodiscard]] bool anyone_alive() const;           // of those on the host's screen
+    [[nodiscard]] int screen_players() const;          // the players on the host's screen: all but the LAN joiners (own_screen)
     [[nodiscard]] bool shared_screen() const;          // the actor shares the host's screen with another player (local co-op's death: a ghost, no respawn till all are dead)
     void become_ghost(Player& player);
     void revive(Player& player, std::uint32_t now_ms);   // up where they are, full life
@@ -453,6 +465,7 @@ struct World {
     Cues  cues{ game_data };                   // world sounds due later
     Loot  loot{ game_data, level, rng, cues };          // on the ground (loot.hpp)
     Fight fight{ game_data, level, rng, loot, cues };   // the fight (fight.hpp)
+    bool dismiss_effects = false;           // optional deviation, controlled by the host
     bool  autoloot_gold = true;            // d2d: gold walked over goes into the purse (deviations.md #5, --toggle autoloot)
     std::vector<int> not_there;            // levels walked toward that aren't built (logged once)
     struct WirtGold { std::uint32_t next_ms; int left, item_level; };
@@ -694,6 +707,7 @@ struct World {
     void act5_update(std::uint32_t now_ms);
     // Every item of the character has a unit id (new ones get theirs).
     void item_ids();
+    void store_ids();                    // the open store's stock items without an id take the next ones
 
     // A new game: the player at (start_x, start_y) cells, or the town's start when they're negative.
     World(const GameData* loaded_data, int start_x, int start_y);
@@ -904,7 +918,8 @@ struct World {
     // Tristram (-1: not out), `stage` the AI data's +0x14 (-1: the Gibbet
     // still opening), `tries` +0x18, `next` his next think.
     // Subtiles: where he heads (AI +0xc / +0x10) and the noted spot (quest +0x9c / +0xa0).
-    struct CainWalk { int npc = -1, stage = -1, tries = 0, x = 0, y = 0, spot_x = 0, spot_y = 0; std::uint32_t next = 0; };
+    // `lifeless`: his life (stat 6) taken by a first think that found the spot noted.
+    struct CainWalk { int npc = -1, stage = -1, tries = 0, x = 0, y = 0, spot_x = 0, spot_y = 0; std::uint32_t next = 0; bool lifeless = false; };
     CainWalk cain_walk;
     Portal cain_portal{};                  // his portal (object 189, at the spot): no twin, not selectable
     std::uint32_t cain_portal_closes = 0;  // when it reaches mode 4 (rules::CainQuest::portal_closed_frame); 0: not due

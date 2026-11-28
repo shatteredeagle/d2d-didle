@@ -8,6 +8,7 @@
 #include "item_gen.hpp"
 #include "item_price.hpp"
 #include "monster_ids.hpp"
+#include "set_list.hpp"
 #include "vendor.hpp"
 #include "wear.hpp"
 
@@ -693,6 +694,7 @@ Trade store_buy(const Tables& tables, Store& store, int index, std::vector<d2d::
         if (purse() < price) return Trade::no_gold;
         auto copy = item;
         copy.quantity = quantity;
+        if (store_perm(store, item.code)) copy.id = -1;   // a perm item stays: the copy is a new unit (the stock item moves otherwise)
         if (const int box = belt_box(tables, items, copy, boxes); box >= 0) {
             copy.location = d2d::d2s::item_location::kBelt; copy.column = box; copy.row = 0; copy.panel = 0; copy.slot = 0;
         } else if (const int slot = wearer && !(weapon(copy) && std::ranges::any_of(items, in_hand)) ? auto_equip_slot(tables, items, copy, *wearer, required_level) : -1;
@@ -960,7 +962,10 @@ void wield(std::vector<d2d::d2s::Item>& items, d2d::d2s::Item& item) {
     item.wielded = true;
 }
 
+// Each move that runs FUN_0063d1d0 puts the item's stats on too
+// (FUN_0055c2c0; set_list.cpp): a worn item takes its stamp first.
 void wield_enters(const Tables& tables, std::vector<d2d::d2s::Item>& items, d2d::d2s::Item& item) {
+    if (item.location == d2d::d2s::item_location::kEquipped) stats_on(items, item);
     if (!in_a_hand(item) || !weapon_item(tables, item)) return;
     item.wielded = false;
     if (!item_usable(item)) return;
@@ -1146,6 +1151,7 @@ bool equip_from_bag(const Tables& tables, std::vector<d2d::d2s::Item>& items, co
     put.location = d2d::d2s::item_location::kEquipped;
     put.slot = slot;
     put.panel = put.column = put.row = 0;
+    stats_on(items, put);                                // FUN_0055c2c0
     return true;
 }
 
@@ -1517,6 +1523,28 @@ int books_row(const Tables& tables, const std::string& code, bool scroll) {
     return int(tables.books.size());
 }
 
+// A classic item's set (FUN_005c2740, its tail LAB_005c276a): both durabilities
+// x2 (at most 255), n = the Sets rows before the first of version 100+, a start
+// of rand(n) on the item's own seed (none for n < 1), then all n rows round,
+// each one's first member of the item's code, the last row's find winning.
+// None puts the seed back to (its low at entry, 666) (FUN_00650e40).
+int classic_set_pick(const Tables& tables, const std::string& code, Rng& rng, int& durability, int& max_durability) {
+    const std::uint32_t entry_low = rng.low;
+    durability = std::min(durability * 2, 255);
+    max_durability = std::min(max_durability * 2, 255);
+    int count = 0;
+    while (std::size_t(count) < tables.set_bonuses.size() && tables.set_bonuses[std::size_t(count)].version < 100) ++count;
+    const int first = count < 1 ? 0 : rng(count);
+    int picked = -1;
+    for (int step = 0; step < count; ++step) {
+        const int set = (step + first) % count;
+        const auto member = std::ranges::find_if(tables.sets, [&](const Special& row) { return row.set == set && row.member >= 0 && row.code == code; });
+        if (member != tables.sets.end()) picked = int(member - tables.sets.begin());
+    }
+    if (picked < 0) rng = Rng(entry_low);
+    return picked;
+}
+
 // A new item of `code` at level ilvl and quality (4 magic, 5 set, 6 rare,
 // 7 unique; a set / unique none fits is remade, below), identified, with
 // its defence and durability rolled. A set 29 (the Cow King's) drops only
@@ -1560,11 +1588,18 @@ int books_row(const Tables& tables, const std::string& code, bool scroll) {
 // the own seed alone, so they are rolled the same with or without a unit
 // seed (an imbue, tests); only the base rolls and the FUN_00557450 tail
 // need the unit seed.
-// ponytail: without a unit seed none of the other rolls above is made;
-// base damage isn't kept on the item, so low's 75%, ethereal's 3/2 and
-// dmg%'s +1 max damage on a weak weapon only reach its props. A code with
-// no ItemBase row still gets the old stand-in affix counts (game.exe has
-// no such item).
+// A weapon's base damage (stats 21-24, 159 / 160) isn't kept on the item:
+// game.exe sets it from the record (FUN_005563d0), low takes 75% (FUN_005c2d40)
+// and ethereal 3/2 (FUN_0065e4d0), and a load sets it again from the record,
+// quality and flag (FUN_0062cbe0), so d2d derives it at use by the load's
+// rule (weapon_base_damage in make_fighter; item_text.cpp's own copy).
+// dmg%'s +1 max damage on a weak weapon is a prop in game.exe too
+// (FUN_0065f010 -> FUN_0065ee80 -> FUN_0065ea50, the item's mod list).
+// ponytail: without a unit seed none of the other rolls above is made; a
+// new low weapon's stats keep FUN_005c2d40's rule until a save and load
+// (1 / 2 from a 0 byte, its throw pair through FUN_005c0d40), where d2d
+// uses the load's throughout. A code with no ItemBase row still gets the
+// old stand-in affix counts (game.exe has no such item).
 d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                          Rng* unit_seed, std::vector<bool>* found_uniques, bool bovine,
                          int difficulty, int special_wanted, bool classic) {
@@ -1805,23 +1840,16 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
             }
             return -1;
         }
-        times(2);
-        int count = 0;
-        while (std::size_t(count) < tables.set_bonuses.size() && tables.set_bonuses[std::size_t(count)].version < 100) ++count;
-        const int first = count < 1 ? 0 : rng(count);
-        int picked = -1;
-        for (int step = 0; step < count; ++step) {
-            const int set = (step + first) % count;
-            const auto member = std::ranges::find_if(tables.sets, [&](const Special& row) { return row.set == set && row.member >= 0 && row.code == code; });
-            if (member != tables.sets.end()) picked = int(member - tables.sets.begin());
-        }
+        const int picked = classic_set_pick(tables, code, rng, item.durability, item.max_durability);
+        if (picked >= 0) item.identified = false;          // FUN_006280d0(item, 0x10, 0) clears the identified flag
         return picked;
     };
     if (quality == 7 || quality == 5) {
         const auto& list = quality == 7 ? tables.uniques : tables.sets;
         const int picked = classic ? classic_special() : special(list);
         int special_row = picked;
-        // FUN_005566b0 tests the one-per-game bit (but for a quest item);
+        // FUN_005566b0 tests the one-per-game bit (FUN_005564a0: game +0x1b24;
+        // an id over 0x1000, past UniqueItems' rows, reads as found), but for a quest item;
         // FUN_00556530 then sets it unless nolimit (UniqueItems +0x2c bit
         // 2), a quest item's too.
         if (!classic && quality == 7 && special_row >= 0 && found_uniques && base) {

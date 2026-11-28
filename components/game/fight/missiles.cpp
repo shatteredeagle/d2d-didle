@@ -23,6 +23,7 @@
 #include <points.hpp>
 #include <replenish.hpp>
 #include <rules.hpp>
+#include <set_list.hpp>
 #include <skills.hpp>
 #include <sound_ids.hpp>
 #include <uniques.hpp>
@@ -125,11 +126,13 @@ auto Fight::ammo_index() const -> int {
 
 // A bow's or crossbow's shot (FUN_00645f00): magicarrow with stat 157
 // (item_magicarrow), explodingarrow with 158, else arrow / bolt; null
-// for any other weapon.
+// for any other weapon. `shot_level`, for magicarrow and explodingarrow, gets that
+// stat's value: Attack's do (FUN_0056f070) makes the shot at it (FUN_0056ecb0's
+// level), not at the skill's.
 
 // The plain attack (do 1, FUN_0056f070) fires it from where the player
 // stands.
-auto Fight::weapon_missile() const -> const GameData::MissileInfo* {
+auto Fight::weapon_missile(int* shot_level) const -> const GameData::MissileInfo* {
         using namespace d2d::d2s;
         const auto& tables = game_data->rules;
         bool crossbow = false, bow = false;
@@ -146,6 +149,7 @@ auto Fight::weapon_missile() const -> const GameData::MissileInfo* {
             if (prop.stat == kItemExplosiveArrow) exploding += prop.value;
         }
         const char* name = magic > 0 ? "magicarrow" : exploding > 0 ? "explodingarrow" : crossbow ? "bolt" : "arrow";
+        if (shot_level && (magic > 0 || exploding > 0)) *shot_level = magic > 0 ? magic : exploding;
         const auto found = game_data->missiles.find(name);
         return found != game_data->missiles.end() ? &found->second : nullptr;
     }
@@ -197,6 +201,7 @@ auto Fight::out_of_ammo(std::size_t index) -> void {
             item.flags |= 0x100u;
             item.durability = 0;
             settle_requirements(*game_data, actor->character);   // FUN_0055f850 -> FUN_0055dbc0
+            d2d::rules::free_set_list(game_data->rules, actor->character.items, item);   // FUN_0055f850 -> FUN_00663cc0(.., 1, 1)
             return;
         }
         // FUN_00560cd0 refuses with an item on the cursor (FUN_0063c1e0 at 0x560d23): the spent stack
@@ -267,6 +272,7 @@ auto Fight::wear(std::size_t index, std::uint32_t now_ms) -> void {
         if (armor) {
             item.flags |= 0x100u; item.durability = 0;
             settle_requirements(*game_data, actor->character);   // FUN_0055f850 -> FUN_0055dbc0
+            d2d::rules::free_set_list(game_data->rules, actor->character.items, item);   // FUN_0055f850 -> FUN_00663cc0(.., 1, 1)
             cues.cue(d2d::rules::sound_ids::kCursorDurabilityBreak, now_ms, actor->player.x, actor->player.y);
             return;
         }
@@ -345,6 +351,7 @@ auto Fight::impale_wear(const d2d::rules::Skill& skill, std::uint32_t now_ms) ->
                         d2d::rules::wield_leaves(game_data->rules, actor->character.items, item);
                         item.durability = 0; item.flags |= 0x100u;             // FUN_0055f850: it breaks
                         settle_requirements(*game_data, actor->character);
+                        d2d::rules::free_set_list(game_data->rules, actor->character.items, item);   // FUN_0055f850 -> FUN_00663cc0(.., 1, 1)
                         cues.cue(d2d::rules::sound_ids::kCursorDurabilityBreak, now_ms, actor->player.x, actor->player.y);
                     }
                 }
@@ -435,6 +442,7 @@ auto Fight::cast_missile(int skill, float target_x, float target_y, std::uint32_
                 d2d::rules::wield_leaves(game_data->rules, actor->character.items, item);   // FUN_0055f850 -> FUN_0063d2b0
                 item.flags |= 0x100u;
                 settle_requirements(*game_data, actor->character);
+                d2d::rules::free_set_list(game_data->rules, actor->character.items, item);   // FUN_0055f850 -> FUN_00663cc0(.., 1, 1)
                 cues.cue(d2d::rules::sound_ids::kCursorDurabilityBreak, now_ms, actor->player.x, actor->player.y);
             }
             actor->attack_mon = -1;
@@ -504,6 +512,10 @@ auto Fight::seed_missiles(std::size_t from) -> void {
             if (!missiles[k].seed && !missiles[k].visual_only) missiles[k].seed = d2d::rules::Rng{ spawning.game.next() };
     }
 
+auto Fight::seed_made(Missile& missile) -> void {
+        if (!missile.seed && !missile.visual_only) missile.seed = d2d::rules::Rng{ spawning.game.next() };
+    }
+
 auto Fight::strafe_reach(const d2d::rules::Skill& skill, int lvl) -> std::vector<int> {
         const int radius = calc(skill, skill.aurarange, lvl);
         std::vector<int> nearby;
@@ -563,7 +575,8 @@ auto Fight::calc(const d2d::rules::Skill& skill, const d2d::rules::Calc& calc_ro
 // Strafe's arrows: one a do, the swing starting over between them (strafe_shot, restart_swing).
 auto Fight::fire(const d2d::rules::Skill& skill, std::uint32_t now_ms, const Caster& caster) -> void {
         const auto& missile_info = *skill_missile(skill);
-        const int lvl = caster.level;
+        int lvl = caster.level;
+        if (skill.srvdofunc == ServerDoFunction::kAttack && !caster.merc && !caster.pet) static_cast<void>(weapon_missile(&lvl));   // a magic or exploding arrow at its stat's level
         casting_merc = caster.merc; casting_unit = caster.unit_id;
         struct Reset { bool& flag; int& unit; ~Reset() { flag = false; unit = -1; } } reset{ casting_merc, casting_unit };
         const int calc1 = calc(skill, skill.calc[0], lvl);
@@ -887,9 +900,10 @@ auto Fight::missile_tick(std::uint32_t now_ms) -> void {
             }
             if (missile_info.srv_do == 5) {
                 // A row with no Skill (Meteor's, Immolation Arrow's fire) burns its own element with its synergy.
+                const auto* hurts_by = damage_skill(missile);
                 const auto damage = missile.fixed >= 0 ? d2d::rules::MissileDamage{ .etype = 0, .elo = missile.fixed, .ehi = missile.fixed }
-                                  : missile_info.skill.empty() ? row_damage(missile_info, missile.level, calc_env(), missile.skill)
-                                                               : d2d::rules::missile_damage(game_data->skills, *skill, calc_env(), missile.level);
+                                  : !hurts_by ? row_damage(missile_info, missile.level, calc_env(), missile.skill)
+                                              : d2d::rules::missile_damage(game_data->skills, *hurts_by, calc_env(), missile.level);
                 // Each flame its own (FUN_005ae1f0 -> FUN_00641cb0): the first unit its footprint finds, then
                 // FUN_005adf10 on it and no other this frame; overlapping flames each burn (no list across
                 // missiles: FUN_0064a470 is the missile's own last unit, for LastCollide rows, none of these).
@@ -1179,6 +1193,8 @@ auto Fight::skill_missile_hits(Missile& missile, std::size_t monster_index, std:
         return missile_info.collide_kill;
     }
 
+// A missile's hit on a monster (FUN_0064b860's record, FUN_005a89a0's hit): its swing
+// (SrcDamage, Half2HSrc, the row's physical), the blow and what follows it.
 auto Fight::strike(const Missile& missile, std::size_t monster_index, std::uint32_t now_ms, int freeze, d2d::rules::MissileRoll* roll) -> void {
         const auto* skill = game_data->skills.get(missile.skill);
         if (!skill || !monsters[monster_index].alive()) return;
@@ -1189,9 +1205,10 @@ auto Fight::strike(const Missile& missile, std::size_t monster_index, std::uint3
         const auto merc = missile.by_merc ? merc_fighter() : d2d::rules::Fighter{};
         const auto fighter = missile_owner_event_fighter(missile.by_merc ? merc : actor->player_combat, missile.target_id);
         const auto env = missile.by_merc ? merc_calc_env() : calc_env();
+        const auto* hurts_by = damage_skill(missile);
         auto damage = missile.fixed >= 0 ? d2d::rules::MissileDamage{ .etype = missile.info->etype < 0 ? 0 : missile.info->etype, .elo = missile.fixed, .ehi = missile.fixed }
-                : missile.info->skill.empty() ? row_damage(*missile.info, missile.level, env, missile.skill)
-                                        : d2d::rules::missile_damage(game_data->skills, *skill, env, missile.level);
+                : !hurts_by ? row_damage(*missile.info, missile.level, env, missile.skill)
+                            : d2d::rules::missile_damage(game_data->skills, *hurts_by, env, missile.level);
         damage = d2d::rules::influenced(damage, missile.influence);
         if (missile.info->dmg_func == 5) {                  // FUN_005ad2f0: Blessed Hammer's bonus against the undead and the demons
             damage.undead_pct = missile.info->dmg_par1;
@@ -1201,12 +1218,16 @@ auto Fight::strike(const Missile& missile, std::size_t monster_index, std::uint3
         if (damage.srcdam > 0) {
             d2d::rules::Swing swing;
             swing.srcdam = damage.srcdam;
+            swing.half_2h_src = missile.info->half_2h_src;   // FUN_0064b860 0x64bafa
             swing.ed_pct = missile.ed_pct;
             swing.ar_pct = missile.ar_pct;
             swing.missile = true;
+            // ponytail: a burst's one roll (`roll`) keeps the skill's physical apart, shared; the weapon's share rolls per unit.
+            if (!roll) d2d::rules::row_into_record(damage, swing);   // one roll with the weapon's (FUN_0064b860, 0x64bdf7)
             blow = d2d::rules::player_blow(fighter, target, clvl, rng, swing);
         } else if (missile.info->to_hit) {
-            blow.hit = int(rng(100)) < d2d::rules::hit_chance(fighter.attack_rating, target.armor_class, clvl, target.level);
+            const auto [attack_rating, defense] = d2d::rules::player_to_hit(fighter, target, 0);
+            blow.hit = int(rng(100)) < d2d::rules::hit_chance(attack_rating, defense, clvl, target.level);
             blow.prevent_heal = blow.hit && fighter.prevent_heal;
         }
         if (blow.hit) blow = d2d::rules::missile_blow(damage, target, pierce(), rng, blow, roll);
@@ -1627,6 +1648,7 @@ auto Fight::target_of(std::size_t monster_index) -> d2d::rules::Target {
 // HireableBossDamagePercent (FUN_0057c060).
 auto Fight::merc_target(std::size_t monster_index) -> d2d::rules::Target {
         auto target = target_of(monster_index);
+        target.life_steal_divisor = target.mana_steal_divisor = 1;   // a hireling's leech, every record of its: no divisor (FUN_0057c420)
         if (const int type = monsters[monster_index].type; type >= 0 && game_data->monsters.types[std::size_t(type)].boss_column)
             target.pair_pct = game_data->hireling_boss_pct[std::size_t(std::clamp(game_difficulty, 0, 2))];
         return target;

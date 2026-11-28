@@ -64,6 +64,7 @@ struct Spawning {
         std::shared_ptr<ObjectRooms> objects;
         std::vector<GroupRoom> group_rooms;
         std::vector<d2d::rules::Rng> room_seeds;
+        std::vector<bool> seeds_laid;                      // the camp's (keep_camp_seeds): by room index, its seed laid as it came up
         // A room's room1 seed stepped before it populated: a water monster's
         // party searching the room its leader stands in (FUN_005b2700).
         std::vector<std::optional<d2d::rules::Rng>> early_seeds;
@@ -82,6 +83,10 @@ struct Spawning {
     d2d::rules::Rng quests;                 // the quests' seed (game +0x10f4 +0x18): its timers and drops (FUN_005438b0)
     std::vector<d2d::rules::Region> regions;               // by Levels.txt Id
     std::unordered_map<const Level*, LevelState> levels;
+    // Room1 creation is act-wide in game.exe: FUN_0061b190 can walk a near
+    // list containing rooms from either side of a level edge. Preserve that
+    // order so shared tiles see only rooms which were already up.
+    std::vector<std::pair<const Level*, std::size_t>> room_order;
     std::bitset<128> superuniques;                         // spawned this game (game +0x1d30)
     // a5q2's cages up so far (its record's data +0x86 / +0x8c, game-wide):
     // level id, spot (level subtiles).
@@ -101,12 +106,22 @@ struct Spawning {
     d2d::rules::MarkerRecords marker_records;
     const Level* room_level = nullptr;                     // the player's room
     int room = -1;
+    // The client's status-2 list (the act's +0x294, FUN_0061b210 adds at
+    // its tail) and FUN_0061b920's state: the cursor (+0x460), the frames
+    // to the next bring-up (+0x45c) and the room1s made since (+0x98).
+    std::vector<std::pair<const Level*, std::size_t>> client_ring;
+    std::optional<std::pair<const Level*, std::size_t>> client_ring_cursor;
+    std::uint8_t client_ring_countdown = 5;
+    std::uint8_t client_made = 0;
 };
 Spawning start_spawning(const GameData& game_data, int difficulty);
 // The player at (x, y), cells, in `level`: rooms coming into play round the player's room populate, newest
 // first.
 std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& game_data, Spawning& spawning, const Level& level,
                                                                  float x, float y, bool arrived);
+// A client frame's FUN_0061b920: one room of the status-2 list without a
+// room1 comes up each 5 frames (player_moved fills the list).
+void step_client_ring(const GameData& game_data, Spawning& spawning);
 struct RoomPosition { const Level* level; float cell_x, cell_y; };
 bool age_live_room(Spawning::LevelState& state, std::size_t room, bool held);
 // FUN_0052d240: every twelfth server frame, age live room1s not held by a

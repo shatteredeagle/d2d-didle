@@ -304,12 +304,27 @@ every other row 0):
 - 1: the left hand's.
 - 2: the right hand's, unless the left holds a weapon and the skill
   node's flags (`d2d_skill_get_flags`) have 0x2000: then the left's.
+  Whirlwind's start (`FUN_005d8f50`) sets the flags to 1; its do
+  (`FUN_005d9580`) flips 0x2000 after each strike and on a pass that finds
+  no unit (0x5d978c), so the hands alternate strike by strike, and
+  `FUN_005d9320` takes the next gap from the hand the flag picks.
 - 3: by bit 8 of the unit's `+0x38` (with the sign fix-up of an `& 0x80000001`
   test): clear, the right hand's; set, the left hand's. Frenzy's and Double
   Swing's dos (`FUN_005d8e00`, `FUN_005d8470`) test the same bit to send the
   set-bit blow at another target (`FUN_0056bd10`).
 - 4: no weapon (the kicks).
 The pick must be a usable weapon (0x2d, `FUN_0062a4e0`), else the default.
+The components are `FUN_0063c050`'s (body cells 0..10 in order): an item
+whose class key (`FUN_00629fe0`) is 1hs, 1ht or ht1 is component 5 when it
+is the wielded weapon (`FUN_0063bef0`) and 6 when it isn't, whichever hand
+holds it; any other by its Items `+0x115` (weapons 5, bows 6, shields 7).
+So weapsel 2 starts on the wielded weapon. A broken one-hander that isn't
+the wielded weapon (FUN_0063d1d0 doesn't make an unusable one wielded) is
+component 6, and under the flag the pick refuses it for the default.
+d2d: `rules::worn_items`, `worn_by_component`, `two_melee`,
+`weapsel2_pick` (hand_pick.hpp), Whirlwind's `Fight::move_event`;
+`tools/emu/whirl_hands.py` runs both functions on the loaded tables
+(tests/game/test_whirl_hands.cpp).
 `+0x38` is the sequence position (structs.tsv, units.md `FUN_00621260`), so 3
 alternates by row. The weapon's stats on the unit follow the hand:
 `FUN_00623c80` (called by the rate set-up `FUN_00623f50` as a mode starts, and by
@@ -572,7 +587,11 @@ flag 0x2000, set by what isn't traced.
   hit timer allows (FUN_005d9320: players every 4 / 6 / 8 / 10 / 12 / 14 /
   16 frames as FUN_0062a710's attack frames are < 12 / 15 / 18 / 20 / 23 /
   ≤ 25 / more; 10 without a weapon; monsters every other event), one hit,
-  **two with two weapons** (FUN_005d92d0), each on FUN_0056bd10's next
+  **two with two melee weapons** (FUN_005d92d0: the items worn as
+  components 5 and 6, FUN_0063c050, both ItemTypes row 0x2e mele, usable
+  or not; a bow, crossbow, orb or throwing potion isn't one; two broken
+  one-handers are neither wielded, so component 5 is empty: one hit),
+  each on FUN_0056bd10's next
   target within **5** (round by id): toht, ResultFlags, ED calc1, the
   element. It ends at the point.
 - **Leap Attack**, start 41 (FUN_005da540): the leap's path to the target
@@ -787,7 +806,10 @@ frame clock 0x7a0498 plus min(delay, 12), and `FUN_004d9fc0` turns a 0
 into 8 before then. Status 8 voices nothing; the buttons draw it as not
 usable. Cases delay_meteor, delay_meteor_off, delay_fire_bolt,
 delay_meteor_no_mana. d2d: `Fight::start_delay` at each do's action
-frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
+frame, `Hero::skill_delay`; in a joined game the client asks as game.exe's
+does (`game::client_ask`, `test_client_ask`): skilldelay is the host's state
+121 on its player (States.txt sends it), and the guard (0x4c68b8, `CMP EDI,0xc`)
+runs from the local do (`client_skill_guard`); startmana's state inferno is `Hero::burning`
 (`FUN_005c8e30`: 20 frames from the start, 6 past each later start while it is on: "Inferno's channel").
 
 ### Item charges (traced 2026-10-28)
@@ -900,6 +922,36 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
   the throw masteries for thrown weapons, Summon Resist for summons,
   Increased Stamina (no stamina yet), the +0x80 state check.
 
+### Self-state aurastats and Venom
+
+`FUN_005c6cc0` takes the unit in ECX and its state stat list in EDX, with
+the Skills row (or null), skill id and level following. A null unit or list
+returns. With no explicit row, an id outside the Skills table returns;
+otherwise the function walks all six `aurastat` words at row `+0x54` with
+their calc dwords at `+0x68`. A stat id must be nonnegative, below the
+ItemStatCost row count and name a non-null row. The function evaluates it
+with `FUN_00646ca0(unit, calc, skill, level)` and adds a nonzero result to
+layer 0 with `FUN_006270b0`. Stat 68 (`attackrate`) also sets stat 69
+(`other_animrate`) to the same value with `FUN_00627150`. Every accepted
+call ends by refreshing the unit through `FUN_00623f50`; the six-slot walk,
+guards, writes and final call are checked by
+`tools/emu/skills_combat_helpers.py --mutation-check`.
+
+The resulting list is part of the unit's ordinary stat total. In the melee
+record builder `FUN_0057b7d0`, poison min/max are stats 57/58. Once their
+roll is nonzero, stat 101 (`skill_poison_override_length`) is read first: a
+positive value becomes record `+0x2c`, while only a nonpositive value falls
+back to stat 59 (`poisonlength`, divided by stat 326 when that count exceeds
+one). Venom (Skills id 278) supplies stats 57, 58 and 101, so its state
+changes both the poison damage and the duration of the player's melee hit.
+`Fight::player_fighter` now substitutes positive stat 101 for stat 59 in the
+copy handed to `make_fighter`, while leaving the actual summed stats intact.
+`tools/emu/venom_length.py --mutation-check` checks the original branch and
+record write; `test_venom_state` checks the loaded Venom row through d2d.
+
+Not traced here: the consumers of the implicit stat 69, Fade's stat 109
+(`curse_resistance`) and stat 162 (`skill_staminapercent`).
+
 ### Shots and ammo
 - **The plain attack** (do 1, `FUN_0056f070`): with a bow or crossbow
   (the unit's weapon class 1 / 7, `FUN_0064f460`) it fires the weapon's
@@ -922,6 +974,52 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
   `Fight::merc_shot`, `Swing::row_lo` / `row_hi`; tools/emu/merc_shot.py
   runs `FUN_005ce1b0` and the row's physical (0 of 100,144 differ, seeds 1
   and 2, 2026-11-23).
+- **A missile's physical from its owner's weapon** (`FUN_0064b860`'s
+  record, `FUN_0064ac60`, `FUN_005a89a0`'s hit). The record: the weapon's
+  stats 21 / 22 (or 23 / 24, 159 / 160) × 256 × SrcDamage / 128 toward
+  zero (0x64bc43..0x64bc67), then the missile's own physical added
+  unscaled (0x64bdf7): the row's (`FUN_0064af20` / `FUN_0064aff0`), or
+  for a row with a Skill (+0x194 over 0) that skill's
+  (`d2d_skills_skill_phys` / `FUN_00647d00`), so one roll at the hit takes
+  both (d2d: `rules::row_into_record`, from `Fight::strike`). Its +0x78 (0x64bdc2..0x64bddc): the unit's stat 25, the
+  mastery % (`FUN_00645830`), the str / dex bonus, the missile's stat 25
+  and the larger of the unit's stats 18 / 17, at least -90; its +0x6c the
+  unit's stat 121, its +0x70 stat 122 plus 50 with a Blunt weapon
+  (`FUN_00629bb0` type 0x39, 0x64bbf9). SrcDamage 0 takes none of the
+  unit's (0x64bcfe). `FUN_0064ac60` puts them on the missile as stats
+  21 / 22 / 25 / 121 / 122. The hit (0x5a89bf..0x5a89fd): none unless
+  both ends are over 0, else the lower end + rand(the gap) on the
+  missile's seed (+0x20), the ends swapped when the min is the larger;
+  then its % (0x5a8b09..0x5a8bde): stat 25, + 121 against a demon, + 122
+  against the undead (no floor of its own), the attacker's stat 0xb4
+  layers (0x5a8b8e..0x5a8bd4: each layer's % when `FUN_0057a830`'s MonType
+  matrix says the target's MonStats +0x1c type is that layer's; not
+  MonProp), at least -90; the roll + roll × % / 100 (0x5a8bff),
+  and a crit doubles it after (0x5a8c02..0x5a8c1e). d2d:
+  `rules::missile_physical` / `missile_scaled`, player_blow's missile
+  swing; tools/emu/missile_record.py runs the three for real (4000 cases,
+  0 differ, 2026-11-25), its fixture `tests/missile_record_cases.inc`.
+  Half2HSrc (Missiles.txt +4 bit 14, byte +5 & `0x6ce280`'s 0x40):
+  with the owner's weapon (`FUN_00623990`, 0x64bab3) a two-hander
+  (`FUN_006289c0` → Items +0x11c), SrcDamage is halved toward zero
+  (0x64bb12..0x64bb1a) after the SrcDamage-0 test (0x64ba8f), so the
+  weapon share and the owner's elemental share (0x64bed9, `FUN_0064aa60`)
+  take the half: Blade Fury, Blade Sentinel and Blade Shield's rows
+  (blade creeper, bladefury1-3, bladefragment1-3, blade shield missile /
+  attachment). d2d: `Fighter::two_handed`, `Swing::half_2h_src`;
+  `tools/emu/half_2h_src.py` runs the block on every weapons.txt row.
+  The owner's share (0x64bebe..0x64bedf: FUN_0064a930 then FUN_0064aa60,
+  skipped at a SrcDamage of 0 and unscaled at 128) takes the gear's
+  elements (+0xc..+0x2c, in 256ths), cold length (+0x30), poison per frame
+  (+0x34, +0x38), +0x40, life and mana drain (+0x44, +0x4c) and +0x60..+0x68
+  x SrcDamage / 128 toward zero; poison length (+0x3c) stays. d2d:
+  `rules::missile_owner_share` in `player_blow`'s missile path (whole-point
+  ends: the 256ths' fraction is lost); `tools/emu/missile_owner_share.py`
+  runs FUN_0064aa60. Not in d2d: the stat 0xb4 % (ItemStatCost row 180,
+  damage_vs_montype, from Properties.txt's dmg-mon%: no 1.14d item, set,
+  runeword, affix, MonProp, MonUMod, state or skill row sets it), the
+  row's +0x12e (SrcMissDmg) branch (0x64bd07: only viper_poisjavcloud,
+  Missiles.txt row 649, which d2d never makes).
 - **A crossbow's bolts** (do 8 `FUN_005db410` 0x5db51e..0x5db53d, do 10
   `FUN_005db6d0` 0x5db74f..0x5db76b, do 12 `FUN_005dba40`
   0x5dbb20..0x5dbb3f): srvmissilea (+0x48), or srvmissileb (+0x4a) when it
@@ -1035,6 +1133,18 @@ frame, `Hero::skill_delay`; startmana's state inferno is `Hero::burning`
   brackets and DmgSymPerCalc (+0xe0) % (FUN_0064af20 / FUN_0064aff0), the
   element with EDmgSymPerCalc (FUN_0064b100 / FUN_0064b1d0), its length
   FUN_0064b2a0 (`Fight::row_damage`).
+  A row with **MissileSkill** (+5 bit 7) takes the missile's own skill
+  (FUN_0064a280) instead when that's over 0, else the row's Skill
+  (0x64b9b6..0x64b9c2: ECX is the row's +0x194); no skill row returns the
+  zeroed record (0x64b9d4 to 0x64bf19). Four 1.14d rows have it: firearrow,
+  coldarrow and freezingarrowexp3, made by their own skill (the same pick),
+  and explodingarrowexp2 (Skill Exploding Arrow, 16): hit function 4
+  (FUN_005b07a0) makes it
+  with the arrow's skill and level (FUN_0064a280 / FUN_0064a210), so a
+  player's Attack arrow (skill 0, at stat 158's level: FUN_0056f070 →
+  FUN_00645f00) bursts with Exploding Arrow's damage, a merc's (RogueMissile,
+  336: FUN_005ce1b0 → FUN_0056ecb0) with RogueMissile's, none
+  (`Fight::damage_skill`).
 - Elemental damage with flag 1 (FUN_00644c90): + the element's mastery %
   of the damage after the synergy: fire 329, lightning 330, cold (and
   freeze) 331, poison 332; none for magic.
@@ -1182,10 +1292,17 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   `aura_pulse` (Prayer's hitpoints heal; 66 / 81 strike monsters in
   range), `target_of` (the target state's resistances / defense while in
   range and taken by the aurafilter, as Holy Freeze's slow in
-  `monster_states`: `enemy_auras`), thorns_percent (131) on melee hits. Not yet: perdelay's reader
-  (taken as ticks), the merc in the aura, Sanctuary / Redemption's callbacks, Holy Freeze's
+  `monster_states`: `enemy_auras`), thorns_percent (131) on melee hits;
+  the merc's aurastats from the auras it stands in (`friendly_auras` in
+  its fighter, merc-ai.md "Its auras"). Not yet: perdelay's reader
+  (taken as ticks), Sanctuary / Redemption's callbacks, Holy Freeze's
   slow (its cold chills), Sanctuary's mana and its state 0x55
-  (FUN_005cf3a0), the aura overlays.
+  (FUN_005cf3a0), the aura states on the other players and their mercs.
+  The states shown (`Fight::aura_states_on`, `View::aura_states`,
+  `View::Merc::states`): a unit's own aura's aurastate, then the target
+  state (aurastate when none) of each friendly aura it stands in, so the
+  merc in the player's Might wears Might's overlays and the player in a
+  totem's range oaksage (not the totem's oaksagecontrol).
 - **aurafilter** (+0x50): dos 65, 66 and 81 pass it to FUN_0056b7e0
   (SkilPal.cpp lines 0x1f6, 0x2ba, 0x6ba), which runs the callback only on
   a unit within range that FUN_0056b3e0 takes (a filter of 0 is 0x583).
@@ -1297,9 +1414,12 @@ hooked: `tools/emu/skills_combat_helpers.py`. No d2d comparison.
   Assassin's traps), 49 (Shadow Warrior / Master).
 - **FUN_0056d940** spawns the row at the target (FUN_005b2f20, flags
   0x42, radius -1: the target's subtile alone, three draws of the room's
-  seed, else none; the push at 0x56d9a3, the radius slot as FUN_005e0160's
-  `push 2`), marks it a pet (+0xc4 |= 0x20000) and ties it to its owner.
-  Hydra's three (hydra1..3 are SizeX 0) share the subtile.
+  seed; the push at 0x56d9a3, the radius slot as FUN_005e0160's `push 2`;
+  none there and the request's flag 4 clear (0x56d9bb), again at radius 4,
+  0x56d9cb; else none), marks it a pet (+0xc4 |= 0x20000) and ties it to
+  its owner.
+  Hydra's three (hydra1..3) stand a subtile apart round the target
+  (FUN_005ca910: 0x6e312c / 0x6e3120).
 - **FUN_005c49e0**(game, owner; pet, forced, bonus): the pet's level
   (stat 12) = a forced level above 0 as it is, else min(max(owner's × 3 /
   4 + bonus, 1), owner's level). Raise, the golems, the Decoy and the
@@ -1563,8 +1683,13 @@ repeat skill.
   for a row with no A1 damage; SkillDamage itself isn't loaded.
 - Do 149 (**FUN_005ce0b0**, NecromageMissile): srvmissilea + the mage's
   byte +0xf (necromage1..4: poison, cold, fire, lightning).
-- Do 144 (**FUN_005ca910**, Hydra): three at the target, sumskills at
-  level (HydraMissile, whose row 'hydra' carries the Hydra skill).
+- Do 144 (**FUN_005ca910**, Hydra): none when the target's room is a town's
+  (FUN_00463740 -> FUN_0061ab00); else three, head k of the summon row plus
+  k (hydra1..3) at the target plus 0x6e312c[k] (x: -1, 0, 1) / 0x6e3120[k]
+  (y: -1, 0, -1), each through FUN_0056d940 with request kind 1 (radius -1,
+  then 4), sumskills at level (HydraMissile, whose row 'hydra' carries the
+  Hydra skill). d2d: `rules::hydra`; tools/emu/hydra.py runs FUN_005ca910
+  (0 of 20,024 differ on each of seeds 1 and 2, 2026-11-27).
 - The corpse tests (`tools/emu/corpse_tests.py`, `rules::raise_takes`,
   `blast_takes`, `revive_takes`; d2d's `Fight::corpse_near` by the skill's
   srvstfunc). Raise Skeleton / Skeletal Mage (st 15, LAB_005c3070) and
@@ -1723,7 +1848,13 @@ repeat skill.
   FUN_005c96a0, Static Field): calc1 % of life within aurarange; its walk
   (FUN_0056b7e0 from 0x005c98dd: the caster in EDX, x = y = 0) takes
   Skills.txt +0x50 (0x8783), so a monster behind a wall (0x200, mask 4)
-  or in town isn't struck (`Fight::spot`, `filter_takes`). **55**
+  or in town isn't struck (`Fight::spot`, `filter_takes`). The record it
+  hands FUN_0057c6c0 / FUN_0057cee0 has result flags 0x4001 (0x5c97d2;
+  hit class +0x60 |= 0xd at 0x5c97be, +0x64 = 1): no knockback (8) and no
+  get-hit (4), so a monster goes through FUN_0057cee0's 0x4000 path
+  (FUN_0064c040, unit flag 0x8000, FUN_005734c0, event 4 FUN_005a43a0) and
+  never into GH or KB; d2d's `hurt` still rolls a get-hit (strike.cpp's
+  ponytail). **55**
   (FUN_005c4df0, Corpse Explosion): the corpse's average life at its level
   ((min + max) << 7 of FUN_006538a0's range) x calc1..calc2 %, each through
   FUN_00483360 with the % as the value and the life as the times
@@ -1771,7 +1902,9 @@ repeat skill.
   FUN_005c3de0). Dim Vision and Terror swap the monster's AI (special 10 / 11)
   and land only where FUN_0056e2f0 lets (monster-ai.md "Curse thinks"). **59** (FUN_005c3b90, Attract) on the one unit. **6**
   (FUN_005db1c0, Inner Sight / Slow Missiles) round the caster. **71**
-  (FUN_005d8570, Taunt) on the monster (or the nearest within 20).
+  (FUN_005d8570, Taunt) on the monster (or the nearest within 20); after
+  the put, taken or not, FUN_005dd330(monster, 0) at 0x5d8718 clears its
+  leader (monster-ai.md, `tools/emu/taunt_leader.py`).
 - War cries: do **68** (FUN_005d83e0): a nova of srvmissilea (FUN_0056d400)
   and the state on the caster (FUN_005d8290). Hit **18** (FUN_005ab0b0):
   the state on an ally it reaches. **21** (FUN_005ab500, Battle Cry): the
@@ -2024,8 +2157,11 @@ repeat skill.
     first player, else 0. It hooks event 0xd on other directly
     (FUN_005c0ad0, not through the table) with FUN_005c07a0, node +0xc =
     the key's low 16 bits (the MonStats row to raise), +0x10 and key the
-    player's id (+0xc), owner kind 0 (0x5c0a5c..0x5c0a74). Where event 0xd
-    fires was not traced. FUN_005c07a0 (read in the decompile only) makes
+    player's id (+0xc), owner kind 0 (0x5c0a5c..0x5c0a74). Event 0xd fires
+    as the death ends: mode 0's end (0x5a72b0, no Ghidra function; table
+    0x6e2260 row 0 +8) puts the unit in mode 12 (FUN_00553570), then
+    FUN_005c0c30(ECX game, EDX 0xd, the corpse, 0, 0) at 0x5a72cd. Other
+    sites firing 0xd not traced. FUN_005c07a0 (read in the decompile only) makes
     that row at the corpse's spot (FUN_005b2f20(x, y, row, 1, -1, 0x4a)),
     gives it the player as owner (FUN_0058f030), state 96 (revive) and 118
     (corpse_noselect), an event 7 at frame +1500 (FUN_005417d0), and puts
@@ -2062,8 +2198,8 @@ repeat skill.
   MonStats Run, row +0x34, FUN_00451f80 -> FUN_00648690, which also drops
   path +0x38 to 0xf when the velocity differs from +0x7c; a frame moves
   velocity / 4096 subtiles, so Run / 80 cells; d2d: `Monster::leap_pace`,
-  `leap_done`, `test_leap_pace`; not ported: the landing's 0x80 stamp and
-  FUN_005da120's wait for a unit not yet there), at the next it lands (FUN_005da120) and knocks back each
+  `leap_done`, `test_leap_pace`; not ported: the landing's 0x80 stamp; FUN_005da120's wait for a unit not
+  yet there: Leap Attack's only, monster-ai.md), at the next it lands (FUN_005da120) and knocks back each
   monster within calc1 subtiles (result 9, FUN_0056bad0). d2d:
   `Fight::leap`. FUN_005d9a10 (EAX the skill) in subtiles: range =
   aurarangecalc; d = FUN_006417f0(caster, point) = (short + 2 × long) / 2,
@@ -2136,7 +2272,22 @@ repeat skill.
   `Fight::missile_tick`'s do 13 (`test_bone_wall_lay`).
   **62** (FUN_005c5d00, Bone Prison): twelve round the point (0x6e304c /
   0x6e307c: (-1,-4) (1,-4) (3,-3) (4,-1) (4,1) (3,3) (-1,4) (1,4) (-3,3)
-  (-4,-1) (-4,1) (-3,-3)).
+  (-4,-1) (-4,1) (-3,-3)), each by FUN_005c5bc0: none on a spot in a town
+  room (FUN_00620bb0 -> FUN_00463740 -> FUN_0061ab00), then FUN_0056d940
+  (radius -1, then 4: the spot, else within 4, else none), its stats
+  FUN_005c4470, MonUMod 15
+  (FUN_005a4850), FUN_005b1990(.., 0, 9). The first made joins the owner's
+  AI group (FUN_0058f030), the rest the first's (FUN_0058f030 /
+  FUN_0058f100); each made piece faces the point (FUN_0064fdc0 from the
+  subtile it got, FUN_006488a0). d2d: `rules::bone_prison`; tools/emu/bone_prison.py
+  runs FUN_005c5d00 (0 of 20,028 differ, seeds 1 and 2, 2026-11-26).
+  MonUMod 15 (partydead) hook 1, FUN_005a2d10, as a piece dies: its group's
+  owner (FUN_0058f0d0); FUN_0058f380 walks that owner's minions only when
+  the owner is a monster, each leaving the group and dying (FUN_005a2cc0:
+  FUN_005a7e60 mode 0, no credit), then the owner dies too. So a later
+  piece broken takes the whole prison down, and the first (its owner the
+  Necromancer) falls alone. d2d: `prison_falls` (fight/pets.cpp), cited
+  from the read, `test_bone_prison`.
 - Do **115** (FUN_005c6a80, the vines): the summon at level calc2, state
   0x96. **116** (FUN_005c6ec0, Werewolf / Werebear): the aurastate for
   auralen frames (1000 + Shape Shifting), a second cast shifts back:

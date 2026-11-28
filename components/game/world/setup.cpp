@@ -128,8 +128,12 @@ auto World::anyone_alive() const -> bool {
     return std::ranges::any_of(players, [](const auto& player) { return !player->own_screen && player->pmode != kModeDT && player->pmode != kModeDD; });
 }
 
+auto World::screen_players() const -> int {
+    return int(std::ranges::count_if(players, [](const auto& player) { return !player->own_screen; }));
+}
+
 auto World::shared_screen() const -> bool {
-    return !actor->own_screen && std::ranges::count_if(players, [](const auto& player) { return !player->own_screen; }) > 1;
+    return !actor->own_screen && screen_players() > 1;
 }
 
 auto World::become_ghost(Player& player) -> void {
@@ -254,6 +258,13 @@ auto World::item_ids() -> void {
         if (actor->held && actor->held->id >= loot.next_id) loot.next_id = actor->held->id + 1;
         for (auto& item : actor->character.items) if (item.id < 0) item.id = loot.next_id++;
         if (actor->held && actor->held->id < 0) actor->held->id = loot.next_id++;
+    }
+
+// A store's stock items are units too (the vendor's inventory, the player's gamble list): each its id
+// as it's made, which C->S 0x32 names (FUN_00577830 -> FUN_00552f60).
+auto World::store_ids() -> void {
+        for (auto& page : actor->store.tabs)
+            for (auto& stocked : page) if (stocked.id < 0) stocked.id = loot.next_id++;
     }
 
 // What the client is told (View).
@@ -597,7 +608,7 @@ auto World::stones_portal() -> void {
 // new free spot, within 10; at last within 15 of the start spot itself.
 // All failing, no Cain (0x592ad8 returns): the quest's +0x51 / +0x52 stay, so he's still due at the
 // next try (the start object's init, a player into the camp). Made, CainQuest::camp_made.
-// The camp's room seeds are keep_camp_seeds' (its own ponytail on the room1 seed).
+// The camp's room seeds are keep_camp_seeds' (each room's room1 seed as it came up).
 auto World::place_camp_cain() -> bool {
         auto& town = const_cast<Level&>(game_data->town);              // GameData owns its levels mutable
         const auto start = std::ranges::find_if(town.ds1.objects(), [](const auto& object) {

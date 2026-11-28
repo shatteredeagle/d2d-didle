@@ -70,13 +70,13 @@ auto Fight::merc_fighter() const -> d2d::rules::Fighter {
         }
         sum[kToHit] += actor->merc_st.attack_rating;
         // A monster's curse on it (Amplify Damage, Weaken): its stats (curse_stats)
-        // join its stats (merc_foe drops a spent one).
+        // join its stats (Fight::world drops a spent one each frame, in town too).
         if (actor->curses[1].skill >= 0) {
             const d2d::rules::CalcEnv env{ [](int) { return 0; }, [](int) { return 0; }, [](int) { return 0; }, actor->merc_st.level, nullptr };
             for (const auto& [id, value] : curse_stats(actor->curses[1], env))
                 if (id >= 0 && std::size_t(id) < sum.size()) sum[std::size_t(id)] += value;
         }
-        for (const auto& state : actor->merc_potion_states)              // an antidote's / thawing's (merc_foe drops a spent one)
+        for (const auto& state : actor->merc_potion_states)              // an antidote's / thawing's (Fight::world drops a spent one)
             if (state.until != 0)
                 for (const auto& [id, value] : state.stats) if (id >= 0 && std::size_t(id) < sum.size()) sum[std::size_t(id)] += value;
         // Friendly auras on it (FUN_005cf010): its own, the player's, a
@@ -110,6 +110,9 @@ auto Fight::merc_fighter() const -> d2d::rules::Fighter {
         // The merc's gear absorb (stats 142 to 149) is read like its resistances: FUN_0057bf10 and the heal-back FUN_0057a980 read the
         // struck unit's stats whatever its type (FUN_0057c6c0's type-1 test is a MonStats flag the hireling rows pass), so a
         // hireling's absorb gear lowers an elemental or magic blow and heals it by what it took (Fight::hurt_side).
+        // Its to-hit roll skips the gear's target-defense stats 115 / 116 / 123 / 124: FUN_0057d9b0 calls FUN_0057d8a0 for a
+        // player attacker only (type 0); a hireling is type 1 (rules::target_defense).
+        fighter.ignore_target_def = fighter.target_def_pct = fighter.demon_tohit = fighter.undead_tohit = 0;
         fighter.block = 0;
         if (const auto found = shield && actor->merc_npc && actor->merc_npc->hc_idx != 0x167 ? game_data->rules.item_base.find(shield->code) : game_data->rules.item_base.end();
             found != game_data->rules.item_base.end())
@@ -263,6 +266,8 @@ auto Fight::merc_gives() -> void {
 // The merc's hireable_think, fed its view of its owner, footsteps and target.
 auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame */, const Crowd& crowd, bool town) -> void {
         auto& unit = actor->merc->unit;
+        unit.turns_on = true;                                        // a monster unit's turn, a step a frame (turn_frame)
+        if (!unit.walking) turn_frame(unit);
         merc_gives();
         const auto set = [&](std::string_view mode) {
             actor->merc->mode = mode; unit.mode_ms = now_ms; unit.walking = mode == "WL" || mode == "RN";
@@ -330,6 +335,7 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
                     // A row with a Skill (magicarrow: Magic Arrow) carries that skill's damage at the level (FUN_0064b860, row +0x194).
                     if (const auto* row_skill = skill_named(missile_info.skill)) missile.skill = row_skill->id;
                     seed_pierce(missile, true);                             // FUN_0059f940: the maker's, for every missile of a Pierce row
+                    seed_made(missile);
                     missiles.push_back(std::move(missile));
                 } else if (target.alive() && distance <= kMeleeReach + 0.3f) {
                     // A melee skill (Bash, Stun; Jab only off its sequence) builds
@@ -358,11 +364,22 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
             // MonStats Velocity in WL and RN (FUN_00621360, +0x32) x the walk %, at least 25 (FUN_00623f50): its
             // velocitypercent, which starts at 75 as any monster unit's (FUN_00555230's type-1 case, 0x5553a0 ->
             // FUN_00574250 -> FUN_00573cb0's SetStat(0x43, 0x4b) at 0x573f16), + its think's pace, + its gear's
-            // faster run/walk (stat 96, FUN_00621740's 150 v / (150 + v)).
+            // faster run/walk (stat 96, FUN_00621740's 150 v / (150 + v)), + the velocitypercent its states put on
+            // stat 0x43: a friendly aura's it stands in (Vigor, do 65's aurastats through FUN_005cedc0) and a
+            // monster's curse on it (Decrepify), as on the player (update_fighters).
+            int states_pct = 0;
+            for (const auto& aura : friendly_auras(unit.x, unit.y))
+                for (std::size_t k = 0; k < aura.skill->aurastat.size(); ++k)
+                    if (aura.skill->aurastat[k] == d2d::d2s::kVelocityPercent)
+                        states_pct += d2d::rules::eval_calc(game_data->skills, aura.skill->aura_calc[k], aura.env, aura.skill->id, aura.level);
+            if (actor->curses[1].skill >= 0 && now_ms < actor->curses[1].until) {   // in town merc_foe doesn't drop a spent one
+                const d2d::rules::CalcEnv curse_env{ [](int) { return 0; }, [](int) { return 0; }, [](int) { return 0; }, actor->merc_st.level, nullptr };
+                for (const auto& [id, value] : curse_stats(actor->curses[1], curse_env)) if (id == d2d::d2s::kVelocityPercent) states_pct += value;
+            }
             const int velocity = type_info ? type_info->velocity : 6;
             const UnitState* foe = actor->merc_chase && actor->merc_target >= 0 ? &monsters[std::size_t(actor->merc_target)].unit : nullptr;
             const int frw = d2d::rules::effective_speed(int(merc_gear().sum[d2d::d2s::kFasterMoveVelocity]), 150);
-            if (walk_on(*level, unit, path_velocity(velocity, std::max(kMonsterVelocityPct + actor->merc->move_pct + frw, 25)), crowd, foe)) return;
+            if (walk_on(*level, unit, path_velocity(velocity, std::max(kMonsterVelocityPct + actor->merc->move_pct + frw + states_pct, 25)), crowd, foe)) return;
             set("NU");
             actor->merc_chase = false;
             actor->merc->next_act = now_ms;                                      // a walk's end thinks at once (FUN_005a8030)
@@ -484,7 +501,7 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
                 if (const auto* started = game_data->skills.get(actor->merc_skill))   // its castoverlay (FUN_004c6140)
                     start_cast_overlay(*started, false, actor->merc->one_shots, now_ms);
                 const auto mode = attack.kind == AttackKind::swing || attack.mode < 0 || attack.mode >= 16 ? std::string_view("A1") : kMonsterModes[std::size_t(attack.mode)];
-                face(unit, direction16(target.unit.x - unit.x, target.unit.y - unit.y));
+                turn_to(unit, target.unit.x.subtile(), target.unit.y.subtile());   // a monster unit's turn (FUN_006485f0)
                 actor->merc_seq = nullptr;
                 if (attack.kind == AttackKind::skill && attack.mode == 14)   // SQ: the sequence its MonStats slot for the skill names
                     for (std::size_t slot = 0; slot < type_info->skill.size(); ++slot)
