@@ -114,7 +114,16 @@ Each output:
    input copied, its class changed to the kind's, re-made (`FUN_00557ab0`).
 3. `rem`: the socketed items come out as their own items (`uns` drops them).
 4. **Mods** 1..5 (a property ≥ 0): a chance 1..99 rolls rand(100) on the
-   item's own seed (applied when the roll ≤ the chance); `FUN_00660240`.
+   item's **unit** seed (unit+0x20 / +0x24 at 0x566204; applied when the
+   roll ≤ the chance); `FUN_00660240`, whose values draw on the item's own
+   seed (`FUN_0065e9e0` → `FUN_00627d90`). A new item's streams carry on
+   from its making; a copy's unit seed restarts from the fingerprint and
+   its own seed is the fresh one `FUN_00555230` drew off the game seed (V
+   read, 2026-11-28). After each mod `FUN_00660240` calls `FUN_0065e4d0` when
+   the item is ethereal: its x1.5 again (defence; a weapon's base damage
+   stats 0x15..0x18, 0x9f, 0xa0), so an ethereal armor socketed here gains
+   another half of its defence per mod (V read; V run, `drops.py cube` on
+   rows 123..126).
 5. `rep`: a stack refilled to min(qty, its max); durability to its max
    (stat 0x48), or the broken flag cleared (`FUN_0055f900`). `rch`: charges
    (`FUN_0055fe80`).
@@ -129,13 +138,126 @@ the player's event (`FUN_00553380`), and each new item into the Cube
 Horadric Staff ("hst") calls `FUN_0059e5c0` (record 9 data+0x2a, the part
 counts, quest 10 bit 11); Khalim's Will ("qf2") `FUN_005b86e0`.
 
+## Base upgrade (`mod`): what is kept
+
+Output a with `mod` (`useitem,mod,exc` / `eli` rows: a unique or rare weapon or
+armor to its exceptional / elite base) at `FUN_00565ab0` 0x565d55..0x565e44.
+Tags: V read = disassembly (capstone, game.exe 1.14d), V run = game.exe's
+own code run in the emulator image (upstream `drops.Oracle(items=True)` stat
+hooks, `FUN_00557ab0` called as the cube calls it), S = D2MOO (read only,
+nothing copied), I = inferred, U = unverified.
+
+The sequence, per output (V read):
+
+1. `FUN_0055a2a0(game, input, 0, newItemFlag)` is a **save and reload**:
+   `FUN_006313e0` serialises the input (d2s item format, extended data on),
+   `FUN_00558cb0` makes a fresh item unit (`FUN_00555230`: new seeds off the
+   game seed) and `FUN_0062e430` / `FUN_0062cbe0` parse the bytes back into
+   it; every socketed item is copied the same way (loop 0x55a3a0, inserted
+   by `FUN_00562660`). The copy gets flags 0x80000 and 0x2000 on and the
+   quest-item replenish stat bookkeeping (0xfc / 0xfd).
+2. The copy's class word (unit+4) is set to the kind's class (`exc` /
+   `eli` base, 0x565e09).
+3. `FUN_00557ab0(game, args=NULL, qualityToo=0)`: with args NULL and flag 0
+   the quality tail `FUN_00557450` is **not** run (0x557e21..0x557e41), only
+   the base stats below are set.
+
+What survives and what is redrawn:
+
+- **Kept (V read, round trip through the d2s format; `FUN_0062e430` zeroes
+  the affix words 0x32..0x42 then `FUN_0062cbe0` reads them back)**:
+  quality, unique / set / rare-name / prefix / suffix ids, item level, the
+  ethereal and identified flags, **sockets (stat 0xc2, count) and the socketed
+  items**, every property in the item's list (affix and unique mods,
+  enhanced defence, `item_maxdurability_percent`, ...). `FUN_00557ab0` never
+  writes stat 0xc2 and nothing re-checks the new base's socket cap (V read; S:
+  same in D2MOO). Ethereal flag kept (0x400000).
+- **Defence (armor, shield) redrawn (V run)**: stat 0x1f is *set* (not added)
+  to `min + rand(max - min + 1)` of the new base's `minac..maxac`
+  (`FUN_00556360`, one draw on the item's unit seed, unit+0x20). Run on
+  cap -> xap: 51, 49, 53 (xap is 45..53); buc -> xuc: 47, 45, 49 (xuc 41..49).
+  Block (stat 0x14) and the armor speed penalty (0x43) are set from the new
+  base too; weapons: `FUN_005563d0` sets the damage stats 0x15..0x18 (and
+  the rest it lists) from the new base, stat 0x44 the speed (V read).
+- **Durability redrawn, ratio NOT kept (V run)**: max (0x49) = the new base's
+  durability; current (0x48) = `dur/2 + rand(dur/2)` (one draw, modulo),
+  capped 255. Old current/max is discarded. Runs: hax -> 9ha (28): 21, 24, 17;
+  xuc (68): 61, 58, 39. Mods like `item_maxdurability_percent` stay in the list
+  and apply on top (V run, hook `maxdur`).
+- **Ethereal bonus is LOST, the flag stays (V read + V run)**: the +50 percent
+  on defence (and on weapon damage, stats 0x15..0x18) and the halved
+  durability are written only at creation by `FUN_00556ca0` /
+  `FUN_0065e4d0`, which nothing in the parse or the mod path calls
+  (`FUN_0062cbe0` has no call to either). The redraw above is a plain `set`,
+  so an ethereal item comes out ethereal-flagged with a normal-range
+  defence, full durability (not halved). Run: cap eth: before 4/6/7 (x1.5 of
+  3/4/5), after the upgrade 51/49/53, no x1.5. The in-game display of an
+  "Ethereal" label with plain defence is therefore expected game.exe
+  behaviour (I: not observed live).
+- **Stack / quantity**: a stackable (throwing) base gets stat 0x46 redrawn from
+  the new base's min..max stack (`FUN_006289f0` path, 0x557c8d; V read, not
+  run). Non-stackables: untouched.
+- **Seeds (V read)**: the copy's *unit* seed (unit+0x20, the one defence,
+  durability and the output-mod chance rolls all draw from) is re-initialised
+  from the **fingerprint** (unit+0x28, the 32-bit value serialised by
+  `FUN_0062fff0` at 0x6302cf and read back at 0x62cd09..0x62cd16, which calls
+  `FUN_00650e40` on unit+0x20). So the copy's stream restarts at the input's
+  *initial* seed, not its current state. Order of draws on that stream: armor:
+  durability (one), defence (one); weapon: quantity if stackable, durability
+  (one); then the output's mods 1..5 (`FUN_00565ab0` 0x5661f0: a chance 1..99
+  draws `rand(100)` on unit+0x20 / 0x24, applied if roll <= chance). The
+  *own* seed (data+4, `FUN_00552e90`) is fresh off the game seed and unused by
+  this path (V read: `FUN_0062cbe0` never writes it; the cube never reads it).
+  The same item therefore always redraws the same defence / durability (V run
+  with the seed re-initialised from the fingerprint as above).
+
+What G5b (d2d `cube_make`, `mod`) must do, per output: keep everything in the
+copy; set class; then for armor `def = minac + rand(maxac-minac+1)`, set block
+and armor speed; for weapons set the damage stats and speed from the new base;
+`dur = dur_base`, `cur = dur/2 + rand(dur/2)` (no ratio, no ethereal halving);
+no ethereal x1.5 on defence or damage; redraw a stackable's quantity; draw all
+of these, then the output mods' `rand(100)` chances, from the one stream the
+input's fingerprint restarts (unit seed, not a fresh seed).
+
+Done in d2d (`cube_make`, branch itemgen-upgrade): the class set to the
+tier's base, two game-seed draws per copied unit (the item and each
+socketed item), the unit seed restarted from `Item::uid`, armor durability
+then defence (weapons: stack, durability) redrawn, the ethereal flag kept
+without its bonus. Checked against game.exe's `FUN_00557ab0` (args NULL,
+quality step off) in the emulator on xap, xuc, uap, xtp, 9ha, 7wa, xrs,
+200 fingerprints each: defence and durability equal (1400 / 1400). Block,
+speed and a weapon's base damage aren't kept on d2d's item.
+
+Open (U): required level / strength are read from the new base table at query
+time (I: no stat is stored); the exact `FUN_00472280` / `FUN_0045c3e0`
+upper bound (the samples sit in [dur/2, dur-1] and [min, max]); the order of
+the armor block / speed writes against the draws (they do not draw).
+
+## Dry run (`cube make`)
+
+`rules::cube_dry` runs `cube_recipe` and `cube_make` on parsed copies of
+recorded items with two private seeds and no found-uniques list, so the
+game seed, the hero and the found list never move (the devctl verb `cube
+make`, docs/control_channel.md). A row is deterministic when every output
+is `kCode` with no flags, no mods, no `pre=` / `suf=`, no named row and
+quality none or `nor`, and the two runs make equal items: in 1.14d's
+table that is the gem and rune upgrades (V by tests/test_cube_make on
+synthetic rows; U on the full cubemain until a live run). A gem's quality
+step does draw on the new item's own seed (stand_quality), but its type is
+always normal, so the item does not depend on it. Every other row (sockets,
+rerolls, crafted, upgrades, portals) answers `det=0` and no item: a random
+result must be rolled once and stored with its seed, which this verb does
+not do. The transmute's own leniency stays: d2d runs a transmute without a
+Cube in the pack (World::transmute reads the Cube panel only), so the verb
+takes `owned=` from its caller instead of checking.
+
 ## Gaps
 
-d2d makes the items through `generate_item` (its rare roll isn't game.exe's
-yet), so: crafted (`crf`) is made rare and then called crafted; forced
-`pre=` / `suf=` aren't applied; `mod`'s new base doesn't recompute its
-stats; useitem / mod outputs roll their mods
-off a fresh seed, not the item's own; op 28's
+d2d makes the items through `generate_item` with game.exe's rare and
+crafted rolls, the forced `pre=` / `suf=` and the creation flags
+(drops.md "Crafted, forced rows, creation flags"; `drops.py cube` equal
+on the socket, forced and crafted rows); `mod`'s new block and speed
+aren't kept; op 28's
 difficulty stat isn't checked; the auto placement is d2d's first fit. A
 valid recipes play `cursor_convert_ready`, then a successful transmute plays
 `cursor_convert_item`. Checked live (devctl, 2026-10-11): the Horadric Staff (bit 11) and

@@ -16,6 +16,7 @@
 #include <array>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -107,18 +108,39 @@ std::string cube_type_item(const Tables& tables, const std::string& type, int il
 
 // What a row makes (FUN_00565ab0), each output: its item level (lvl, else
 // plvl% of clvl plus ilvl% of the input's, 1..99); a new item (by code,
-// type, usetype's base, quality and named row; sock / eth) off the game
-// seed as a drop's (FUN_00558d90), or the input itself (useitem / mod:
-// FUN_0055a2a0, its code changed for mod); its five mods, each on its
-// chance off the item's own seed (FUN_00660240); rep / rch; sock= opens
-// sockets (magic up to 3; set, rare, unique, crafted 1); qty= a stack.
+// type, usetype's base, quality and named row; the forced pre= / suf= rows
+// and the creation flags sock / eth as an ItemRequest) off the game seed as
+// a drop's (FUN_00558d90), or the input itself (useitem / mod: FUN_0055a2a0,
+// its code changed for mod and the new base's stats set); its five mods,
+// each on its chance off the unit seed, values off the own seed
+// (FUN_00660240); rep / rch; sock= opens sockets (magic up to 3; set, rare,
+// unique, crafted 1); qty= a stack.
 // `uns` / `rem` items come back out of their sockets (rem only: as items).
 // The portals (kinds 1..3) are World::transmute's (rules::CainQuest::cow_portal_opens).
-// ponytail (cube.md "Gaps"): forced pre= /
-// suf=, crafted (made rare, then called crafted), mod's new base stats
-// and the transmute's sound aren't game.exe's yet.
-struct CubeMade { std::vector<d2d::d2s::Item> items; bool made = false; };
+// ponytail (cube.md "Gaps"): the transmute's sound isn't game.exe's yet;
+// mod's new block and speed and a weapon's base damage aren't kept on the
+// item. `seeds`: each item's own and unit seed lows after (the oracle's).
+struct CubeMade { std::vector<d2d::d2s::Item> items; std::vector<std::array<std::uint32_t, 2>> seeds; bool made = false; };
 CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMatch& match, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
                    bool expansion, int difficulty, Rng& game_seed, std::vector<bool>* found_uniques);
+
+// A dry transmute (devctl `cube make`, the vault's UI cube): the row the
+// items answer and what it makes, on copies and private seeds, so no game
+// state moves (no game seed, no found-uniques list, no item leaves).
+// `deterministic`: every output is a fixed code with no flags, mods, forced
+// affixes or named row, its quality none or normal, and two runs on
+// different seeds make equal items (a gem or rune upgrade). Anything else
+// is a random roll: the caller says so and gets no items (a rolled result
+// must be rolled once and kept, docs/research/re/cube.md "Dry run").
+struct CubeDry {
+    int row = -1;
+    bool deterministic = false, portal = false;
+    std::vector<d2d::d2s::Item> items;
+    std::vector<int> consumed;   // the inputs the transmute takes: every item in the Cube
+};
+bool cube_output_fixed(const CubeOutput& output);
+bool cube_same_item(const d2d::d2s::Item& a, const d2d::d2s::Item& b);
+CubeDry cube_dry(const Tables& tables, const std::vector<CubeRecipe>& recipes, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
+                 int difficulty, bool expansion, int cls);
 
 }  // namespace d2d::rules

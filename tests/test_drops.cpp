@@ -313,7 +313,8 @@ int main() try {
     // Charsi's imbue (FUN_00579d60), not the scroll's ilvl.
     assert(player_ilvl(0) == 1 && player_ilvl(5) == 5 && player_ilvl(6) == 6 && player_ilvl(8) == 8);
     // Charsi's imbue (FUN_00579d60): a normal / superior / low item of a
-    // base with bitfield1 & 1 comes back rare, ilvl clvl + 4 past 5.
+    // base with bitfield1 & 1 comes back rare, ilvl clvl + 4 past 5 (a rare
+    // needs a name pair and one affix that takes it, FUN_005c1bf0).
     tables.item_base["hax"].bitfield1 = 1;
     // A rare takes its names and affixes off the own seed (FUN_005c1bf0), so the tables need some.
     tables.prefixes = { {}, { .level = 1, .group = 1, .frequency = 1, .spawnable = true, .rare = true, .itypes = { "axe" } } };

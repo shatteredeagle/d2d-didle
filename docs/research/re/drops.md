@@ -496,6 +496,101 @@ FUN_00557450's tail need the unit seed. Before, a rare with no unit seed was
 column, a magic item 1/4 prefix, 1/4 suffix, 1/2 both. The ponytail note
 that tied this to FUN_0065e8e0 was wrong: that is an elixir's base roll.
 
+## Rare — FUN_005c21a0, FUN_005c1bf0 (2026-11-28)
+
+FUN_00557450 case 6 clears the rare names, keeps the own seed's low
+(FUN_00650e50) and calls FUN_005c21a0: not a rare-capable type
+(FUN_0062e990) fails; an expansion item (version ≥ 1) goes to
+FUN_005c1bf0 (classic FUN_005c1e80, not ported). Read with capstone:
+
+- Names (FUN_005c1ab0, ECX 1 prefix then 0 suffix): RarePrefix /
+  RareSuffix rows (0x48 bytes, one list: suffixes, then prefixes) whose
+  itype1..7 take the item and no etype1..4 does (FUN_0065e710), at most
+  0x1ff; rand(count) on the own seed, none without a draw. Id = row in
+  the list + 1 (data +0x32 / +0x34). Either 0: no rare.
+- Count: a jewel (type 0x3a) FUN_00472280 3 + rand(2); else one step,
+  {3,4,4,5,5,5,6,6}[low & 7] (0x6e3014).
+- Each pick: once both sides are closed, stop; one closed, the other;
+  else one step, odd a suffix, even a prefix. FUN_005c1560 (item, 1, 1,
+  0, prefix?, forced row args +0x68 / +0x74, 0): the coin still steps,
+  forced on; mods held back. A row: in slot n of its side (data +0x38 /
+  +0x3e), the side closed at 3. None: the side closed, the pick not
+  counted.
+- No affix at all fails. Else the mods slot by slot (prefix 1, suffix 1,
+  prefix 2, ...; FUN_0065fec0 kind 0) and the staff mods (FUN_005c1260).
+
+A failed rare (FUN_00557380): affixes, names and the unique id cleared,
+the own seed back to the kept low (FUN_00650e40: {low, 666}, data +0x10
+too), magic (FUN_005565e0), then FUN_00557320 superior, then normal. A
+failed unique does the same and goes rare first (FUN_005573f0); a failed
+set goes magic. The tail (ethereal, the class affix) runs for rare.
+
+The class affix (FUN_005c1940 → FUN_005c1560 (item, 0, 1, 0, 1, 0,
+group)): the first flag 0 skips the spawnable test; the rest is a pick's:
+rare-capable on a rare / crafted / tempered item, the class, the groups
+the item's affixes have.
+
+d2d: `generate_item` quality 6 (and the unique / set fallbacks). `drops.py
+igo CODES QUALITY ILVL FIRST-LAST` diffs `drop-dump igo` line for line
+(names, the class affix, the six affix ids, ethereal, sockets, defence,
+durability, mods, the own seed after). All equal: rare rin, jew, aar,
+ob1, sst, am1, dr1 at ilvl 30 and 85, 10000 seeds each; magic amu, ob1,
+dr1 at 30 / 85, 5000 each; unique and set asks (their fallbacks) on rin,
+aar, cap at ilvl 1 / 30 and 8cb, hax, aar at 5, 1500 to 3000 each. The
+unique / set durability x3 / x2 asks FUN_00629930 (not nodurability, a
+durability, not indestructible). `drops.py items` now runs FUN_00557450
+for every quality above magic: 9994 / 9995 (the elixir).
+
+## Crafted, forced rows, creation flags (2026-11-28)
+
+Read with capstone (V read), proved by `drops.py cube` (below).
+
+- **Crafted** (FUN_00557450 case 8 clears the names, keeps the own seed's
+  low, FUN_005c21d0; fails to normal, FUN_005572a0): two rare names as a
+  rare's (either 0 fails); the floor 1, 2 above ilvl 30 (args +0xc), 3
+  above 50, 4 above 70; the count one step's low % 5, raised to the floor.
+  Each pick: one step (every pick), a suffix when the prefixes are full,
+  a prefix when the suffixes are, else odd a suffix; FUN_005c1560 (item,
+  1, 1, 0, prefix?, the slot's forced row +0x68 / +0x74, 0). A row equal
+  to, or of the group of, a filled slot of its side is redrawn, up to 251
+  times, then the slot is set 0 and not counted; a 0 pick takes its slot.
+  No "no affix fails" check. Then the mods slot by slot and the staff
+  mods. The tail (ethereal, the class affix) runs.
+- **FUN_005c1500** (the groups a pick avoids): each side's slots up to the
+  first empty one.
+- **Forced rows** in FUN_005c1560: a row whose index + 1 is the forced
+  value skips the level window and is returned at once (no draw, the
+  coin still steps) when it passes the other filters; one that fails is
+  passed over. Magic (FUN_005565e0): prefix forced > 0 makes the pick a
+  must, < 0 skips it; no prefix forces the suffix; a prefix and suffix
+  forced < 0 skip the suffix. Rare: the slot's forced row per side, the
+  slot moving on only with a pick.
+- **Creation flags** (args +0x80): 2 never ethereal (FUN_00556ca0 returns
+  before its draw), 4 ethereal for sure (the rand(100) still drawn); 8 no
+  sockets (FUN_00556b60 draws, then returns), 0x10 sockets for sure (the
+  roll taken as 0).
+- **The cube's args** (FUN_00565ab0 0x565fee..0x5660c0, 0x84 bytes
+  zeroed): +0 the player, +8 the game, +0xc the level, +0x14 the class,
+  +0x18 4, +0x28 1, +0x2a the game's version, +0x30 the quality, +0x40
+  the named row + 1, +0x68 / +0x74 the three pre= / suf=, +0x80 `sock`
+  without a count 0x10 else 8 (so no drop sockets on any cube output
+  without `sock`), `eth` 4 else 2 (never ethereal).
+
+d2d: `generate_item(..., const ItemRequest*)` (forced rows, flags),
+quality 8; `cube_make` fills the request. `drops.py cube ROWS CLVL CODES
+ILVL FIRST-LAST` runs FUN_00565ab0 on game.exe's compiled row against
+`drop-dump cube` (rules::cube_make), the item's ids, sockets, defence,
+durability, mods and the own, unit and game seed lows after. Hooked
+there: the item unit (FUN_00555230, its seeds as FUN_00552df0 /
+FUN_00552e90 draw them), the copy (FUN_0055a2a0, cube.md "Base
+upgrade"), the inventory and the event. useitem rows copy an input made
+first as a normal item without sockets. Equal line for line (2026-11-28): socket
+rows 123..126 (two bases, input ilvl 20 / 50) and 15, 16, 147, 5000
+each; forced rows 6, 7..10, 17, 18, 19 (16000); the 36 crafted rows at
+item level 20 / 40 / 60 / 90, 300 each; `drops.py igo` crafted asks on
+rin, amu, aar, sst at the four bands, 3000 each; the rare, magic,
+unique / set cells above again equal, `drops.py items` 9994 / 9995.
+
 ## Chests — FUN_00585b90
 
 The act's chest class by tier (area level against the act's two marker

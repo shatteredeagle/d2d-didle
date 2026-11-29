@@ -3,6 +3,7 @@
 // The Cube's recipes (rules/cube.hpp): compiled, matched, made.
 #include <cube.hpp>
 #include <d2s_items.hpp>
+#include <item_gen.hpp>
 #include <rules.hpp>
 
 #include <cassert>
@@ -55,6 +56,125 @@ int main() try {
     assert(socketed.kind == cube_out::kUseItem && (socketed.flags & cube_out::kSock) && socketed.qty == 1);
     const auto crafted = compile_cube_output(tables, "\"usetype,crf,pre=5,rep\"");
     assert(crafted.kind == cube_out::kUseType && crafted.quality == 8 && crafted.prefixes.size() == 1 && (crafted.flags & cube_out::kRepair));
+
+    // Output mods land on the item (FUN_00660240 with the item): `sock`
+    // (func 14) opens sockets in its range, capped by the base; ac% lifts
+    // an armor's defence to maxac + 1 first. A copied input's range rolls
+    // on a fresh own seed off the game seed: the same input and game seed
+    // give the same count, different ones spread over the range.
+    tables.properties["sock"] = { { .func = 14, .stat = 194 } };
+    tables.properties["ac%"] = { { .func = 2, .stat = 16 } };
+    tables.item_base["uap"] = { .minac = 10, .maxac = 20, .durability = 30, .gem_sockets = 4, .has_inv = true };
+    tables.item_info["uap"] = { .width = 2, .height = 2, .type = "helm", .kind = 1 };
+    tables.types["helm"] = { .max_sock = { 6, 6, 6 } };
+    CubeRecipe sockets{ .enabled = true, .numinputs = 1 };
+    sockets.inputs[0] = compile_cube_input(tables, "uap");
+    sockets.outputs[0] = compile_cube_output(tables, "useitem");
+    sockets.outputs[0].mods.push_back({ .mod = { .code = "sock", .min = 1, .max = 6 } });
+    const std::vector<CubeRecipe> socket_recipes{ sockets };
+    std::vector<int> counts(7, 0);
+    for (std::uint32_t uid = 1; uid <= 200; ++uid) {
+        d2d::d2s::Item cap{ .code = "uap", .ilvl = 30, .defense = 15, .durability = 30, .max_durability = 30, .uid = uid * 0x9E3779B1u };
+        assert(cube_recipe(tables, socket_recipes, { &cap }, 0, true, 0, match) == 0);
+        Rng replay = game;
+        const auto out = cube_make(tables, sockets, match, { &cap }, 30, true, 0, game, nullptr);
+        assert(out.made && out.items.size() == 1);
+        const auto& made_cap = out.items[0];
+        assert(made_cap.socketed && made_cap.sockets >= 1 && made_cap.sockets <= 4);
+        ++counts[std::size_t(made_cap.sockets)];
+        const auto again = cube_make(tables, sockets, match, { &cap }, 30, true, 0, replay, nullptr);
+        assert(again.items[0].sockets == made_cap.sockets && replay.low == game.low);
+    }
+    for (int n = 1; n <= 4; ++n) assert(counts[std::size_t(n)] > 10);
+    // A base upgrade (mod, G5b): the copy's unit seed restarts from the
+    // fingerprint; durability then defence redrawn from the new base, the
+    // ethereal flag kept without its x1.5 defence or halved durability;
+    // the same input redraws the same.
+    tables.item_base["xap"] = { .minac = 45, .maxac = 53, .durability = 50 };
+    tables.item_info["xap"] = { .width = 2, .height = 2, .type = "helm", .kind = 1 };
+    tables.item_base["uap"].ubercode = "xap";
+    CubeRecipe upgrade{ .enabled = true, .numinputs = 1 };
+    upgrade.inputs[0] = compile_cube_input(tables, "uap");
+    upgrade.outputs[0] = compile_cube_output(tables, "\"useitem,mod,exc\"");
+    const std::vector<CubeRecipe> upgrade_recipes{ upgrade };
+    for (std::uint32_t uid = 1; uid <= 50; ++uid) {
+        d2d::d2s::Item old{ .code = "uap", .ilvl = 30, .defense = 22, .durability = 9, .max_durability = 16, .uid = uid * 0x9E3779B1u };
+        old.ethereal = true;
+        assert(cube_recipe(tables, upgrade_recipes, { &old }, 0, true, 0, match) == 0);
+        const auto up = cube_make(tables, upgrade, match, { &old }, 30, true, 0, game, nullptr);
+        assert(up.made && up.items[0].code == "xap" && up.items[0].ethereal);
+        const auto& u = up.items[0];
+        assert(u.defense >= 45 && u.defense <= 53 && u.max_durability == 50 && u.durability >= 25 && u.durability <= 49);
+        const auto twice = cube_make(tables, upgrade, match, { &old }, 30, true, 0, game, nullptr);
+        assert(twice.items[0].defense == u.defense && twice.items[0].durability == u.durability);
+    }
+    CubeRecipe safety{ .enabled = true, .numinputs = 1 };
+    safety.inputs[0] = compile_cube_input(tables, "uap");
+    safety.outputs[0] = compile_cube_output(tables, "useitem");
+    safety.outputs[0].mods.push_back({ .mod = { .code = "ac%", .min = 10, .max = 10 } });
+    const std::vector<CubeRecipe> safety_recipes{ safety };
+    d2d::d2s::Item helm{ .code = "uap", .ilvl = 30, .defense = 12, .durability = 30, .max_durability = 30, .uid = 7 };
+    assert(cube_recipe(tables, safety_recipes, { &helm }, 0, true, 0, match) == 0);
+    const auto lifted = cube_make(tables, safety, match, { &helm }, 30, true, 0, game, nullptr);
+    assert(lifted.items[0].defense == 21);
+
+    // Crafted (FUN_005c21d0), on a ring and a body armor: two rare names,
+    // rand(5) affixes raised to 1 / 2 / 3 / 4 above ilvl 30 / 50 / 70.
+    tables.types["ring"] = {};
+    tables.types["tors"] = { .max_sock = { 3, 3, 3 } };
+    tables.item_base["rin"] = { .level = 1 };
+    tables.item_info["rin"] = { .type = "ring" };
+    tables.item_base["aar"] = { .minac = 30, .maxac = 40, .level = 1, .durability = 50, .gem_sockets = 3, .has_inv = true };
+    tables.item_info["aar"] = { .width = 2, .height = 3, .type = "tors", .kind = 1 };
+    tables.rare_prefix_names.assign(4, { .itypes = { "ring", "tors" } });
+    tables.rare_suffix_names.assign(4, { .itypes = { "ring", "tors" } });
+    for (auto* list : { &tables.prefixes, &tables.suffixes }) {
+        list->assign(1, Affix{});
+        for (int row = 1; row <= 8; ++row)
+            list->push_back({ .level = row == 8 ? 90 : 1, .group = row, .frequency = 10, .spawnable = true, .rare = true,
+                              .itypes = { row == 7 ? "tors" : "ring", "tors" } });
+    }
+    for (const char* code : { "rin", "aar" }) {
+        for (const auto [ilvl, floor] : { std::pair{ 20, 1 }, { 40, 2 }, { 60, 3 }, { 80, 4 } }) {
+            std::array<int, 5> counts{};
+            for (std::uint32_t seed = 1; seed <= 400; ++seed) {
+                Rng own{ seed * 0x9E3779B1u }, unit{ seed };
+                const auto item = generate_item(tables, code, ilvl, 8, own, &unit);
+                assert(item.quality == 8 && item.rare1 && item.rare2);
+                const int count = int(std::ranges::count_if(item.affixes, [](int row) { return row > 0; }));
+                assert(count >= floor && count <= 4);
+                ++counts[std::size_t(count)];
+            }
+            for (int count = floor; count <= 4; ++count) assert(counts[std::size_t(count)] > 0);
+        }
+    }
+    // A forced row (pre= / suf=): taken past its level window; one the
+    // base can't take (row 7, armor only) leaves an ordinary pick.
+    ItemRequest forced;
+    forced.prefixes[0] = 8;
+    forced.suffixes[0] = 7;
+    for (std::uint32_t seed = 1; seed <= 200; ++seed) {
+        Rng own{ seed * 0x9E3779B1u }, unit{ seed };
+        const auto ring = generate_item(tables, "rin", 30, 4, own, &unit, nullptr, false, 0, 0, false, &forced);
+        assert(ring.prefix == 8 && ring.suffix != 7);
+        Rng own2{ seed * 0x9E3779B1u }, unit2{ seed };
+        const auto armor = generate_item(tables, "aar", 30, 4, own2, &unit2, nullptr, false, 0, 0, false, &forced);
+        assert(armor.prefix == 8 && armor.suffix == 7);
+    }
+    // Creation flags: never / always ethereal, no / sure sockets (normal armor).
+    int ethereals = 0, with_sockets = 0;
+    for (std::uint32_t seed = 1; seed <= 400; ++seed) {
+        auto make = [&](int flags) {
+            Rng own{ seed * 0x9E3779B1u }, unit{ seed };
+            const ItemRequest request{ .flags = flags };
+            return generate_item(tables, "aar", 30, 2, own, &unit, nullptr, false, 0, 0, false, &request);
+        };
+        assert(!make(item_flags::kNeverEthereal | item_flags::kNoSockets).ethereal && !make(item_flags::kNoSockets).socketed);
+        assert(make(item_flags::kEthereal).ethereal && make(item_flags::kSockets).socketed);
+        ethereals += make(0).ethereal;
+        with_sockets += make(0).socketed;
+    }
+    assert(ethereals > 0 && ethereals < 60 && with_sockets > 60 && with_sockets < 200);
     std::puts("test_cube: ok");
 } catch (const std::exception& error) {
     std::fprintf(stderr, "test_cube: %s\n", error.what());
