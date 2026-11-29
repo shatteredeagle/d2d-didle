@@ -233,6 +233,24 @@ time (I: no stat is stored); the exact `FUN_00472280` / `FUN_0045c3e0`
 upper bound (the samples sit in [dur/2, dur-1] and [min, max]); the order of
 the armor block / speed writes against the draws (they do not draw).
 
+## Dry run (`cube make`)
+
+`rules::cube_dry` runs `cube_recipe` and `cube_make` on parsed copies of
+recorded items with two private seeds and no found-uniques list, so the
+game seed, the hero and the found list never move (the devctl verb `cube
+make`, docs/control_channel.md). A row is deterministic when every output
+is `kCode` with no flags, no mods, no `pre=` / `suf=`, no named row and
+quality none or `nor`, and the two runs make equal items: in 1.14d's
+table that is the gem and rune upgrades (V by tests/test_cube_make on
+synthetic rows; U on the full cubemain until a live run). A gem's quality
+step does draw on the new item's own seed (stand_quality), but its type is
+always normal, so the item does not depend on it. Every other row (sockets,
+rerolls, crafted, upgrades, portals) answers `det=0` and no item: a random
+result must be rolled once and stored with its seed, which this verb does
+not do. The transmute's own leniency stays: d2d runs a transmute without a
+Cube in the pack (World::transmute reads the Cube panel only), so the verb
+takes `owned=` from its caller instead of checking.
+
 ## Gaps
 
 d2d makes the items through `generate_item` with game.exe's rare and
