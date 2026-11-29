@@ -218,7 +218,7 @@ void render_charselect(std::vector<std::uint8_t>& framebuffer,
         const auto& header = scene.saves[std::size_t(save_index)];
         // Portrait: the character's own composite (FUN_00438ad0 builds it
         // from the save's appearance bytes; FUN_004380f0 parks it at slot
-        // x + 30, slot bottom - 13). ClientSession-neutral, or NU for a living
+        // x + 30, slot bottom - 13). Town-neutral, or NU for a living
         // LoD hardcore character. Direction 0 (FUN_005051a0(anim, 0)).
         // A dead hardcore one is the ghost: class 8 (female) / 9 (male),
         // both token RH in 0x72e050, and past class 6 the root is monsters:

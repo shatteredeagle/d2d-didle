@@ -18,10 +18,10 @@
 namespace d2d::client::skillpad {
 
 /**
- * Recognize the ClientSession Portal skill names that dispatch through a carried portal tome.
+ * Recognize the Town Portal skill names that dispatch through a carried portal tome.
  */
 [[nodiscard]] inline bool portal_name(std::string_view name) {
-    return name == "Book of Townportal" || name == "ClientSession Portal" || name == "Scroll of Townportal";
+    return name == "Book of Townportal" || name == "Town Portal" || name == "Scroll of Townportal";
 }
 
 // Modern assignment excludes inventory Identify actions and generic Kick.

@@ -234,7 +234,7 @@ struct Scene : GameData {
     d2d::dc6::Sprite npc_inv, inv_armor, inv_helm_glove, inv_weapons;
     d2d::dc6::Sprite party_panel, party_buttons, party_boxes, party_bar;   // the Party screen: UI\Menu\party, partybuttons, partyboxes, partybar
     // Automap: AutoMap.txt resolved like FUN_0061fcf0 — LevelName through
-    // game.exe's level-type names (0x6e7d50: "None", "1 ClientSession", ...),
+    // game.exe's level-type names (0x6e7d50: "None", "1 Town", ...),
     // TileName through its orientation names (0x6e7f90: fl wl wr wtlr
     // wtll wtr wbl wbr wld wrd wle wre co sh tr rf ld rd fd fi), Style =
     // main index, Start/EndSequence = sub-index range, the valid Cel1..4

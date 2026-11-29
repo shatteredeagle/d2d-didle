@@ -163,10 +163,10 @@ void load_ui_sprites(Scene& scene, const d2d::mpq::Stack& mpqs) {
     if (auto bytes = mpqs.try_read(R"(data\global\ui\PANEL\ctrlpnl_popbelt.dc6)")) scene.popbelt = d2d::dc6::Sprite(*bytes);
     {
         static constexpr std::string_view kLevelTypeName[] = {
-            "None", "1 ClientSession", "1 Wilderness", "1 Cave", "1 Crypt", "1 Monestary", "1 Courtyard", "1 Barracks",
-            "1 Jail", "1 Cathedral", "1 Catacombs", "1 Tristram", "2 ClientSession", "2 Sewer", "2 Harem", "2 Basement",
-            "2 Desert", "2 Tomb", "2 Lair", "2 Arcane", "3 ClientSession", "3 Jungle", "3 Kurast", "3 Spider", "3 Dungeon",
-            "3 Sewer", "4 ClientSession", "4 Mesa", "4 Lava", "5 ClientSession", "5 Siege", "5 Barricade", "5 Temple", "5 Ice",
+            "None", "1 Town", "1 Wilderness", "1 Cave", "1 Crypt", "1 Monestary", "1 Courtyard", "1 Barracks",
+            "1 Jail", "1 Cathedral", "1 Catacombs", "1 Tristram", "2 Town", "2 Sewer", "2 Harem", "2 Basement",
+            "2 Desert", "2 Tomb", "2 Lair", "2 Arcane", "3 Town", "3 Jungle", "3 Kurast", "3 Spider", "3 Dungeon",
+            "3 Sewer", "4 Town", "4 Mesa", "4 Lava", "5 Town", "5 Siege", "5 Barricade", "5 Temple", "5 Ice",
             "5 Baal", "5 Lava" };
         static constexpr std::string_view kOrientName[] = {
             "fl", "wl", "wr", "wtlr", "wtll", "wtr", "wbl", "wbr", "wld", "wrd", "wle", "wre", "co", "sh", "tr",
