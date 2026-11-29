@@ -433,4 +433,59 @@ inline CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const 
     return out;
 }
 
+// A dry transmute (devctl `cube make`, the vault's UI cube): the row the
+// items answer and what it makes, on copies and private seeds, so no game
+// state moves (no game seed, no found-uniques list, no item leaves).
+// `deterministic`: every output is a fixed code with no flags, mods, forced
+// affixes or named row, its quality none or normal, and two runs on
+// different seeds make equal items (a gem or rune upgrade). Anything else
+// is a random roll: the caller says so and gets no items (a rolled result
+// must be rolled once and kept, docs/research/re/cube.md "Dry run").
+struct CubeDry {
+    int row = -1;
+    bool deterministic = false, portal = false;
+    std::vector<d2d::d2s::Item> items;
+    std::vector<int> consumed;   // the inputs the transmute takes: every item in the Cube
+};
+inline bool cube_output_fixed(const CubeOutput& output) {
+    return output.kind == cube_out::kCode && output.flags == 0 && output.mods.empty() && output.prefixes.empty() && output.suffixes.empty()
+           && output.named == 0 && (output.quality == 0 || output.quality == 2);
+}
+inline bool cube_same_item(const d2d::d2s::Item& a, const d2d::d2s::Item& b) {
+    const auto props = [](const d2d::d2s::Item& item) {
+        std::vector<std::array<int, 3>> out;
+        for (const auto& prop : item.props) out.push_back({ prop.stat, prop.param, prop.value });
+        return out;
+    };
+    return a.code == b.code && a.quality == b.quality && a.ilvl == b.ilvl && a.uid == b.uid && a.identified == b.identified && a.ethereal == b.ethereal
+           && a.socketed == b.socketed && a.sockets == b.sockets && a.defense == b.defense && a.durability == b.durability
+           && a.max_durability == b.max_durability && a.quantity == b.quantity && a.prefix == b.prefix && a.suffix == b.suffix && a.rare1 == b.rare1
+           && a.rare2 == b.rare2 && a.affixes == b.affixes && a.set_id == b.set_id && a.unique_id == b.unique_id && a.class_affix == b.class_affix
+           && a.picture == b.picture && a.qsub == b.qsub && props(a) == props(b) && a.socketed_items.size() == b.socketed_items.size();
+}
+inline CubeDry cube_dry(const Tables& tables, const std::vector<CubeRecipe>& recipes, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
+                        int difficulty, bool expansion, int cls) {
+    CubeDry dry;
+    CubeMatch match;
+    dry.row = cube_recipe(tables, recipes, cube, difficulty, expansion, cls, match);
+    if (dry.row < 0) return dry;
+    for (int index = 0; index < int(cube.size()); ++index) dry.consumed.push_back(index);
+    const auto& recipe = recipes[std::size_t(dry.row)];
+    if (const int kind = recipe.outputs[0].kind; kind >= cube_out::kCowPortal && kind <= cube_out::kFinale) { dry.portal = true; return dry; }
+    bool fixed = true;
+    for (const auto& output : recipe.outputs)
+        if (output.kind != 0 && !cube_output_fixed(output)) fixed = false;
+    if (!fixed) return dry;
+    Rng first{ 0x2545F491u }, second{ 0x9E3779B9u };
+    auto made = cube_make(tables, recipe, match, cube, clvl, expansion, difficulty, first, nullptr);
+    const auto again = cube_make(tables, recipe, match, cube, clvl, expansion, difficulty, second, nullptr);
+    if (!made.made || made.items.size() != again.items.size()) return dry;
+    for (std::size_t index = 0; index < made.items.size(); ++index)
+        if (!cube_same_item(made.items[index], again.items[index])) return dry;
+    dry.deterministic = true;
+    dry.items = std::move(made.items);
+    return dry;
+}
+
+
 }  // namespace d2d::rules

@@ -8,6 +8,7 @@
 
 #include "audio.hpp"
 #include "common.hpp"
+#include "cube_verbs.hpp"
 #include "debug.hpp"
 #include "frontend.hpp"
 #include "panels.hpp"
@@ -87,6 +88,16 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         if (screen != Screen::InGame) return std::string("err not in a game\n");
         const auto err = town.save();
         return err.empty() ? std::string("ok\n") : "err " + err + "\n";
+    });
+    // `cube make owned=<0|1> [clvl=N] [diff=N] <hex>...`: read-only, what the
+    // Cube would make of recorded items (devctl/cube_verbs.hpp).
+    channel.on("cube", [&](const std::vector<std::string>& verb_args) {
+        const auto* data = town.world.game_data;
+        if (!data || !data->item_tables) return std::string("err nogame no game data loaded\n");
+        const bool in_game = screen == Screen::InGame;
+        const cube_verbs::Hero hero{ .in_game = in_game, .clvl = int(character.stats.get(d2d::d2s::kLevel)),
+                                     .diff = in_game ? character.header.active_difficulty() : 0, .cls = character.header.cls, .expansion = character.expansion };
+        return cube_verbs::make(data->rules, data->cube_recipes, *data->item_tables, hero, verb_args);
     });
     // A command straight to the World, as a client sends one (protocol.hpp);
     // applied at its next tick.
