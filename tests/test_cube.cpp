@@ -115,5 +115,62 @@ int main() {
     assert(cube_recipe(tables, safety_recipes, { &helm }, 0, true, 0, match) == 0);
     const auto lifted = cube_make(tables, safety, match, { &helm }, 30, true, 0, game, nullptr);
     assert(lifted.items[0].defense == 21);
+
+    // Crafted (FUN_005c21d0), on a ring and a body armor: two rare names,
+    // rand(5) affixes raised to 1 / 2 / 3 / 4 above ilvl 30 / 50 / 70.
+    tables.types["ring"] = {};
+    tables.types["tors"] = { .max_sock = { 3, 3, 3 } };
+    tables.item_base["rin"] = { .level = 1 };
+    tables.item_info["rin"] = { .type = "ring" };
+    tables.item_base["aar"] = { .minac = 30, .maxac = 40, .level = 1, .durability = 50, .gem_sockets = 3, .has_inv = true };
+    tables.item_info["aar"] = { .width = 2, .height = 3, .type = "tors", .kind = 1 };
+    tables.rare_prefixes = tables.rare_suffixes = 4;
+    for (auto* list : { &tables.prefixes, &tables.suffixes }) {
+        list->assign(1, Affix{});
+        for (int row = 1; row <= 8; ++row)
+            list->push_back({ .level = row == 8 ? 90 : 1, .group = row, .frequency = 10, .spawnable = true, .rare = true,
+                              .itypes = { row == 7 ? "tors" : "ring", "tors" } });
+    }
+    for (const char* code : { "rin", "aar" }) {
+        for (const auto [ilvl, floor] : { std::pair{ 20, 1 }, { 40, 2 }, { 60, 3 }, { 80, 4 } }) {
+            std::array<int, 5> counts{};
+            for (std::uint32_t seed = 1; seed <= 400; ++seed) {
+                Rng own{ seed * 0x9E3779B1u }, unit{ seed };
+                const auto item = generate_item(tables, code, ilvl, 8, own, &unit);
+                assert(item.quality == 8 && item.rare1 && item.rare2);
+                const int count = int(std::ranges::count_if(item.affixes, [](int row) { return row > 0; }));
+                assert(count >= floor && count <= 4);
+                ++counts[std::size_t(count)];
+            }
+            for (int count = floor; count <= 4; ++count) assert(counts[std::size_t(count)] > 0);
+        }
+    }
+    // A forced row (pre= / suf=): taken past its level window; one the
+    // base can't take (row 7, armor only) leaves an ordinary pick.
+    ItemRequest forced;
+    forced.prefixes[0] = 8;
+    forced.suffixes[0] = 7;
+    for (std::uint32_t seed = 1; seed <= 200; ++seed) {
+        Rng own{ seed * 0x9E3779B1u }, unit{ seed };
+        const auto ring = generate_item(tables, "rin", 30, 4, own, &unit, nullptr, false, 0, &forced);
+        assert(ring.prefix == 8 && ring.suffix != 7);
+        Rng own2{ seed * 0x9E3779B1u }, unit2{ seed };
+        const auto armor = generate_item(tables, "aar", 30, 4, own2, &unit2, nullptr, false, 0, &forced);
+        assert(armor.prefix == 8 && armor.suffix == 7);
+    }
+    // Creation flags: never / always ethereal, no / sure sockets (normal armor).
+    int ethereals = 0, with_sockets = 0;
+    for (std::uint32_t seed = 1; seed <= 400; ++seed) {
+        auto make = [&](int flags) {
+            Rng own{ seed * 0x9E3779B1u }, unit{ seed };
+            const ItemRequest request{ .flags = flags };
+            return generate_item(tables, "aar", 30, 2, own, &unit, nullptr, false, 0, &request);
+        };
+        assert(!make(item_flags::kNeverEthereal | item_flags::kNoSockets).ethereal && !make(item_flags::kNoSockets).socketed);
+        assert(make(item_flags::kEthereal).ethereal && make(item_flags::kSockets).socketed);
+        ethereals += make(0).ethereal;
+        with_sockets += make(0).socketed;
+    }
+    assert(ethereals > 0 && ethereals < 60 && with_sockets > 60 && with_sockets < 200);
     std::puts("test_cube: ok");
 }
