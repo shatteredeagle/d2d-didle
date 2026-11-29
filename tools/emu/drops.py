@@ -7,6 +7,7 @@
     uv run python drops.py items 1-20000    # made items (seeds, gold, base rolls, unique / set picks) vs ours
     uv run python drops.py objects 1-20000  # containers opened (chests, caskets, urns, barrels, corpses, bookshelves) vs ours
     uv run python drops.py stands 1-20000   # armor stands' / weapon racks' items vs ours
+    uv run python drops.py igo rin,amu,jew 6 40 1-10000   # the item oracle: codes, asked quality, ilvl, seeds vs ours
 
 A job is (seed, class, level, ilvl, players, mf): FUN_00654e00 moves the
 class on by level (as FUN_0055afa0 does past normal), then FUN_0055a6d0
@@ -228,6 +229,37 @@ class Oracle:
         return (f"{seed:08x} {code} i{ilvl} q{quality}{' cow' if bovine else ''}: seeds {unit_seed:08x} {own_seed:08x} gold {st.get(0xe, 0)}"
                 f" qty {st.get(0x46, 0)} dur {st.get(0x48, 0)}/{st.get(0x49, 0)} def {st.get(0x1f, 0)} pick {pick}{made} -> {e.r32(gs):08x}")
 
+    def igo(self, seed, code, ilvl, quality, diff=0):
+        """The item oracle: FUN_00557ab0 with its quality step on, any asked quality (magic, rare, crafted), read back
+        as `drop-dump igo` prints ours: rare names (data +0x32 / +0x34), the class affix (+0x36), the prefix / suffix
+        ids (+0x38 / +0x3e, three words each), ethereal, sockets, defence, durability, the mods, the own seed after."""
+        e = self.e
+        item, data, args, gs = self.item, self.data, self.args, self.seed
+        for a, n in ((item, 0x200), (data, 0x200), (args, 0x100)): e.mu.mem_write(a, b"\0" * n)
+        e.w32(item, 4)
+        e.w32(item + 4, self.codes.index(code))
+        e.w32(item + 0x14, data)
+        e.w32(gs, seed)
+        e.w32(gs + 4, 666)
+        e.call(0x552df0, ecx=item, edx=gs)
+        e.call(0x552e90, ecx=item, edx=gs)
+        unit_seed, own_seed = e.r32(item + 0x20), e.r32(data + 4)
+        e.call(0x62a6c0, item, 101)
+        e.call(0x628220, item, ilvl)
+        e.w32(args + 0xc, ilvl)
+        e.w32(args + 0x30, quality)
+        e.w32(args + 0xfc, item)
+        self.stats, self.mods, self.sets = {}, {}, {}
+        e.mu.mem_write(self.game + 0x6d, bytes([diff]))
+        e.call(0x557ab0, args, 1, ecx=self.game, edx=args + 0xfc)
+        st = self.stats
+        props = ",".join(f"{s}:{p}={((v & 0xffffffff ^ 0x80000000) - 0x80000000) >> self.shift.get(s, 0)}" for (s, p), v in sorted(self.mods.items()) if v)
+        w = [e.r16(data + off) for off in (0x32, 0x34, 0x36, 0x38, 0x3a, 0x3c, 0x3e, 0x40, 0x42)]
+        return (f"{seed:08x} {code} i{ilvl} q{quality}: seeds {unit_seed:08x} {own_seed:08x} | q{e.r32(data)}"
+                f" rare {w[0]}/{w[1]} auto {max(w[2] - self.auto0, 0)} pre {w[3]},{w[4]},{w[5]} suf {w[6]},{w[7]},{w[8]}"
+                f" eth {int(bool(e.r32(data + 0x18) & 0x400000))} sock {st.get(0xc2, 0)} def {st.get(0x1f, 0)}"
+                f" dur {st.get(0x48, 0)}/{st.get(0x49, 0)} [{props}] -> {e.r32(data + 4):08x}")
+
     def entries(self, i):
         """Class i as `name:prob` over its entries (the expansion cumulative, +0xc total)."""
         e = self.e
@@ -328,7 +360,7 @@ def run_ours(args, stdin):
     """drop-dump's answer, a line per input line (the tail: loading logs to stdout first)."""
     env = dict(os.environ)
     env.setdefault("D2_PATCH_INSTALLER", str(Path.home() / "Downloads/Diablo II + LoD/patch/LODPatch_114d.exe"))
-    return subprocess.run([str(emu.ROOT / "build/tools/drop-dump/drop-dump"), emu.data_path()] + args, input=stdin, env=env,
+    return subprocess.run([str(emu.BUILD / "tools/drop-dump/drop-dump"), emu.data_path()] + args, input=stdin, env=env,
                           capture_output=True, text=True, check=True).stdout.splitlines()[-stdin.count("\n"):]
 
 
@@ -368,6 +400,21 @@ def main():
         bad = [(g, u) for g, u in zip(game, ours) if g != u]
         for g, u in bad[:5]: print(f"game: {g}\nours: {u}")
         print(f"{len(game) - len(bad)}/{len(game)} {sys.argv[1]} match game.exe")
+        sys.exit(1 if bad or len(game) != len(ours) else 0)
+    if sys.argv[1] == "igo":                         # igo CODES QUALITY ILVL FIRST-LAST [diff] [print]
+        o = Oracle(items=True)
+        codes, quality, ilvl = sys.argv[2].split(","), int(sys.argv[3]), int(sys.argv[4])
+        first, last = (int(v, 0) for v in sys.argv[5].split("-"))
+        diff = int(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6].isdigit() else 0
+        todo = [((s * 0x9E3779B1) & 0xFFFFFFFF, c, ilvl, quality, diff) for s in range(first, last + 1) for c in codes]
+        game = [o.igo(*j) for j in todo]
+        if sys.argv[-1] == "print":
+            print("\n".join(game))
+            return
+        ours = run_ours(["igo"], "".join("\t".join(map(str, j)) + "\n" for j in todo))
+        bad = [(g, u) for g, u in zip(game, ours) if g != u]
+        for g, u in bad[:5]: print(f"game: {g}\nours: {u}")
+        print(f"{len(game) - len(bad)}/{len(game)} igo items match game.exe")
         sys.exit(1 if bad or len(game) != len(ours) else 0)
     if sys.argv[1] == "items":
         o = Oracle(items=True)

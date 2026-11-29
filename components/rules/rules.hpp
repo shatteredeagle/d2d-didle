@@ -227,6 +227,8 @@ struct Tables {
     std::unordered_map<std::string, std::vector<PropFunc>> properties;
     std::unordered_map<std::string, int> skill_id;         // Skills.txt skill name -> Id
     int rare_prefixes = 0, rare_suffixes = 0;              // RarePrefix / RareSuffix rows
+    struct RareName { std::vector<std::string> itypes, etypes; };   // itype1..7 (+0x10), etype1..4 (+0x1e)
+    std::vector<RareName> rare_prefix_names, rare_suffix_names;
     std::vector<std::string> gamble;                       // gamble.txt codes
     std::array<GambleRates, 3> gamble_rates{};
     std::vector<Hireling> hirelings;                       // hireling.txt rows
@@ -1435,92 +1437,192 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
             item.durability = std::min(item.durability * times, 255);
             item.max_durability = std::min(item.max_durability * times, 255);
         }
-        quality = 6;
+        // FUN_00557450: the own seed back to where the pick started (FUN_00650e40,
+        // high 666); a unique goes on rare (FUN_005573f0), a set magic
+        // (FUN_00557380).
+        if (unit_seed) rng = Rng(start);
+        quality = quality == 7 || !unit_seed ? 6 : 4;
     }
-    const int magic_lvl = found != tables.item_base.end() ? found->second.magic_lvl : 0;
-    const int alvl = affix_level(item.ilvl, qlvl, magic_lvl);
+    const int magic_lvl = base ? base->magic_lvl : 0;
     std::vector<int> groups;
-    auto add = [&](bool prefix) {
-        const auto& list = prefix ? tables.prefixes : tables.suffixes;
-        const int affix_row = pick_affix(tables, list, type, alvl, quality == 6, groups, rng, magic_lvl != 0);
-        if (affix_row <= 0) return 0;
-        groups.push_back(list[std::size_t(affix_row)].group);
-        for (const auto& mod : list[std::size_t(affix_row)].mods) apply_mod(tables, mod, item.props, rng);
-        return affix_row;
+    static constexpr std::array<std::string_view, 7> kClass = { "ama", "sor", "nec", "pal", "bar", "dru", "ass" };
+    const int item_class = item_type ? int(std::ranges::find(kClass, std::string_view(item_type->cls)) - kClass.begin()) : 7;
+    const int pick_alvl = affix_level(item.ilvl, qlvl, magic_lvl);
+    // FUN_0065e620: an affix whose first mod sets the sockets (stat 0xc2)
+    // only on an item that can hold some (hasinv and a socket count).
+    const int by_ilvl = item_type ? item_type->max_sock[std::size_t(item.ilvl <= 25 ? 0 : item.ilvl <= 40 ? 1 : 2)] : 0;
+    const bool socketable = base && base->has_inv && std::min(base->gem_sockets, by_ilvl) > 0;
+    auto sockets_mod = [&](const Affix& affix) {
+        if (affix.mods.empty()) return false;
+        const auto property = tables.properties.find(lower_case(affix.mods.front().code));
+        return property != tables.properties.end() && !property->second.empty() && property->second.front().stat == 0xc2;
     };
-    if (quality == 6) {
-        item.quality = 6;
-        item.rare1 = tables.rare_prefixes > 0 ? 156 + rng(tables.rare_prefixes) : 0;
-        item.rare2 = tables.rare_suffixes > 0 ? 1 + rng(tables.rare_suffixes) : 0;
-        const int sockets = 3 + rng(4);
-        for (int k = 0; k < sockets; ++k) {
-            const bool prefix = k % 2 == 0;
-            item.affixes[std::size_t(k / 2 * 2 + (prefix ? 0 : 1))] = add(prefix);
+    auto apply_affix = [&](const Affix& affix) {
+        const ModItem target{ &item, base, kind, item_type && item_type->throwable, false };
+        for (const auto& mod : affix.mods) apply_mod(tables, mod, item.props, rng, base ? &target : nullptr);   // FUN_0065fec0 kind 0
+    };
+    // FUN_005c1560 (expansion item) on the own seed: a coin (one step: even
+    // and not `must`, none); the affix level (as the class affix'); the rows
+    // spawnable, in the level window, rare-capable on a rare or crafted
+    // item, of the type, the item's class or none, frequency > 0, no group
+    // the item has (FUN_005c1500); weight frequency (x level with
+    // MagicLvl); rand(total + 1), the last when it runs past; its mods at
+    // once with `apply`.
+    auto pick = [&](const std::vector<Affix>& list, bool must, bool apply) {
+        const auto coin = rng.next();
+        if (!(coin & 1) && !must) return 0;
+        const bool rare_item = item.quality == 6 || item.quality == 8 || item.quality == 9;
+        std::vector<std::pair<int, int>> fits;
+        int total = 0;
+        for (std::size_t row = 0; row < list.size(); ++row) {
+            const auto& affix = list[row];
+            if (!affix.spawnable || affix.frequency <= 0 || affix.level > pick_alvl || (affix.max_level > 0 && affix.max_level < pick_alvl)) continue;
+            if (rare_item && !affix.rare) continue;
+            if (affix.class_specific >= 0 && item_class != 7 && affix.class_specific != item_class) continue;
+            if (std::ranges::none_of(affix.itypes, [&](const auto& wanted_type) { return type_is(tables, type, wanted_type); })) continue;
+            if (std::ranges::any_of(affix.etypes, [&](const auto& excluded_type) { return type_is(tables, type, excluded_type); })) continue;
+            if (std::ranges::find(groups, affix.group) != groups.end()) continue;
+            if (!socketable && sockets_mod(affix)) continue;
+            const int weight = magic_lvl ? affix.frequency * affix.level : affix.frequency;
+            fits.push_back({ int(row), weight });
+            total += weight;
         }
-        return item;
+        if (fits.empty()) return 0;
+        int roll = rng(total + 1), chosen = fits.back().first;
+        for (const auto& [fit_row, weight] : fits) if ((roll -= weight) < 0) { chosen = fit_row; break; }
+        groups.push_back(list[std::size_t(chosen)].group);
+        if (apply) apply_affix(list[std::size_t(chosen)]);
+        return chosen;
+    };
+    // A rare name (FUN_005c1ab0): the RarePrefix / RareSuffix rows whose
+    // itypes take the item and no etype does (FUN_0065e710), rand(count)
+    // on the own seed (no draw when none); 0 = none. Ids as the save keeps
+    // them: suffixes 1.., prefixes after them.
+    auto rare_name = [&](bool prefix) {
+        const auto& rows = prefix ? tables.rare_prefix_names : tables.rare_suffix_names;
+        const int offset = prefix ? std::max(int(tables.rare_suffix_names.size()), tables.rare_suffixes) : 0;
+        std::vector<int> fits;
+        if (rows.empty())                                  // a table with counts only (tests): every row fits
+            for (int k = 0; k < (prefix ? tables.rare_prefixes : tables.rare_suffixes); ++k) fits.push_back(k);
+        for (std::size_t k = 0; k < rows.size() && fits.size() < 0x1ff; ++k) {
+            if (std::ranges::any_of(rows[k].etypes, [&](const auto& excluded_type) { return type_is(tables, type, excluded_type); })) continue;
+            if (std::ranges::any_of(rows[k].itypes, [&](const auto& wanted_type) { return type_is(tables, type, wanted_type); })) fits.push_back(int(k));
+        }
+        if (fits.empty()) return 0;
+        return fits[std::size_t(rng(int(fits.size())))] + offset + 1;
+    };
+    // Rare (FUN_005c21a0 -> FUN_005c1bf0, an expansion item): the two names
+    // (none: no rare); the affix count, a jewel 3 + rand(2), else
+    // {3,4,4,5,5,5,6,6}[one step & 7]; each pick a suffix on an odd coin
+    // (one step), a prefix on an even one, the other side once one is
+    // full (3) or found nothing; a failed pick closes its side and doesn't
+    // count. FUN_005c1560 per pick (forced on, mods held back). None at
+    // all: no rare. Then the mods slot by slot (prefix 1, suffix 1, prefix
+    // 2, ...) and the staff mods (FUN_005c1260).
+    auto rare = [&] {
+        item.quality = 6;
+        item.rare1 = rare_name(true);
+        item.rare2 = rare_name(false);
+        if (!item.rare1 || !item.rare2) return false;
+        static constexpr std::array kCount{ 3, 4, 4, 5, 5, 5, 6, 6 };   // 0x6e3014
+        const int count = type == "jewl" ? 3 + rng(2) : kCount[rng.next() & 7];
+        int prefixes = 0, suffixes = 0;
+        bool prefix_done = false, suffix_done = false;
+        for (int k = 0; k < count; ++k) {
+            bool suffix = false;
+            if (prefix_done) {
+                if (suffix_done) break;
+                suffix = true;
+            } else if (!suffix_done) {
+                suffix = (rng.next() & 1) != 0;
+            }
+            int& done = suffix ? suffixes : prefixes;
+            const int row = pick(suffix ? tables.suffixes : tables.prefixes, true, false);
+            if (row > 0) {
+                item.affixes[std::size_t(done * 2 + (suffix ? 1 : 0))] = row;
+                if (++done == 3) (suffix ? suffix_done : prefix_done) = true;
+            } else {
+                (suffix ? suffix_done : prefix_done) = true;
+                --k;
+            }
+        }
+        if (!prefixes && !suffixes) return false;
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (const int row = item.affixes[2 * k]) apply_affix(tables.prefixes[std::size_t(row)]);
+            if (const int row = item.affixes[2 * k + 1]) apply_affix(tables.suffixes[std::size_t(row)]);
+        }
+        staff_mods();
+        return true;
+    };
+    // FUN_00557250 then FUN_00557380 / FUN_00557320: the affixes and names
+    // cleared, the own seed back to where the quality's roll started.
+    auto clear = [&] {
+        item.affixes = {};
+        item.rare1 = item.rare2 = 0;
+        item.prefix = item.suffix = 0;
+        groups.clear();
+        rng = Rng(start);
+    };
+    if (quality == 6 && unit_seed && base) {
+        if (rare()) return finish();
+        clear();                                           // FUN_00557380: magic from the start
+        quality = 4;
     }
     if (quality == 4 && unit_seed && base) {
         // Magic (FUN_00557450 case 4 -> FUN_005565e0): a prefix, then a
         // suffix (one at least: the suffix is forced when no prefix came),
-        // each FUN_005c1560 on the own seed: a coin (one step: even and not
-        // forced, none); the affix level (as the class affix'); the rows
-        // spawnable, in the level window, of the type, the item's class or
-        // none, frequency > 0, not rare-only on a non-rare, no group the
-        // item has (FUN_005c1500); weight frequency (x level with MagicLvl);
-        // rand(total + 1), the last when it runs past; its mods at once.
-        // Then the staff mods (FUN_005c1260) and the tail.
+        // each FUN_005c1560 with its mods at once. Then the staff mods
+        // (FUN_005c1260) and the tail.
         item.quality = 4;
-        static constexpr std::array<std::string_view, 7> kClass = { "ama", "sor", "nec", "pal", "bar", "dru", "ass" };
-        const int item_class = item_type ? int(std::ranges::find(kClass, std::string_view(item_type->cls)) - kClass.begin()) : 7;
-        const int magic_alvl = affix_level(item.ilvl, qlvl, base->magic_lvl);
-        // FUN_0065e620: an affix whose first mod sets the sockets (stat 0xc2)
-        // only on an item that can hold some (hasinv and a socket count).
-        const int by_ilvl = item_type ? item_type->max_sock[std::size_t(item.ilvl <= 25 ? 0 : item.ilvl <= 40 ? 1 : 2)] : 0;
-        const bool socketable = base->has_inv && std::min(base->gem_sockets, by_ilvl) > 0;
-        auto sockets_mod = [&](const Affix& affix) {
-            if (affix.mods.empty()) return false;
-            const auto property = tables.properties.find(lower_case(affix.mods.front().code));
-            return property != tables.properties.end() && !property->second.empty() && property->second.front().stat == 0xc2;
-        };
-        auto magic_affix = [&](const std::vector<Affix>& list, bool must) {
-            const auto coin = rng.next();
-            if (!(coin & 1) && !must) return 0;
-            std::vector<std::pair<int, int>> fits;
-            int total = 0;
-            for (std::size_t row = 0; row < list.size(); ++row) {
-                const auto& affix = list[row];
-                if (!affix.spawnable || affix.frequency <= 0 || affix.level > magic_alvl || (affix.max_level > 0 && affix.max_level < magic_alvl)) continue;
-                if (affix.class_specific >= 0 && item_class != 7 && affix.class_specific != item_class) continue;
-                if (std::ranges::none_of(affix.itypes, [&](const auto& wanted_type) { return type_is(tables, type, wanted_type); })) continue;
-                if (std::ranges::any_of(affix.etypes, [&](const auto& excluded_type) { return type_is(tables, type, excluded_type); })) continue;
-                if (std::ranges::find(groups, affix.group) != groups.end()) continue;
-                if (!socketable && sockets_mod(affix)) continue;
-                const int weight = base->magic_lvl ? affix.frequency * affix.level : affix.frequency;
-                fits.push_back({ int(row), weight });
-                total += weight;
-            }
-            if (fits.empty()) return 0;
-            int roll = rng(total + 1), chosen = fits.back().first;
-            for (const auto& [fit_row, weight] : fits) if ((roll -= weight) < 0) { chosen = fit_row; break; }
-            groups.push_back(list[std::size_t(chosen)].group);
-            const ModItem target{ &item, base, kind, item_type && item_type->throwable, false };
-            for (const auto& mod : list[std::size_t(chosen)].mods) apply_mod(tables, mod, item.props, rng, &target);
-            return chosen;
-        };
-        item.prefix = magic_affix(tables.prefixes, false);
-        item.suffix = magic_affix(tables.suffixes, item.prefix == 0);
+        item.prefix = pick(tables.prefixes, false, true);
+        item.suffix = pick(tables.suffixes, item.prefix == 0, true);
         // Neither (FUN_00557320): the affixes cleared, the own seed back to
         // its start, remade superior (and normal when that doesn't take).
         if (!item.prefix && !item.suffix) { rng = Rng(start); return plain(3); }
         staff_mods();
         return finish();
     }
+    // No unit seed (stores' gambles and imbues): the rare roll above, else
+    // magic of a coin's shape.
+    if (quality == 6 && rare()) return item;
+    if (quality == 6) clear();
     item.quality = 4;
-    const int shape = rng(4);                              // 0 prefix, 1 suffix, 2-3 both (no unit seed: stores' gambles and imbues)
+    const int alvl = pick_alvl;
+    auto add = [&](bool prefix) {
+        const auto& list = prefix ? tables.prefixes : tables.suffixes;
+        const int affix_row = pick_affix(tables, list, type, alvl, false, groups, rng, magic_lvl != 0);
+        if (affix_row <= 0) return 0;
+        groups.push_back(list[std::size_t(affix_row)].group);
+        for (const auto& mod : list[std::size_t(affix_row)].mods) apply_mod(tables, mod, item.props, rng);
+        return affix_row;
+    };
+    const int shape = rng(4);                              // 0 prefix, 1 suffix, 2-3 both
     if (shape != 1) item.prefix = add(true);
     if (shape != 0) item.suffix = add(false);
     if (!item.prefix && !item.suffix) return generate_item(tables, code, ilvl, 3, rng, unit_seed, found_uniques, bovine, difficulty);
     return item;                                           // ponytail: without a unit seed magic isn't game.exe's
+}
+
+// An item's three prefix and three suffix ids as game.exe keeps them (item
+// data +0x38 / +0x3e, FUN_00627ec0 / FUN_00627f80): an index into its one
+// affix list (FUN_00633ed0: MagicSuffix, then MagicPrefix, then AutoMagic),
+// 0 for none: a suffix's is our row, a prefix's our row + suffix rows - 1
+// (checked against drops.py igo). Magic fills slot 0, rare and crafted the
+// slots in turn.
+inline std::pair<std::array<int, 3>, std::array<int, 3>> game_affix_ids(const Tables& tables, const d2d::d2s::Item& item) {
+    std::array<int, 3> pre{}, suf{};
+    auto suffix_id = [&](int row) { return row > 0 ? row : 0; };
+    auto prefix_id = [&](int row) { return row > 0 ? int(tables.suffixes.size()) + row - 1 : 0; };
+    if (item.quality == 4) {
+        pre[0] = prefix_id(item.prefix);
+        suf[0] = suffix_id(item.suffix);
+    } else if (item.quality == 6 || item.quality == 8) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            pre[k] = prefix_id(item.affixes[2 * k]);
+            suf[k] = suffix_id(item.affixes[2 * k + 1]);
+        }
+    }
+    return { pre, suf };
 }
 
 // Whether Charsi's imbue takes `item` (FUN_0062c590): Items bitfield1

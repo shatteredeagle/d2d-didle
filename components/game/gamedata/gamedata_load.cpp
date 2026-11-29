@@ -1406,6 +1406,23 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         }
         game_data.rules.rare_prefixes = int(keys("RarePrefix", "name", false).size());
         game_data.rules.rare_suffixes = int(keys("RareSuffix", "name", false).size());
+        for (const auto& [target, file_name] : { std::pair{ &game_data.rules.rare_prefix_names, "RarePrefix" }, { &game_data.rules.rare_suffix_names, "RareSuffix" } })
+            if (auto bytes = mpqs.try_read(std::string(R"(data\global\excel\)") + file_name + ".txt")) {
+                const d2d::txt::Table table(*bytes, false);
+                for (std::size_t row = 0; row < table.size(); ++row) {
+                    d2d::rules::Tables::RareName name;
+                    auto type_code = [](std::string_view text) {
+                        text = text.substr(0, 4);
+                        while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+                        return std::string(text);
+                    };
+                    for (int i = 1; i <= 7; ++i)
+                        if (auto code = type_code(table.get(row, "itype" + std::to_string(i))); !code.empty()) name.itypes.push_back(std::move(code));
+                    for (int i = 1; i <= 4; ++i)
+                        if (auto code = type_code(table.get(row, "etype" + std::to_string(i))); !code.empty()) name.etypes.push_back(std::move(code));
+                    target->push_back(std::move(name));
+                }
+            }
         game_data.rules.gamble = keys("gamble", "code", false);
         if (const auto hireling_table = txt("hireling"); hireling_table.size() > 0)
             for (std::size_t row = 0; row < hireling_table.size(); ++row) {
