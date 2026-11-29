@@ -297,7 +297,8 @@ inline std::string cube_type_item(const Tables& tables, const std::string& type,
 // The portals (kinds 1..3) are World::transmute's (rules::CainQuest::cow_portal_opens).
 // ponytail (cube.md "Gaps"): forced pre= /
 // suf=, crafted (made rare, then called crafted), mod's new base stats
-// and the transmute's sound aren't game.exe's yet.
+// and the transmute's sound aren't game.exe's yet; a copied input's own
+// seed taken from its fingerprint is S (not traced in game.exe).
 struct CubeMade { std::vector<d2d::d2s::Item> items; bool made = false; };
 inline CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMatch& match, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
                           bool expansion, int difficulty, Rng& game_seed, std::vector<bool>* found_uniques) {
@@ -348,12 +349,21 @@ inline CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const 
                 for (auto gem : item.socketed_items) { gem.location = d2d::d2s::item_location::kStored; out.items.push_back(std::move(gem)); }
             item.socketed_items.clear();
         }
+        // The mods land on the item (FUN_00660240 with the item: sock opens
+        // sockets, ac% lifts an armor's defence) and roll on its own seed: a
+        // new item's carries on from its making; a copied input's (useitem,
+        // mod) is its fingerprint, as a loaded item's (S: D2MOO's load path).
+        if (source && (output.kind == kUseItem || (output.flags & kMod))) own = Rng{ item.uid };
+        const auto base = tables.item_base.find(item.code);
+        const auto* info = info_of(tables, item);
+        const auto type_found = info ? tables.types.find(info->type) : tables.types.end();
+        const ModItem target{ &item, base != tables.item_base.end() ? &base->second : nullptr, info ? info->kind : 0,
+                              type_found != tables.types.end() && type_found->second.throwable, false };
         for (const auto& [mod, chance] : output.mods) {
             if (mod.code.empty()) continue;
             if (chance > 0 && chance < 100 && int(own(100)) > chance) continue;
-            apply_mod(tables, mod, item.props, own);
+            apply_mod(tables, mod, item.props, own, target.base ? &target : nullptr);
         }
-        const auto base = tables.item_base.find(item.code);
         const bool stackable = base != tables.item_base.end() && base->second.stackable;
         if (output.flags & kRepair) {
             if (stackable && output.qty) item.quantity = std::min(output.qty, base->second.max_stack);
