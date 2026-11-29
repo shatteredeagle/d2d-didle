@@ -119,7 +119,11 @@ Each output:
    seed (`FUN_0065e9e0` → `FUN_00627d90`). A new item's streams carry on
    from its making; a copy's unit seed restarts from the fingerprint and
    its own seed is the fresh one `FUN_00555230` drew off the game seed (V
-   read, 2026-11-28).
+   read, 2026-11-28). After each mod `FUN_00660240` calls `FUN_0065e4d0` when
+   the item is ethereal: its x1.5 again (defence; a weapon's base damage
+   stats 0x15..0x18, 0x9f, 0xa0), so an ethereal armor socketed here gains
+   another half of its defence per mod (V read; V run, `drops.py cube` on
+   rows 123..126).
 5. `rep`: a stack refilled to min(qty, its max); durability to its max
    (stat 0x48), or the broken flag cleared (`FUN_0055f900`). `rch`: charges
    (`FUN_0055fe80`).
