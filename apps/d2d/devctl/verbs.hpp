@@ -418,6 +418,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         if (DebugVerbs::vault_verbs()) list += ",ground.full,ground.take,item.full,item.create,item.vault,item.decode,item.price,vault.stats";
         if (DebugVerbs::item_verbs() || DebugVerbs::vault_verbs()) list += ",item.equipdirect,item.unequipdirect,item.wearset";
         if (DebugVerbs::vault_pay()) list += ",vault.paygold,vault.creditgold";
+        list += ",cube.make";   // the read-only dry transmute (devctl/cube_verbs.hpp): no flag, it changes nothing
         return "caps=" + list + "\nok\n";
     });
     // item equip <id> [slot] | unequip <id> | move <id> <inv|cube|stash> <col> <row> | identify <id> [tool-id] | drop <id>

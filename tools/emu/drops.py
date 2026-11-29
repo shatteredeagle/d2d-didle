@@ -401,8 +401,12 @@ class Cube:
         return e.read(r + 0x4c + 8, 1)[0], e.r16(r + 0x4c)
 
     def make(self, seed, row, clvl, code, ilvl, src_seed):
+        """`code` IN>TIER (e.g. cap>xap): the input's class and the class the match array names for the outputs, as
+        cube_match gives a useitem,mod,exc / eli row its tier's base; plain IN for both."""
         o, e = self.o, self.o.e
+        code, _, tier = code.partition(">")
         cls = o.codes.index(code)
+        out_cls = o.codes.index(tier) if tier else cls
         kind, flags = self.row_kind(row)
         src = 0
         if kind == 0xfe or flags & 1:                  # useitem / mod: the input, a normal item without sockets
@@ -423,10 +427,10 @@ class Cube:
         e.mu.mem_write(o.game + 0x1b24, b"\0" * 0x100)
         e.mu.mem_write(self.player, b"\0" * 0x200)
         for k in range(3):
-            e.w32(self.match + 12 * k, src); e.w32(self.match + 12 * k + 4, cls); e.w32(self.match + 12 * k + 8, ilvl)
+            e.w32(self.match + 12 * k, src); e.w32(self.match + 12 * k + 4, out_cls); e.w32(self.match + 12 * k + 8, ilvl)
         self.clvl, self.made = clvl, []
         made = e.call(0x565ab0, e.call(0x66a1b0, row), self.match, 0, ecx=o.game, edx=self.player)
-        head = f"{seed:08x} r{row} c{clvl} {code} i{ilvl} s{src_seed:08x}:"
+        head = f"{seed:08x} r{row} c{clvl} {code}{'>' + tier if tier else ''} i{ilvl} s{src_seed:08x}:"
         if not made: return f"{head} none -> {e.r32(o.game + 0xd0):08x}"
         data, st = e.r32(made + 0x14), o.stats
         props = ",".join(f"{s}:{p}={((v & 0xffffffff ^ 0x80000000) - 0x80000000) >> o.shift.get(s, 0)}" for (s, p), v in sorted(o.mods.items()) if v)
@@ -540,7 +544,7 @@ def main():
         for g, u in bad[:5]: print(f"game: {g}\nours: {u}")
         print(f"{len(game) - len(bad)}/{len(game)} igo items match game.exe")
         sys.exit(1 if bad or len(game) != len(ours) else 0)
-    if sys.argv[1] == "cube":                        # cube ROWS CLVL CODES ILVL FIRST-LAST [print]
+    if sys.argv[1] == "cube":                        # cube ROWS CLVL CODES ILVL FIRST-LAST [print]; a code IN>TIER: a base upgrade
         o = Oracle(items=True)
         c = Cube(o)
         rows, clvl, codes, ilvl = [int(r) for r in sys.argv[2].split(",")], int(sys.argv[3]), sys.argv[4].split(","), int(sys.argv[5])

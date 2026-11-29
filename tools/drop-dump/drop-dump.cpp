@@ -113,6 +113,8 @@ int main(int argc, char** argv) try {
             std::istringstream fields(line);
             std::string seed, row, clvl, code, ilvl, src;
             for (auto* field : { &seed, &row, &clvl, &code, &ilvl, &src }) std::getline(fields, *field, '\t');
+            std::string tier;                              // IN>TIER: the tier base cube_match gives a useitem,mod,exc / eli row
+            if (const auto arrow = code.find('>'); arrow != std::string::npos) { tier = code.substr(arrow + 1); code.resize(arrow); }
             const auto& recipe = data->cube_recipes.at(std::size_t(std::stoi(row)));
             const auto& first = recipe.outputs[0];
             const bool copies = first.kind == cube_out::kUseItem || (first.flags & cube_out::kMod);
@@ -136,10 +138,12 @@ int main(int argc, char** argv) try {
                 match.ilvl[k] = input.ilvl;
                 if (copies || first.kind == cube_out::kUseType) match.source[k] = 0;
                 if (first.kind == cube_out::kUseType) match.base[k] = code;
+                if (copies && !tier.empty()) match.base[k] = tier;
             }
             Rng game{ std::uint32_t(std::stoul(seed)) };
             const auto made = cube_make(rules, recipe, match, items, std::stoi(clvl), true, 0, game, &found);
-            std::printf("%08x r%s c%s %s i%s s%08x:", unsigned(std::stoul(seed)), row.c_str(), clvl.c_str(), code.c_str(), ilvl.c_str(), unsigned(std::stoul(src)));
+            std::printf("%08x r%s c%s %s%s i%s s%08x:", unsigned(std::stoul(seed)), row.c_str(), clvl.c_str(), code.c_str(), tier.empty() ? "" : (">" + tier).c_str(),
+                        ilvl.c_str(), unsigned(std::stoul(src)));
             if (!made.made || made.items.empty()) { std::printf(" none -> %08x\n", game.low); continue; }
             const auto& item = made.items[0];
             std::map<std::pair<int, int>, int> props;
