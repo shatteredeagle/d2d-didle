@@ -231,11 +231,11 @@ the armor block / speed writes against the draws (they do not draw).
 
 ## Gaps
 
-d2d makes the items through `generate_item` (its rare roll is game.exe's
-on branch itemgen-rare), so: crafted (`crf`) is made rare and then called
-crafted; forced `pre=` / `suf=` and the creation flags (never ethereal
-without `eth`, no sockets with `sock=N`) aren't passed; `mod`'s new block
-and speed aren't kept; op 28's
+d2d makes the items through `generate_item` with game.exe's rare and
+crafted rolls, the forced `pre=` / `suf=` and the creation flags
+(drops.md "Crafted, forced rows, creation flags"; `drops.py cube` equal
+on the socket, forced and crafted rows); `mod`'s new block and speed
+aren't kept; op 28's
 difficulty stat isn't checked; the auto placement is d2d's first fit. A
 valid recipes play `cursor_convert_ready`, then a successful transmute plays
 `cursor_convert_item`. Checked live (devctl, 2026-10-11): the Horadric Staff (bit 11) and

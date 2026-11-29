@@ -289,6 +289,51 @@ unique / set durability x3 / x2 asks FUN_00629930 (not nodurability, a
 durability, not indestructible). `drops.py items` now runs FUN_00557450
 for every quality above magic: 9994 / 9995 (the elixir).
 
+## Crafted, forced rows, creation flags (2026-11-28)
+
+Read with capstone (V read), proved by `drops.py cube` (below).
+
+- **Crafted** (FUN_00557450 case 8 clears the names, keeps the own seed's
+  low, FUN_005c21d0; fails to normal, FUN_005572a0): two rare names as a
+  rare's (either 0 fails); the floor 1, 2 above ilvl 30 (args +0xc), 3
+  above 50, 4 above 70; the count one step's low % 5, raised to the floor.
+  Each pick: one step (every pick), a suffix when the prefixes are full,
+  a prefix when the suffixes are, else odd a suffix; FUN_005c1560 (item,
+  1, 1, 0, prefix?, the slot's forced row +0x68 / +0x74, 0). A row equal
+  to, or of the group of, a filled slot of its side is redrawn, up to 251
+  times, then the slot is set 0 and not counted; a 0 pick takes its slot.
+  No "no affix fails" check. Then the mods slot by slot and the staff
+  mods. The tail (ethereal, the class affix) runs.
+- **FUN_005c1500** (the groups a pick avoids): each side's slots up to the
+  first empty one.
+- **Forced rows** in FUN_005c1560: a row whose index + 1 is the forced
+  value skips the level window and is returned at once (no draw, the
+  coin still steps) when it passes the other filters; one that fails is
+  passed over. Magic (FUN_005565e0): prefix forced > 0 makes the pick a
+  must, < 0 skips it; no prefix forces the suffix; a prefix and suffix
+  forced < 0 skip the suffix. Rare: the slot's forced row per side, the
+  slot moving on only with a pick.
+- **Creation flags** (args +0x80): 2 never ethereal (FUN_00556ca0 returns
+  before its draw), 4 ethereal for sure (the rand(100) still drawn); 8 no
+  sockets (FUN_00556b60 draws, then returns), 0x10 sockets for sure (the
+  roll taken as 0).
+- **The cube's args** (FUN_00565ab0 0x565fee..0x5660c0, 0x84 bytes
+  zeroed): +0 the player, +8 the game, +0xc the level, +0x14 the class,
+  +0x18 4, +0x28 1, +0x2a the game's version, +0x30 the quality, +0x40
+  the named row + 1, +0x68 / +0x74 the three pre= / suf=, +0x80 `sock`
+  without a count 0x10 else 8 (so no drop sockets on any cube output
+  without `sock`), `eth` 4 else 2 (never ethereal).
+
+d2d: `generate_item(..., const ItemRequest*)` (forced rows, flags),
+quality 8; `cube_make` fills the request. `drops.py cube ROWS CLVL CODES
+ILVL FIRST-LAST` runs FUN_00565ab0 on game.exe's compiled row against
+`drop-dump cube` (rules::cube_make), the item's ids, sockets, defence,
+durability, mods and the own, unit and game seed lows after. Hooked
+there: the item unit (FUN_00555230, its seeds as FUN_00552df0 /
+FUN_00552e90 draw them), the copy (FUN_0055a2a0, cube.md "Base
+upgrade"), the inventory and the event. useitem rows copy an input made
+first as a normal item without sockets.
+
 ## Chests — FUN_00585b90
 
 The act's chest class by tier (area level against the act's two marker
@@ -384,8 +429,7 @@ non-door; a door 0x806 if BlocksVis, else 0x808 with BlockMissile, else
 
 ## Not ours yet
 
-- Unique / set item entries (flags 1 / 2; ROP only in 1.14d) and forced
-  picks (struct +0x40).
+- Unique / set item entries (flags 1 / 2; ROP only in 1.14d).
 - `Loot::drop_at` reads the live walk grid (& 0x01) and the items lying
   there, not the rooms' full flags: units (0x1000 / 0x2000) don't block,
   and its walk stays on one level.
