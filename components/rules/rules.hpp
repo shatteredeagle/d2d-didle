@@ -1446,7 +1446,7 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
             item.quality = 7;
             return finish();
         }
-        if (item.max_durability > 0) {
+        if (unit_seed ? has_durability() : item.max_durability > 0) {   // FUN_00629930: not nodurability, a durability, not indestructible
             const int times = quality == 7 ? 3 : 2;
             item.durability = std::min(item.durability * times, 255);
             item.max_durability = std::min(item.max_durability * times, 255);

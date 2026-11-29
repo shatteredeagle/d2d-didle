@@ -211,20 +211,15 @@ class Oracle:
                     f" dur {st.get(0x48, 0)}/{st.get(0x49, 0)} def {st.get(0x1f, 0)} | q{e.r32(data)} sub {e.s32(data + 0x28)}"
                     f" flags {e.r32(data + 0x18) & 0x400800:x} sock {st.get(0xc2, 0)} pic {e.read(data + 0x49, 1)[0]}"
                     f" auto {max(e.r16(data + 0x36) - self.auto0, 0)} [{props}] -> {e.r32(gs):08x} {e.r32(item + 0x20):08x} {e.r32(data + 4):08x}")
-        e.call(0x557ab0, args, 0, ecx=self.game, edx=args + 0xfc)
         pick, made = -1, ""
+        e.w32(args + 0x30, quality)                    # FUN_00557450 itself: rare, or the pick and its fallback (unique: rare, set: magic, ...)
+        e.call(0x557ab0, args, 1, ecx=self.game, edx=args + 0xfc)
         if quality in (5, 7):
-            e.call(0x629df0, item, 0xFFFFFFFF)         # no unique / set yet (a quest unique without a row keeps it)
-            ok = e.call(0x5566b0, self.game, item, args) if quality == 7 else e.call(0x5c2940, ecx=item, edx=args)
-            if ok & 0xFF:
+            if e.r32(data) == quality:
                 pick = struct.unpack("<i", struct.pack("<I", e.call(0x629da0, item)))[0]
-                e.w32(data, quality)
-                e.call(0x556ca0, regs={"ebx": args, "esi": item})   # FUN_00557450's tail: ethereal (not a set)
                 props = ",".join(f"{s}:{p}={((v & 0xffffffff ^ 0x80000000) - 0x80000000) >> self.shift.get(s, 0)}" for (s, p), v in sorted(self.mods.items()) if v)
                 sets = "".join(f" {i}[" + ",".join(f"{s}:{p}={((v & 0xffffffff ^ 0x80000000) - 0x80000000) >> self.shift.get(s, 0)}" for (s, p), v in sorted(self.sets[i].items()) if v) + "]" for i in sorted(self.sets))
                 made = f" flags {e.r32(data + 0x18) & 0x400000:x} [{props}]{sets} {e.r32(data + 4):08x}"
-            elif self.stats.get(0x49, 0):
-                for s in (0x48, 0x49): self.stats[s] = min(self.stats[s] * (3 if quality == 7 else 2), 255)
         st = self.stats
         return (f"{seed:08x} {code} i{ilvl} q{quality}{' cow' if bovine else ''}: seeds {unit_seed:08x} {own_seed:08x} gold {st.get(0xe, 0)}"
                 f" qty {st.get(0x46, 0)} dur {st.get(0x48, 0)}/{st.get(0x49, 0)} def {st.get(0x1f, 0)} pick {pick}{made} -> {e.r32(gs):08x}")
