@@ -1194,8 +1194,23 @@ inline int pick_affix(const Tables& tables, const std::vector<Affix>& list, cons
     return ok.back().first;
 }
 
+// What the maker asks of a new item besides its base, level and quality
+// (FUN_00558d90's args): forced prefix / suffix rows per slot (+0x68 /
+// +0x74, a row of its list counted from 1; 0 none; magic: below 0 none at
+// all) and the creation flags (+0x80): 2 never ethereal, 4 always (the
+// 5% roll still draws), 8 no drop sockets (their roll still draws), 0x10
+// sockets for sure. The cube passes its output's pre= / suf= and 8 or 0x10
+// (sock without a count), 2 or 4 (eth); drops none.
+namespace item_flags {
+inline constexpr int kNeverEthereal = 2, kEthereal = 4, kNoSockets = 8, kSockets = 0x10;
+}
+struct ItemRequest {
+    std::array<int, 3> prefixes{}, suffixes{};
+    int flags = 0;
+};
+
 // A new item of `code` at level ilvl and quality (4 magic, 5 set, 6
-// rare, 7 unique; set/unique fall back to rare when none fits),
+// rare, 7 unique, 8 crafted; set/unique fall back to rare when none fits),
 // identified, with its defence and durability rolled.
 // A made drop (FUN_00558d90) passes its unit seed (+0x20): the base rolls
 // (FUN_00557ab0) come off it: arrows / bolts (ItemTypes Quiver) min +
@@ -1219,15 +1234,17 @@ inline int pick_affix(const Tables& tables, const std::vector<Affix>& list, cons
 // seed's first low % the most + 1, the most = gemsockets / MaxSock by
 // ilvl / 3, 4, 6 by difficulty) and the AutoMagic class affix (FUN_005c1560
 // off the base's auto prefix group).
-// ponytail: rare affix count 3..6 alternating prefix/suffix, magic 1/4
-// prefix, 1/4 suffix, 1/2 both; the classic (version < 100) rules and
-// forced picks (struct +0x40) aren't here; without a unit seed everything
-// comes off `rng` (stores, gambling, imbue) and none of the above is
-// rolled; base damage isn't kept on the item, so low's 75%, ethereal's 3/2
-// and dmg%'s +1 max damage on a weak weapon only reach its props.
+// `request`: the maker's forced affixes and creation flags (ItemRequest);
+// none: a drop's (no forced rows, no flags).
+// ponytail: the classic (version < 100) rules aren't here; without a unit
+// seed everything comes off `rng` (stores, gambling, imbue), magic is a
+// coin's shape and none of the above is rolled; base damage isn't kept on
+// the item, so low's 75%, ethereal's 3/2 and dmg%'s +1 max damage on a
+// weak weapon only reach its props.
 inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                                     Rng* unit_seed = nullptr, std::vector<bool>* found_uniques = nullptr, bool bovine = false,
-                                    int difficulty = 0) {
+                                    int difficulty = 0, const ItemRequest* request = nullptr) {
+    const int flags = request ? request->flags : 0;
     d2d::d2s::Item item;
     item.code = code;
     item.identified = true;
@@ -1295,7 +1312,10 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
     // FUN_00557450's tail on every quality: ethereal, sockets, the class affix.
     auto finish = [&] {
         if (!unit_seed || !base) return std::move(item);
-        if ((kind == 1 || kind == 2) && item.quality != 1 && item.quality != 5 && !base->quest && has_durability() && rng(100) < 5) {
+        // FUN_00556ca0: never ethereal (flag 2) draws nothing; always (4)
+        // still draws the 5% roll.
+        if (!(flags & item_flags::kNeverEthereal) && (kind == 1 || kind == 2) && item.quality != 1 && item.quality != 5 && !base->quest && has_durability()
+            && (rng(100) < 5 || (flags & item_flags::kEthereal))) {
             item.ethereal = true;                          // FUN_0065e4d0
             if (kind == 1) item.defense = item.defense * 3 / 2;
             if (has_durability()) { item.max_durability = item.max_durability / 2 + 1; item.durability = max_durability(); }
@@ -1304,7 +1324,12 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
             const int by_ilvl = item_type->max_sock[std::size_t(item.ilvl <= 25 ? 0 : item.ilvl <= 40 ? 1 : 2)];
             const int most = std::min(base->gem_sockets, by_ilvl);                         // FUN_0062bc20
             const int capped = std::min(most, std::array{ 3, 4, 6 }[std::size_t(std::clamp(difficulty, 0, 2))]);
-            if (capped > 0 && rng(100) < 33) {
+            // FUN_00556b60: the roll draws; no sockets (flag 8) then stops,
+            // sockets for sure (0x10) takes it as 0.
+            int roll = capped > 0 ? rng(100) : 100;
+            if (flags & item_flags::kNoSockets) roll = 100;
+            else if (capped > 0 && (flags & item_flags::kSockets)) roll = 0;
+            if (roll < 33) {
                 item.socketed = true;                      // FUN_0062bcb0: at most the grid, 6
                 item.sockets = std::min({ int(start % std::uint32_t(capped)) + 1, info->width * info->height, 6 });
             }
@@ -1481,8 +1506,10 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
     // item, of the type, the item's class or none, frequency > 0, no group
     // the item has (FUN_005c1500); weight frequency (x level with
     // MagicLvl); rand(total + 1), the last when it runs past; its mods at
-    // once with `apply`.
-    auto pick = [&](const std::vector<Affix>& list, bool must, bool apply) {
+    // once with `apply`. A forced row (`forced`, counted from 1) skips the
+    // level window and is taken at once, with no draw, when it passes the
+    // rest; one that fails is passed over and the pick goes on as usual.
+    auto pick = [&](const std::vector<Affix>& list, bool must, bool apply, int forced = 0) {
         const auto coin = rng.next();
         if (!(coin & 1) && !must) return 0;
         const bool rare_item = item.quality == 6 || item.quality == 8 || item.quality == 9;
@@ -1490,13 +1517,20 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
         int total = 0;
         for (std::size_t row = 0; row < list.size(); ++row) {
             const auto& affix = list[row];
-            if (!affix.spawnable || affix.frequency <= 0 || affix.level > pick_alvl || (affix.max_level > 0 && affix.max_level < pick_alvl)) continue;
+            const bool is_forced = forced > 0 && int(row) == forced;
+            if (!affix.spawnable || affix.frequency <= 0) continue;
+            if (!is_forced && (affix.level > pick_alvl || (affix.max_level > 0 && affix.max_level < pick_alvl))) continue;
             if (rare_item && !affix.rare) continue;
             if (affix.class_specific >= 0 && item_class != 7 && affix.class_specific != item_class) continue;
             if (std::ranges::none_of(affix.itypes, [&](const auto& wanted_type) { return type_is(tables, type, wanted_type); })) continue;
             if (std::ranges::any_of(affix.etypes, [&](const auto& excluded_type) { return type_is(tables, type, excluded_type); })) continue;
             if (std::ranges::find(groups, affix.group) != groups.end()) continue;
             if (!socketable && sockets_mod(affix)) continue;
+            if (is_forced) {
+                groups.push_back(affix.group);
+                if (apply) apply_affix(affix);
+                return int(row);
+            }
             const int weight = magic_lvl ? affix.frequency * affix.level : affix.frequency;
             fits.push_back({ int(row), weight });
             total += weight;
@@ -1551,7 +1585,8 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
                 suffix = (rng.next() & 1) != 0;
             }
             int& done = suffix ? suffixes : prefixes;
-            const int row = pick(suffix ? tables.suffixes : tables.prefixes, true, false);
+            const int forced = request ? (suffix ? request->suffixes : request->prefixes)[std::size_t(done)] : 0;
+            const int row = pick(suffix ? tables.suffixes : tables.prefixes, true, false, forced);
             if (row > 0) {
                 item.affixes[std::size_t(done * 2 + (suffix ? 1 : 0))] = row;
                 if (++done == 3) (suffix ? suffix_done : prefix_done) = true;
@@ -1568,6 +1603,55 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
         staff_mods();
         return true;
     };
+    // Crafted (FUN_00557450 case 8 -> FUN_005c21d0, an expansion item): the
+    // two rare names (none: no crafted); the count rand(5) on one step,
+    // raised to 1 / 2 / 3 / 4 above ilvl 30 / 50 / 70; per pick a coin (one
+    // step, drawn every time): a suffix when the prefixes are full (3), a
+    // prefix when the suffixes are, else odd a suffix; FUN_005c1560 forced
+    // on (mods held back) with the slot's forced row. A pick that repeats a
+    // row or a group of its side's filled slots is redrawn, up to 251
+    // times, then the slot is left empty and the count spent; a pick that
+    // finds nothing (0) takes its slot too. The item's groups for the pick
+    // (FUN_005c1500) are each side's slots up to the first empty one. Then
+    // the mods slot by slot (prefix 1, suffix 1, ...) and the staff mods.
+    // ponytail: a 0 pick next to a filled slot dereferences no row in
+    // game.exe (never seen); here it just takes the slot.
+    auto crafted = [&] {
+        item.quality = 8;
+        item.rare1 = rare_name(true);
+        item.rare2 = rare_name(false);
+        if (!item.rare1 || !item.rare2) return false;
+        const int floor = item.ilvl > 70 ? 4 : item.ilvl > 50 ? 3 : item.ilvl > 30 ? 2 : 1;
+        const int count = std::max(int(rng.next() % 5u), floor);
+        std::array<int, 2> filled{};                       // prefixes, suffixes
+        for (int k = 0; k < count; ++k) {
+            const bool odd = (rng.next() & 1) != 0;
+            const bool suffix = filled[0] == 3 || (filled[1] != 3 && odd);
+            int& done = filled[suffix ? 1 : 0];
+            const auto& list = suffix ? tables.suffixes : tables.prefixes;
+            const int forced = request ? (suffix ? request->suffixes : request->prefixes)[std::size_t(done)] : 0;
+            for (int clashes = 0;; ++clashes) {
+                groups.clear();
+                for (const int side : { 0, 1 })
+                    for (std::size_t slot = 0; slot < 3 && item.affixes[2 * slot + std::size_t(side)]; ++slot)
+                        groups.push_back((side ? tables.suffixes : tables.prefixes)[std::size_t(item.affixes[2 * slot + std::size_t(side)])].group);
+                const int row = pick(list, true, false, forced);
+                bool clash = false;
+                for (std::size_t slot = 0; slot < 3 && row > 0; ++slot) {
+                    const int have = item.affixes[2 * slot + (suffix ? 1 : 0)];
+                    if (have > 0 && (have == row || list[std::size_t(have)].group == list[std::size_t(row)].group)) clash = true;
+                }
+                if (!clash) { item.affixes[std::size_t(done * 2 + (suffix ? 1 : 0))] = row; ++done; break; }
+                if (clashes > 250) { item.affixes[std::size_t(done * 2 + (suffix ? 1 : 0))] = 0; break; }
+            }
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (const int row = item.affixes[2 * k]) apply_affix(tables.prefixes[std::size_t(row)]);
+            if (const int row = item.affixes[2 * k + 1]) apply_affix(tables.suffixes[std::size_t(row)]);
+        }
+        staff_mods();
+        return true;
+    };
     // FUN_00557250 then FUN_00557380 / FUN_00557320: the affixes and names
     // cleared, the own seed back to where the quality's roll started.
     auto clear = [&] {
@@ -1577,6 +1661,11 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
         groups.clear();
         rng = Rng(start);
     };
+    if (quality == 8 && unit_seed && base) {
+        if (crafted()) return finish();
+        clear();                                           // FUN_005572a0: normal off the saved own seed
+        return plain(2);
+    }
     if (quality == 6 && unit_seed && base) {
         if (rare()) return finish();
         clear();                                           // FUN_00557380: magic from the start
@@ -1587,9 +1676,12 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
         // suffix (one at least: the suffix is forced when no prefix came),
         // each FUN_005c1560 with its mods at once. Then the staff mods
         // (FUN_005c1260) and the tail.
+        // A forced prefix or suffix makes its pick a must; below 0 skips
+        // that side (FUN_005565e0: no prefix forces the suffix).
         item.quality = 4;
-        item.prefix = pick(tables.prefixes, false, true);
-        item.suffix = pick(tables.suffixes, item.prefix == 0, true);
+        const int forced_prefix = request ? request->prefixes[0] : 0, forced_suffix = request ? request->suffixes[0] : 0;
+        if (forced_prefix >= 0) item.prefix = pick(tables.prefixes, forced_prefix > 0, true, forced_prefix);
+        if (!item.prefix || forced_suffix >= 0) item.suffix = pick(tables.suffixes, !item.prefix || forced_suffix > 0, true, forced_suffix);
         // Neither (FUN_00557320): the affixes cleared, the own seed back to
         // its start, remade superior (and normal when that doesn't take).
         if (!item.prefix && !item.suffix) { rng = Rng(start); return plain(3); }
@@ -1613,7 +1705,7 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
     const int shape = rng(4);                              // 0 prefix, 1 suffix, 2-3 both
     if (shape != 1) item.prefix = add(true);
     if (shape != 0) item.suffix = add(false);
-    if (!item.prefix && !item.suffix) return generate_item(tables, code, ilvl, 3, rng, unit_seed, found_uniques, bovine, difficulty);
+    if (!item.prefix && !item.suffix) return generate_item(tables, code, ilvl, 3, rng, unit_seed, found_uniques, bovine, difficulty, request);
     return item;                                           // ponytail: without a unit seed magic isn't game.exe's
 }
 

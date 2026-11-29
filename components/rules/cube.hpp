@@ -296,11 +296,10 @@ inline std::string cube_type_item(const Tables& tables, const std::string& type,
 // rare, unique, crafted 1); qty= a stack.
 // `uns` / `rem` items come back out of their sockets (rem only: as items).
 // The portals (kinds 1..3) are World::transmute's (rules::CainQuest::cow_portal_opens).
-// ponytail (cube.md "Gaps"): forced pre= / suf=, crafted (made rare, then
-// called crafted), the creation flags (eth / sock) and the transmute's
-// sound aren't game.exe's yet; mod's new block and speed and a weapon's
-// base damage aren't kept on the item.
-struct CubeMade { std::vector<d2d::d2s::Item> items; bool made = false; };
+// ponytail (cube.md "Gaps"): the transmute's sound isn't game.exe's yet;
+// mod's new block and speed and a weapon's base damage aren't kept on the
+// item. `seeds`: each item's own and unit seed lows after (the oracle's).
+struct CubeMade { std::vector<d2d::d2s::Item> items; std::vector<std::array<std::uint32_t, 2>> seeds; bool made = false; };
 inline CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMatch& match, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
                           bool expansion, int difficulty, Rng& game_seed, std::vector<bool>* found_uniques) {
     using namespace cube_out;
@@ -331,12 +330,20 @@ inline CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const 
             if ((output.flags & kRegular) && source) { quality = source->quality; named = (source->quality == 5 ? source->set_id : source->unique_id) + 1; }
             unit = Rng{ game_seed.next() };
             own = Rng{ game_seed.next() };
-            if (!quality) quality = stand_quality(tables, code, level, own);
-            auto item = generate_item(tables, code, level, quality == 8 ? 6 : quality, own, &unit, found_uniques, false, difficulty);
-            if (quality == 8) item.quality = 8;
+            // The creation args (0x565fee..0x5660c0): the forced rows, sock
+            // without a count 0x10 else 8, eth 4 else 2; FUN_00557450's
+            // type flags on the quality.
+            ItemRequest request;
+            for (std::size_t k = 0; k < 3; ++k) {
+                if (k < output.prefixes.size()) request.prefixes[k] = output.prefixes[k];
+                if (k < output.suffixes.size()) request.suffixes[k] = output.suffixes[k];
+            }
+            request.flags = ((output.flags & kSock) && !output.qty ? item_flags::kSockets : item_flags::kNoSockets)
+                            | ((output.flags & kEthereal) ? item_flags::kEthereal : item_flags::kNeverEthereal);
+            quality = quality ? made_quality(tables, code, quality) : stand_quality(tables, code, level, own);
+            auto item = generate_item(tables, code, level, quality, own, &unit, found_uniques, false, difficulty, &request);
             if (named && quality == 7) item.unique_id = named - 1;
             if (named && quality == 5) item.set_id = named - 1;
-            if (output.flags & kEthereal) item.ethereal = true;
             made = std::move(item);
         } else if (source) {
             auto item = *source;
@@ -416,6 +423,7 @@ inline CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const 
             if (sockets > 0) { item.socketed = true; item.sockets = sockets; }
         }
         out.items.push_back(std::move(item));
+        out.seeds.push_back({ own.low, unit.low });
         out.made = true;
     }
     return out;
