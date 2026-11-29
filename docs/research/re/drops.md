@@ -332,7 +332,12 @@ durability, mods and the own, unit and game seed lows after. Hooked
 there: the item unit (FUN_00555230, its seeds as FUN_00552df0 /
 FUN_00552e90 draw them), the copy (FUN_0055a2a0, cube.md "Base
 upgrade"), the inventory and the event. useitem rows copy an input made
-first as a normal item without sockets.
+first as a normal item without sockets. Equal line for line (2026-11-28): socket
+rows 123..126 (two bases, input ilvl 20 / 50) and 15, 16, 147, 5000
+each; forced rows 6, 7..10, 17, 18, 19 (16000); the 36 crafted rows at
+item level 20 / 40 / 60 / 90, 300 each; `drops.py igo` crafted asks on
+rin, amu, aar, sst at the four bands, 3000 each; the rare, magic,
+unique / set cells above again equal, `drops.py items` 9994 / 9995.
 
 ## Chests — FUN_00585b90
 
