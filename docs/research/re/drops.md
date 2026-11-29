@@ -281,8 +281,13 @@ the item's affixes have.
 d2d: `generate_item` quality 6 (and the unique / set fallbacks). `drops.py
 igo CODES QUALITY ILVL FIRST-LAST` diffs `drop-dump igo` line for line
 (names, the class affix, the six affix ids, ethereal, sockets, defence,
-durability, mods, the own seed after): rings, jewels, aar, ob1, sst at
-ilvl 30 and 85, 10000 seeds each, all equal.
+durability, mods, the own seed after). All equal: rare rin, jew, aar,
+ob1, sst, am1, dr1 at ilvl 30 and 85, 10000 seeds each; magic amu, ob1,
+dr1 at 30 / 85, 5000 each; unique and set asks (their fallbacks) on rin,
+aar, cap at ilvl 1 / 30 and 8cb, hax, aar at 5, 1500 to 3000 each. The
+unique / set durability x3 / x2 asks FUN_00629930 (not nodurability, a
+durability, not indestructible). `drops.py items` now runs FUN_00557450
+for every quality above magic: 9994 / 9995 (the elixir).
 
 ## Chests — FUN_00585b90
 
