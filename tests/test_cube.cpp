@@ -57,9 +57,9 @@ int main() {
 
     // Output mods land on the item (FUN_00660240 with the item): `sock`
     // (func 14) opens sockets in its range, capped by the base; ac% lifts
-    // an armor's defence to maxac + 1 first. A copied input's chance and
-    // range roll on its own seed (the fingerprint): the same input gives
-    // the same count, different inputs spread over the range.
+    // an armor's defence to maxac + 1 first. A copied input's range rolls
+    // on a fresh own seed off the game seed: the same input and game seed
+    // give the same count, different ones spread over the range.
     tables.properties["sock"] = { { .func = 14, .stat = 194 } };
     tables.properties["ac%"] = { { .func = 2, .stat = 16 } };
     tables.item_base["uap"] = { .minac = 10, .maxac = 20, .durability = 30, .gem_sockets = 4, .has_inv = true };
@@ -74,15 +74,38 @@ int main() {
     for (std::uint32_t uid = 1; uid <= 200; ++uid) {
         d2d::d2s::Item cap{ .code = "uap", .ilvl = 30, .defense = 15, .durability = 30, .max_durability = 30, .uid = uid * 0x9E3779B1u };
         assert(cube_recipe(tables, socket_recipes, { &cap }, 0, true, 0, match) == 0);
+        Rng replay = game;
         const auto out = cube_make(tables, sockets, match, { &cap }, 30, true, 0, game, nullptr);
         assert(out.made && out.items.size() == 1);
         const auto& made_cap = out.items[0];
         assert(made_cap.socketed && made_cap.sockets >= 1 && made_cap.sockets <= 4);
         ++counts[std::size_t(made_cap.sockets)];
-        const auto again = cube_make(tables, sockets, match, { &cap }, 30, true, 0, game, nullptr);
-        assert(again.items[0].sockets == made_cap.sockets);
+        const auto again = cube_make(tables, sockets, match, { &cap }, 30, true, 0, replay, nullptr);
+        assert(again.items[0].sockets == made_cap.sockets && replay.low == game.low);
     }
     for (int n = 1; n <= 4; ++n) assert(counts[std::size_t(n)] > 10);
+    // A base upgrade (mod, G5b): the copy's unit seed restarts from the
+    // fingerprint; durability then defence redrawn from the new base, the
+    // ethereal flag kept without its x1.5 defence or halved durability;
+    // the same input redraws the same.
+    tables.item_base["xap"] = { .minac = 45, .maxac = 53, .durability = 50 };
+    tables.item_info["xap"] = { .width = 2, .height = 2, .type = "helm", .kind = 1 };
+    tables.item_base["uap"].ubercode = "xap";
+    CubeRecipe upgrade{ .enabled = true, .numinputs = 1 };
+    upgrade.inputs[0] = compile_cube_input(tables, "uap");
+    upgrade.outputs[0] = compile_cube_output(tables, "\"useitem,mod,exc\"");
+    const std::vector<CubeRecipe> upgrade_recipes{ upgrade };
+    for (std::uint32_t uid = 1; uid <= 50; ++uid) {
+        d2d::d2s::Item old{ .code = "uap", .ilvl = 30, .defense = 22, .durability = 9, .max_durability = 16, .uid = uid * 0x9E3779B1u };
+        old.ethereal = true;
+        assert(cube_recipe(tables, upgrade_recipes, { &old }, 0, true, 0, match) == 0);
+        const auto up = cube_make(tables, upgrade, match, { &old }, 30, true, 0, game, nullptr);
+        assert(up.made && up.items[0].code == "xap" && up.items[0].ethereal);
+        const auto& u = up.items[0];
+        assert(u.defense >= 45 && u.defense <= 53 && u.max_durability == 50 && u.durability >= 25 && u.durability <= 49);
+        const auto twice = cube_make(tables, upgrade, match, { &old }, 30, true, 0, game, nullptr);
+        assert(twice.items[0].defense == u.defense && twice.items[0].durability == u.durability);
+    }
     CubeRecipe safety{ .enabled = true, .numinputs = 1 };
     safety.inputs[0] = compile_cube_input(tables, "uap");
     safety.outputs[0] = compile_cube_output(tables, "useitem");
