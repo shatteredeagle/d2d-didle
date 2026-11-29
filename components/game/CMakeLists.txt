@@ -19,6 +19,7 @@ add_library(game STATIC
     client_ask.cpp
     effect_policy.cpp
     fight/deaths.cpp
+    fight/direct.cpp
     fight/merc.cpp
     fight/missiles.cpp
     fight/pets.cpp
@@ -39,6 +40,7 @@ add_library(game STATIC
     skill_text.cpp
     world/commands.cpp
     world/objects.cpp
+    world/party.cpp
     world/quests/act1.cpp
     world/quests/act2.cpp
     world/quests/act3.cpp

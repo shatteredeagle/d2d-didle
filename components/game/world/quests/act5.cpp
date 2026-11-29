@@ -268,8 +268,8 @@ auto World::act5_kill(const Fight::Kill& kill, std::uint32_t now_ms) -> void {
             const auto killer = std::ranges::find(players, kill.killer, [](const auto& player) { return player->id; });
             const bool first = killer != players.end() && !d2d::rules::quest::bit((*killer)->character.header.quests[std::size_t(std::clamp((*killer)->character.header.active_difficulty(), 0, 2))], d2d::rules::EveQuest::kQuest, 0);
             // The passes (FUN_0058dea0, LAB_0058dd90, LAB_0058dde0): those in the
-            // Chamber; then, with one of them done, the party's in Act 5 bits 0 and
-            // 13 (FUN_0058dc60); then the rest bit 14.
+            // Chamber; then each with bit 13 brings their party in Act 5, bits 0
+            // and 13 (LAB_0058dd90 -> FUN_00540510 -> FUN_0058dc60); then the rest bit 14.
             int done_here = 0;
             const bool in_chamber = level->id == d2d::rules::EveQuest::kChamber;
             each_player([&](Player&) { if (in_chamber && d2d::rules::EveQuest::reward(quests(), true)) { open_act(5); ++done_here; } });
@@ -532,7 +532,8 @@ auto World::eve_update(std::uint32_t now_ms) -> void {
             }
             if (std::exchange(monster.baal_leaves, false)) {
                 born.push_back(make_monster(*game_data, int(game_data->mon_bin[std::size_t(d2d::rules::EveQuest::kBaalStairs)]), monster.unit.x, monster.unit.y, fight.rng,
-                                            actor->character.header.active_difficulty(), true, fight.game_players(), level->id));
+                                            actor->character.header.active_difficulty(), true, fight.game_players(), level->id,
+                                            d2d::rules::Rng{ fight.spawning.game.next() }, fight.spawning.region(level->id)));
                 monster.gone = true;
                 d2d::log::info("Eve of Destruction: Baal leaves his throne");
             }
@@ -649,6 +650,9 @@ auto World::act5_quest_step() -> void {
     }
 
 auto World::act5_update(std::uint32_t now_ms) -> void {
+        // Nihlathak's think's quest step (FUN_0058bc40): any of his units that thought since.
+        for (auto& monster : fight.monsters)
+            if (std::exchange(monster.quest_think, false) && !hosted_quests) betrayal.nihlathak_think();
         if (hosted_quests) return;
         rescue_update(now_ms);
         prison_update(now_ms);
@@ -656,13 +660,13 @@ auto World::act5_update(std::uint32_t now_ms) -> void {
         eve_update(now_ms);
         // A log moved with flag 1 (FUN_00544300): sent again (S->C 0x5d) to each player its record's callback
         // passes (FUN_00586c80, FUN_005879d0, FUN_00588eb0, FUN_0058aea0, FUN_0058be20, FUN_0058d770).
-        for (auto [news, quest] : { std::pair{ &siege.news, d2d::rules::SiegeQuest::kQuest }, { &rescue.news, d2d::rules::RescueQuest::kQuest },
-                                    { &prison.news, d2d::rules::PrisonQuest::kQuest }, { &betrayal.news, d2d::rules::BetrayalQuest::kQuest },
-                                    { &rite.news, d2d::rules::RiteQuest::kQuest }, { &eve.news, d2d::rules::EveQuest::kQuest } })
+        for (auto [news, quest, log] : { std::tuple{ &siege.news, d2d::rules::SiegeQuest::kQuest, &siege.log }, { &rescue.news, d2d::rules::RescueQuest::kQuest, &rescue.log },
+                                    { &prison.news, d2d::rules::PrisonQuest::kQuest, &prison.log }, { &betrayal.news, d2d::rules::BetrayalQuest::kQuest, &betrayal.log },
+                                    { &rite.news, d2d::rules::RiteQuest::kQuest, &rite.log }, { &eve.news, d2d::rules::EveQuest::kQuest, &eve.log } })
             if (std::exchange(*news, false))
                 for (auto& player : players) {
                     const auto difficulty = std::size_t(std::clamp(player->character.header.active_difficulty(), 0, 2));
-                    if (d2d::rules::quest_log_goes_to(player->character.header.quests[difficulty], quest)) player->events.push_back(ev::QuestNews{ quest });
+                    if (d2d::rules::quest_log_goes_to(player->character.header.quests[difficulty], quest)) player->events.push_back(ev::QuestNews{ quest, *log });
                 }
     }
 

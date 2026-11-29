@@ -36,6 +36,12 @@ std::vector<d2d::d2s::ItemProp> socket_props(const GameData& game_data, const d2
 // mask of its set's worn members, not broken): add func 2, list i
 // (aprop(i+1)a / b, FUN_0065fec0 kind 4) with i + 2 pieces of its set worn;
 // add func 1, list i while the member in place i (its own skipped) is worn.
+// The lists FUN_00663a20 gives `item` from what's worn now (bit = list), -1 when it isn't a worn set piece.
+[[nodiscard]] int set_lists_worn(const GameData& game_data, const std::vector<d2d::d2s::Item>& items, const d2d::d2s::Item& item);
+// Each piece going on (worn, not at the last pass) gets its lists from what's worn, its flags aside.
+void set_lists_going_on(const GameData& game_data, std::vector<d2d::d2s::Item>& items);
+// FUN_0055dbc0's redo of every worn set piece's lists (FUN_00663a20): Item::set_on from what's worn.
+void refresh_set_lists(const GameData& game_data, std::vector<d2d::d2s::Item>& items);
 std::vector<d2d::d2s::ItemProp> set_bonus_props(const GameData& game_data, const std::vector<d2d::d2s::Item>& items,
                                                 const d2d::d2s::Item& item);
 
@@ -102,7 +108,8 @@ struct PanelStats {
     // item_maxhp_percent / item_maxmana_percent (76, 77; ItemStatCost op 11):
     // a share of the own maximum plus the items' flat +life / +mana, not of
     // the attributes' (op 8) share. Fight::update_fighters adds it.
-    std::array<std::int64_t, 2> max_percent{}, max_flat{};
+    std::array<std::int64_t, 2> max_percent{};
+    std::array<std::int64_t, 3> max_flat{};              // the items' flat max life, mana and stamina (stats 7, 9, 11)
     std::array<d2d::rules::AttackLine, 2> attack{};   // the left / right skill's block, as the server sends it
     int block = 0;                               // the chance to block (FUN_00622720): the defence hover's first line (FUN_004a7180)
     std::uint8_t blue = 0, red = 0;              // the states' colours (rules::PanelColour bits)

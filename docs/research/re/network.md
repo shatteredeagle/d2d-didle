@@ -9,9 +9,11 @@ TCP / Battle.net game uses.
 ## The server loop
 
 - **Game frames** (`FUN_0052fc20`): by `timeGetTime`, once
-  `DAT_00883d60` ms have passed. That is `1000 / fps`, set by
-  `FUN_0052df80` (reached through a pointer; the rate passed isn't
-  traced, 25 per the animation and sound timings). With `param_1` set it
+  `DAT_00883d60` ms have passed. That is signed `1000 / fps` (truncated
+  toward zero), set alongside `DAT_00731014 = fps` by `FUN_0052df80`
+  (stdcall, 1 stack arg; oracle `tools/emu/server_loop_helpers.py`; the
+  rate passed at runtime isn't traced, 25 per the animation and sound
+  timings). With `param_1` set it
   catches up at most one frame. Every live game slot (`DAT_00882d38`, 0x400
   of them, so up to 1024 games) is locked (`FUN_0052e860`), gets a speed
   factor (game +0x1dbc, 0x400 = 1.0, from the real time since its last
@@ -21,7 +23,11 @@ TCP / Battle.net game uses.
   `FUN_0052d440` (132 lines, the unit updates), `FUN_0053b000`,
   `FUN_0053a820`. Then every 20 frames the quests (`FUN_00543e10`), every
   12 `FUN_0052d240`, every 11 each act's `FUN_0061aa20`, and last
-  `FUN_0052d310`. The subsystems aren't traced one by one.
+  `FUN_0052d310` (EDI = game: when `game+0xa8 % 0x5dc == 0`, i.e. every
+  1,500 frames / 60 s at 25 fps, runs `FUN_00558b90` then `FUN_00542ac0`
+  for acts `0..4` with ECX = game, EDX = act; oracle
+  `tools/emu/server_loop_helpers.py`). The other subsystems aren't traced
+  one by one.
 - **Flush** (`FUN_0052fd90`): at most every 40 ms (0x28) unless forced.
   Each game is locked, and each client's queued outgoing packets are sent
   (`FUN_0052e320` → `FUN_0052b330`; three failures in a row drop the
@@ -76,7 +82,7 @@ Names: the community's (d2-clientless, D2MOO) — unverified labels
 | 13 | 9 | 0x54aa90 ✓ | interact with unit (type ≤ 5, id) |
 | 14 | var | 0x54a290 ✓ | overhead message (4..0x113 bytes): the unit's hover text, language code |
 | 15 | var | 0x54a5d0 ✓ | chat message: copied, sent on to the clients (`FUN_0052ded0`) |
-| 16 | 13 | 0x54aad0 ✓ | pick up item (type, id, action) |
+| 16 | 13 | 0x54aad0 ✓ | pick up item / unit interact (type ≤ 5, refuses self-player, `FUN_00548b00`; verified `plrmsg_party_unit.py`) |
 | 17 | 5 | 0x54ab40 ✓ | drop item: the cursor's item (its id at +1) at the nearest free spot to the player (`FUN_00563c00` → `FUN_00555da0`); refused while dead or trading. d2d: `cmd::Drop` |
 | 18 | 17 | 0x54abb0 ✓ | cursor item to a buffer (page < 5; `FUN_00560200`) |
 | 19..1f | | 0x54acd0.. | item to cursor / body / swap / switch (net-packets.md "Items") |
@@ -84,27 +90,27 @@ Names: the community's (d2-clientless, D2MOO) — unverified labels
 | 21..26 | | | stack; belt: to, remove, switch, use |
 | 27 | 9 | 0x54b280 | identify item |
 | 28 | 9 | 0x54b650 | socket an item |
-| 29, 2a | 9 | 0x54b710, 0x54b790 | scroll to book; item to cube |
+| 29, 2a | 9 | 0x54b710, 0x54b790 ✓ | scroll to book; item to cube (`FUN_00549350`, `FUN_00549150`, `FUN_005628c0`; verified `plrmsg_party_unit.py`) |
 | 2f, 30 | 9 | 0x54b930, 0x54b9f0 ✓ | start / end NPC chat |
 | 31 | 9 | 0x54ba90 ✓ | quest message to an NPC (`FUN_005443b0`) |
 | 32, 33 | 17 | 0x54bac0, 0x54bb20 | buy / sell |
 | 34 | 5 | 0x54bba0 | Cain identifies |
 | 35 | 17 | 0x54bb60 ✓ | repair (`FUN_00578050`: flag 0x80000000 repairs all) |
-| 37 | 5 | 0x54bc30 | the remembered unidentified item through `FUN_00562590` (the gamble buy **(?)**) |
+| 37 | 5 | 0x54bc30 ✓ | identify remembered gamble item (`FUN_00552f60` item lookup, `player_data+0x6c == id`, `FUN_00578640`; verified `plrmsg_actions.py`) |
 | 36 | 9 | 0x54bbd0 | hire merc |
-| 38 | 13 | 0x54bca0 | NPC action (gamble, trade menu) |
+| 38 | 13 | 0x54bca0 ✓ | NPC action (quest/imbue/reward: `FUN_00548f80(1, npc, 0x32)`, then `FUN_00579d60`; verified `plrmsg_actions.py`) |
 | 3a | 3 | 0x54bd10 | add stat point |
 | 3b | 3 | 0x54bd90 ✓ | add skill point (a skill lookup, `FUN_006439b0`) |
 | 3c | 9 | 0x54be70 | select skill (let through when busy) |
-| 3d | 5 | 0x54bf10 | object action (`FUN_005845d0`) |
+| 3d | 5 | 0x54bf10 ✓ | object action (`FUN_00548f80(2, obj, 10)`, then `FUN_005845d0`; verified `plrmsg_actions.py`) |
 | 3f | 3 | 0x54c070 | character phrase |
 | 40 | 1 | 0x54c0c0 | update quests |
 | 41 | 1 | 0x54c0e0 | resurrect (only when dead) |
 | 44..47 | | | staff in orifice; merc interact / move |
 | 48 | 1 | 0x54c590 | busy state off |
 | 49 | 9 | 0x54c5d0 | waypoint |
-| 4b | 9 | 0x54c6d0 | request unit update |
-| 4c | 5 | 0x54c760 | transmute (cube) |
+| 4b | 9 | 0x54c6d0 ✓ | request unit update (type ≤ 5, player self-only, `FUN_0065a590` near check, `FUN_0064c040`, sets `0x10000` at `+0xc8`; verified `plrmsg_party_unit.py`) |
+| 4c | 5 | 0x54c760 ✓ | transmogrify reply (`FUN_00552f60` item lookup allowing `-1` cancel, then `FUN_0056c6a0`; verified `plrmsg_actions.py`) |
 | 4f | 7 | 0x54c7c0 | click button (trade, stash, ...) |
 | 50 | 9 | 0x54c800 | drop gold |
 | 51 | 9 | 0x54c870 | bind hotkey |
@@ -112,8 +118,8 @@ Names: the community's (d2-clientless, D2MOO) — unverified labels
 | 54 | 1 | 0x54c990 ✓ | run off: a running player walks (update flag 2) |
 | 58 | 3 | 0x54c9c0 | quest completed |
 | 59 | 17 | 0x54ca10 | move unit |
-| 5d | 7 | 0x54c2a0 ✓ | party screen action ≤ 10 with a player id and a byte (`FUN_005a6000`; refused when `FUN_0053fd10` says so) |
-| 5e | 6 | 0x54c300 ✓ | party screen action ≤ 10 with a player id (`FUN_005a6000`) |
+| 5d | 7 | 0x54c2a0 ✓ | party screen action ≤ 10 with a player id and a byte (`FUN_005a6000`, returns its status; refused when `FUN_0053fd10` says so: bit 16 of `*(*(game+0x1d28)+8)`, fatal abort on null `game+0x1d28`; verified `server_loop_helpers.py`, `plrmsg_party_unit.py`) |
+| 5e | 6 | 0x54c300 ✓ | party screen action ≤ 10 with a player id (`FUN_005a6000` with flag 0, returns 0; also refused when `FUN_0053fd10` says so; verified `plrmsg_party_unit.py`) |
 | 5f | 5 | 0x54cd50 | update player position |
 | 60 | 1 | 0x54ce70 | swap weapons |
 | 61, 62 | 3, 5 | 0x54d430, 0x54bc00 | merc item; resurrect merc |

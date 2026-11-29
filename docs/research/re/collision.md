@@ -727,7 +727,10 @@ arguments), cited, not run. The functions are in the order they are met.
   when unit +4 is 5; 0x12 asks `FUN_0057ed90` (a skill record byte +0x16 non-zero, else
   `FUN_0057ed70`'s test); the other modes in the table read here allow. d2d's "a skill that comes mid-swing is
   dropped" (net.cpp, net-packets.md) is the 7 / 8 / 10 / 0xb arm. **agrees** as far as that arm
-  goes; the other arms are not ported.
+  goes. The 0x12 arm: a sequence whose skill has a seqinput takes a new mode, which the client
+  sends only from that frame on (`FUN_00464600` below, `rules::press_goes`,
+  `tools/emu/press_gate.py`, 7 056 cases equal, 2026-11-28): `Fight::sequence_open` /
+  `cut_sequence` in `World::apply` (`test_sequence_cut`). The other arms are not ported.
 - **`FUN_0057eec0(game, unit, mode, flag, skill)`: may the player act?** Two callers
   pass different arguments. It returns 0 for a unit in state 0x36 (`FUN_00639df0`), a null
   unit, and a unit whose current mode (+0x10) is 0 or 0x11 (LAB_0057eed6). Past those, a zero
@@ -1478,7 +1481,13 @@ unit, no stack arguments, in the order `FUN_00480810` calls them:
   (`d2d_monsters_unit_distance`) and some further gates
   (`FUN_0045c390() < 10`, a path present) — plays something through
   `FUN_00649ef0` with two values from `FUN_0045ae20`/`FUN_0045adf0`,
-  `0`. After that: `FUN_004b1280()` and a second switch on `piVar2[2]`
+  `0`. Read in full (0x4b1464..0x4b150a): MonStats +0xd & 2 (`interact`,
+  the mask byte at 0x6ce26c), MonStats2 flag 13 (`critter`) clear, mode 1,
+  unit flag 0x200 clear, the local player within 7 by `FUN_00641530`, then
+  rand(100) < 10 on the unit's seed (+0x20) and a path: it aims the path at
+  the local player (x, y, flag 0: `FUN_006485f0`'s goal and step), which
+  `FUN_00648640` below turns a step a frame. `tools/emu/npc_look.py` runs it
+  (3 000 cases, 7 mutations); d2d: `npc_patrol`'s look (`test_face_turn`). After that: `FUN_004b1280()` and a second switch on `piVar2[2]`
   (1: keep the earlier `FUN_004807c0` result, 2/3: this new result, 4: 1
   only when both are non-zero and `FUN_006217c0(unit)` is also non-zero),
   then `FUN_004af2e0()`, `FUN_004ade60()`, `FUN_00648640(path)` when there's
@@ -3447,7 +3456,10 @@ is null.
   modes 1, 2, 3, 5, 6 and above 0x13 return 1; mode 0xd returns 0 for
   class 3, 0xe for class 6; modes 0xf and 0x10 return 0 for classes 4, 5
   and 6; mode 0x12 returns `FUN_004645b0(skill)`'s result. Callers:
-  `0x4629a0`, `0x462a20`, `0x462ba0`, `0x462c20`.
+  `0x4629a0`, `0x462a20`, `0x462ba0`, `0x462c20`: each drops the click (no
+  `FUN_004625b0`) on 0. Run for real: `tools/emu/press_gate.py` (every mode
+  0..0x15 x class x hand item x unit type, SQ's seqinput against frames);
+  d2d: `rules::press_goes`.
 - `FUN_00465420` (fastcall ECX x, EDX y, plain RET; the client room finder):
   returns null when both are 0. With `pPlayerUnit` non-null: takes the
   player's room (`0x620bb0`) and `FUN_00463740(room, x, y)`; a non-null result
@@ -5039,7 +5051,8 @@ Server side, `00542ac0`..`00542b3b`, **ECX** game, **EDX** act, plain `RET`. For
 walks the item chain (`node+8`, record `+0` next) and frees each record whose despawn word at `+4` is non-zero and
 **less than** the game frame `game+0xa8` (`CMP [EBX+0xa8], EAX; JLE` skips otherwise, `00542af9`), unlinking it from
 the chain first and freeing it with line `0x723`. A zero timer is skipped. Caller: `FUN_0052d310`
-(game-calls.tsv). d2d: no port. Not traced: the frame at which `FUN_0052d310` calls it (cadence).
+(game-calls.tsv), which runs it (after `FUN_00558b90`) for acts `0..4` whenever `game+0xa8 % 0x5dc == 0`
+(every 1,500 frames; `tools/emu/server_loop_helpers.py`). d2d: no port.
 
 Re-check: `python3 tools/ghidra/fn.py 00542ac0`; disassemble `00542af0`..`00542b25`.
 

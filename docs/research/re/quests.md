@@ -868,6 +868,43 @@ sends its own 0x5d to the one player (`FUN_005b81c0`: 0x5d, 0x10, the record's +
 a3q1's, a3q3's and a3q4's logs are their +0xe8's (`FUN_005b7d70`, `FUN_005b8cc0`, `FUN_005ba170`; a3q4's last
 case reads +0xb); a3q5's and a3q6's the usual `quest_log` on +0xb. In call-site order:
 
+**Khalim-part pickup (`FUN_005b8210`, 0x5b8210).** `FUN_005bda30` stores this
+handler in record 0x10's item-event slot `+0xb0`. Its EDX event has the game
+at `+0`, item at `+8`, and event player at `+0xc`. It gets that unit's player
+data with `FUN_006221a0`, selects the difficulty's quest-bit buffer through
+player data `+0x10` and game byte `+0x6d`, and returns unless word 0xf bit 0 is
+set and Khalim word 0x12 bit 0 is clear (`FUN_0065c310`). `FUN_00628590`
+supplies the event item's code. Five `FUN_00558110` calls, in flail, Will,
+eye, brain, heart order, test the event player's cursor and inventory; that
+helper applies the quest-item difficulty checks described under
+`World::carries`. Bits 5 and 7 are also read. There are no walks over other
+players and no game-global writes.
+
+For an eye, the sent state is 2 without the brain, else 3 without the flail,
+else 4 without the heart, else 7. For a heart it is 2 without the brain, then
+3 without the flail, 1 without the eye, else 7. For a brain it is 4 without
+the heart, then 3 without the flail, 1 without the eye, else 7. For a flail
+it is 1 without the eye, 2 without the brain, 4 without the heart, else 5
+when bit 5 is clear and 7 when it is set. A Will changes record byte `+0xb`
+to 7 when that byte was nonzero. It then repeats the word 0xf bit-0 test and,
+because the entry gate required that bit, returns at 0x5b8350: the apparent
+state-5 / state-6 sends below that branch are unreachable. Unknown item codes
+do nothing.
+
+The eye, heart, brain and flail state branches call `FUN_005b81c0` (0x5b81c0). That helper builds
+six stack bytes `{0x5d, 0x10, record[+0x14], state, 0, 0}`, resolves only the
+event player's client with `FUN_005531c0(event[+0xc])`, and passes that client
+and packet to `FUN_0053d710`; the latter copies the six bytes to the server's
+client queue through `FUN_0053b280`. The helper has no return value and no
+other data effect. `tools/emu/khalim_pickup_news.py` runs both functions over
+330 gate, bit and carried-part combinations and captures that final packet.
+d2d ports the branch matrix as `KhalimQuest::pickup_log_state` and raises
+`ev::QuestNews` only on the acting player's queue in `World::item_event`.
+`ev::QuestNews` carries the packet's state byte (the record's log, the
+pickup matrix's choice), which the client keeps as its own log state
+(`QuestLog::shown`, game.exe's 0x7bf380, written by `FUN_004a2cb0`); a2q2's
+is the View's working-out of record 9's log at the pickup.
+
 | call site | record | log | flag | when | d2d |
 |---|---|---|---|---|---|
 | 0x5b76af | a3q1 | 1 | 1 | out of the docks at state 2, not done, log not 1 (`LAB_005b7620`) | `LamEsenQuest::enter` |
@@ -878,7 +915,7 @@ case reads +0xb); a3q5's and a3q6's the usual `quest_log` on +0xb. In call-site 
 | 0x5b7b71 | a3q1 | 1 | 0 | the stand drops the tome, log not 1 (`FUN_005b7a60`) | `LamEsenQuest::take` |
 | 0x5b7bb1 | a3q1 | 8 | 1 | the last carrier leaves, one taken, state up to 3 (`LAB_005b7b80`, +0xc4; data +5) | not ported (d2d's log goes by what each player holds) |
 | 0x5b7c05 | a3q1 | 2 | 1 | a joiner brings the first tome back with data +5 (`LAB_005b7bc0`, +0xd8) | not ported (data +5 comes only from 0x5b7bb1) |
-| 0x5b804b | a3q2 | 1 | 1 | Cain's talk closes after 543 (`LAB_005b8020`, data +1) | not ported (a3q2 stays on the View's change) |
+| 0x5b804b | a3q2 | 1 | 1 | Cain's talk closes after 543 (`LAB_005b8020`, data +1) | `KhalimQuest::talk_closed` |
 | 0x5b8c84 | a3q3 | 2 | 1 | Hratli's talk closes after 571 (`LAB_005b8c50`, data +1) | `BladeQuest::talk_closed` |
 | 0x5b934b | a3q3 | 0xd | 0 | Ormus's 587 (`FUN_005b9240`) | `BladeQuest::said` |
 | 0x5b9581 | a3q3 | 4 | 1 | the Gidbinn into an inventory, open (`FUN_005b9520`) | `BladeQuest::picked_up` |
@@ -971,7 +1008,7 @@ Act 5's `FUN_00544300` calls, from the linear sweep of 0x586b50 .. 0x58e990
 | 0x58ba3a | a5q4 | 2 | 1 | a join with bit 3 (`FUN_0058b990`) | `BetrayalQuest::join` |
 | 0x58ba86 | a5q4 | 1 | 1 | a join with bit 2 | `BetrayalQuest::join` |
 | 0x58bb09 | a5q4 | 2 | 1 | into Nihlathak's Temple with log 1 (`LAB_0058bab0`) | `BetrayalQuest::enter` |
-| 0x58bc6d | a5q4 | 3 | 1 | Nihlathak's first think under log 3 (`FUN_0058bc40`) | not ported (AI site) |
+| 0x58bc6d | a5q4 | 3 | 1 | Nihlathak's think while the log is under 3 (`FUN_0058bc40`, from `FUN_005ee5d0` each think) | `BetrayalQuest::nihlathak_think` (`Monster::quest_think`) |
 | 0x58bea9 | a5q5 | 1 | 1 | Qual-Kehk's talk closes after 20153 (`LAB_0058be80`, data +1) | `RiteQuest::talk_closed` |
 | 0x58c2f2 | a5q5 | 1 | 1 | Qual-Kehk's 20153, log not 1 (`FUN_0058c290`) | `RiteQuest::said` |
 | 0x58c33d | a5q5 | 3 | 1 | the Ancients' 20002, log not 3 | `RiteQuest::said` |

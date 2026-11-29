@@ -118,10 +118,10 @@ auto World::andariel_died(const Fight::Kill& kill, std::uint32_t now_ms) -> void
         // and 13 their act1_complete_andariel (0x596170, unit event 0x21).
         const bool killer_took_part = quest::bit(quests(), kQuest, 13);
         each_player([&](Player& player) { if (level->id == d2d::rules::level_ids::kCatacombsLevel4) andy.in_lair(quests(), player.id); });
-        const int killer = actor->id;
+        const Player& killer = *actor;
         each_in_game([&](Player& player, int their_act) {      // the party in Act 1, whatever level they're on
             auto& bits = quests();
-            if (player.id == killer || !killer_took_part || their_act != 0 || quest::bit(bits, kQuest, 0) || quest::bit(bits, kQuest, 1)) return;
+            if (&player == &killer || !same_party(player, killer) || !killer_took_part || their_act != 0 || quest::bit(bits, kQuest, 0) || quest::bit(bits, kQuest, 1)) return;
             andy.cain.add(player.id); andy.akara.add(player.id); andy.kashya.add(player.id);
             quest::set(bits, kQuest, 13); quest::set(bits, kQuest, 1);
             open_act(1);
@@ -394,15 +394,19 @@ auto World::kashya_merc() -> void {
 // Her drop is her SuperUniques TC's (negative picks: an item and a rune roll).
 auto World::countess_died(std::uint32_t now_ms) -> void {
         bool quest_kill = false;
+        std::vector<const Player*> took_part;
         each_player([&](Player& player) {
             if (!tower.killed(quests(), level->id == d2d::rules::TowerQuest::kCellar, player.id)) return;
+            took_part.push_back(&player);
             player.tower_line_held = now_ms;
             player.events.push_back(ev::MusicCue{ .back_ms = d2d::rules::quest_music_event(0x25)->back * 40 });   // 0x4cbaad: no jingle, the music off 1500 ticks
             quest_kill = true;
         });
         if (quest_kill && act() == 0)
-            each_player([&](Player&) {
+            each_in_game([&](Player& player, int their_act) {   // the party anywhere in Act 1 (another level's turn too)
+                if (their_act != 0) return;
                 auto& bits = quests();
+                if (std::ranges::none_of(took_part, [&](const Player* one) { return one == &player || same_party(*one, player); })) return;
                 if (d2d::rules::quest::bit(bits, d2d::rules::TowerQuest::kQuest, 0)) return;
                 d2d::rules::quest::set(bits, d2d::rules::TowerQuest::kQuest, 13);
                 d2d::rules::quest::set(bits, d2d::rules::TowerQuest::kQuest, 0);
@@ -511,8 +515,13 @@ auto World::tower_treasure(std::uint32_t now_ms) -> void {
 // footprint and leaves a 3x3 0x8000 corpse-grid stamp; the same think's
 // NU start stamps the ordinary footprint again, so both remain. The
 // normal portal-entry branch also takes life and starts DD, without NU.
-// ponytail: the death start's +0xc4 flags and FUN_00639fb0 state-list
-// move have no counterpart on a world NPC. Cain carries no d2d states.
+// The death steps' unit changes (FUN_005a6520), each with nothing to change
+// on d2d's Cain: his chat node (+0xa4, an overhead line: none on a world NPC)
+// freed with flag 0x100; flags 0x4, 0x8 and 0x8000 cleared (0x4 / 0x8 are what
+// a missile's unit filter FUN_005a8730 asks for: world NPCs are no missile's
+// units here, so he's never hit before or after); 0x2 cleared only under a
+// hide state (FUN_0063a320) and the state lists moved (FUN_00639fb0): he holds
+// none.
 auto World::cain_step(std::uint32_t now_ms, float /* elapsed: a step is a frame */) -> void {
         if (cain_walk.npc < 0 || level->id != d2d::rules::CainQuest::kTristram || std::size_t(cain_walk.npc) >= npc_states.size()) return;
         const auto& npc = level->npcs[std::size_t(cain_walk.npc)];
@@ -598,6 +607,7 @@ auto World::carries(std::string_view code) const -> bool {
         return (actor->held && counts(*actor->held, true)) || std::ranges::any_of(actor->character.items, [&](const auto& item) { return counts(item, false); });
     }
 
+// Dispatches an item-entered-inventory event to each bound quest record.
 auto World::item_event(std::string_view code, std::uint32_t now_ms, bool corpse) -> void {
         if (hosted_quests) return;
         d2d::rules::QuestBits corpse_bits{};                       // a corpse's records: new, clear
@@ -619,13 +629,22 @@ auto World::item_event(std::string_view code, std::uint32_t now_ms, bool corpse)
         // a2q2's (record 9's +0xb0, FUN_00599a30): Items.txt quest 10 binds tr1, vip, box and msf to it
         // (FUN_00555d20), and the event reaches it while its +0xa is set (FUN_005439a0; FUN_0059eb00 sets
         // it, FUN_00544410 clears it: closed_at_join). The scroll with bit 3 unset, the amulet, the Cube or
-        // the shaft (the last through FUN_00599570) sends its log to the picker (FUN_00544190, record 9: S->C
-        // 0x5d) when FUN_00599510 passes, which is rules::quest_log_goes_to; the client makes the act test.
-        // ponytail: a corpse's event (the corpse as the player) sends none here: where its 0x5d goes isn't traced.
+        // the shaft (the last through FUN_00599570) sends its log to the event's player (FUN_00544190, record 9:
+        // S->C 0x5d) when FUN_00599510 passes, which is rules::quest_log_goes_to; the client makes the act test.
+        // A corpse has fresh, clear quest bits, but FUN_0057f700 and FUN_00533850 copy its owner's client onto it
+        // with FUN_00553180, so the packet goes to that owner (tools/emu/staff_corpse_news.py).
         using Staff = d2d::rules::HoradricStaffQuest;
         const bool staff_part = (code == "tr1" && !d2d::rules::quest::bit(bits, Staff::kQuest, 3)) || code == "vip" || code == "box" || code == "msf";
-        if (!corpse && staff_part && !closed_at_join[std::size_t(Staff::kQuest)] && d2d::rules::quest_log_goes_to(bits, Staff::kQuest))
-            actor->events.push_back(ev::QuestNews{ Staff::kQuest });
+        if (staff_part && !closed_at_join[std::size_t(Staff::kQuest)] && d2d::rules::quest_log_goes_to(bits, Staff::kQuest)) {
+            d2d::rules::QuestLogStates log{};                 // record 9's log as the View works it out (act2_log): the 0x5d's byte
+            act2_log(log, bits);
+            actor->events.push_back(ev::QuestNews{ Staff::kQuest, log[std::size_t(Staff::kQuest)] });
+        }
+        // Khalim's five parts (record 0x10's +0xb0, FUN_005b8210): its own
+        // branch matrix chooses the packet state. FUN_005b81c0 resolves only
+        // this event player's client, so the news belongs on the actor alone.
+        using Khalim = d2d::rules::KhalimQuest;
+        if (const auto state = khalim.pickup_log_state(bits, code, khalim_parts())) actor->events.push_back(ev::QuestNews{ Khalim::kQuest, *state });
     }
 
 // Event 5 (0x543db0 -> FUN_005439a0): an item the player dropped, to the records bound to it; only

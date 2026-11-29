@@ -124,9 +124,7 @@ int main(int argc, char** argv) try {
                 Rng made{ std::uint32_t(std::stoul(src)) };
                 Rng unit{ made.next() }, own{ made.next() };
                 const auto fingerprint = unit.low;
-                ItemRequest request;
-                request.flags = item_flags::kNoSockets;
-                input = generate_item(rules, code, std::stoi(ilvl), 2, own, &unit, &found, false, 0, 0, false, &request);
+                input = generate_item(rules, code, std::stoi(ilvl), 2, own, &unit, &found, false, 0, 0, false, kNoSockets);
                 input.uid = fingerprint;
             } else {
                 input.code = code;

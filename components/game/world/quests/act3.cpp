@@ -20,6 +20,7 @@
 #include <quests_act3.hpp>
 #include <rules.hpp>
 #include <shrines.hpp>
+#include <tuple>
 #include <uniques.hpp>
 #include <utility>
 #include <vector>
@@ -138,8 +139,8 @@ auto World::act3_said(int hc_idx, int message_string) -> void {
         if (blade_heard.takes_gidbinn) {
             class_cue("act3_complete_blade", now);   // FUN_005b9520: unit event 0x41
             take_carried(Blade::kGidbinn);
-            const int giver = actor->id;           // the party's share (local co-op: everyone's the party)
-            each_player([&](Player& player) { if (player.id != giver) Blade::party_credit(quests(), d2d::rules::level_act(level->id) == 2); });
+            const Player& giver = *actor;          // the party's share (local co-op: everyone's the party)
+            each_player([&](Player& player) { if (&player != &giver && same_party(player, giver)) Blade::party_credit(quests(), d2d::rules::level_act(level->id) == 2); });
             d2d::log::info("The Blade of the Old Religion: the Gidbinn to Ormus");
         }
         if (blade_heard.ring) {
@@ -258,14 +259,15 @@ auto World::act3_update(std::uint32_t now_ms) -> void {
             });
             if (by_altar && d2d::rules::BladeQuest::kGuardian < int(game_data->monsters.types.size())) {
                 const int diff = actor->character.header.active_difficulty();
-                auto fetish_lord = make_monster(*game_data, d2d::rules::BladeQuest::kGuardian, altar.x + 1, altar.y + 1, fight.rng, diff, true, fight.game_players(), level->id);
-                make_boss(*game_data, fetish_lord, d2d::rules::Boss::unique, {}, -1, int(fight.rng.next() & 0xffff), diff, fight.rng, fight.game_players());
+                auto fetish_lord = make_monster(*game_data, d2d::rules::BladeQuest::kGuardian, altar.x + 1, altar.y + 1, fight.rng, diff, false, fight.game_players(), level->id, d2d::rules::Rng{ fight.spawning.game.next() }, fight.spawning.region(level->id));
+                make_boss(*game_data, fetish_lord, d2d::rules::Boss::unique, {}, -1, int(fight.rng.next() & 0xffff), diff, fetish_lord.seed, fight.game_players());
+                finish_unit_seed(*game_data, fetish_lord);
                 const int minion = game_data->monsters.types[std::size_t(d2d::rules::BladeQuest::kGuardian)].minion[0];
                 const int party = 2 + int(fight.rng.next() % 6);
                 const int leader = fight.add_monster(std::move(fetish_lord));
                 blade.spawned = true; blade.guardian = fight.monsters.back().id;
                 for (int i = 0; minion >= 0 && i < party; ++i) {
-                    auto fetish = make_monster(*game_data, minion, altar.x + float(i % 3) - 1, altar.y + float(i / 3), fight.rng, diff, true, fight.game_players(), level->id);
+                    auto fetish = make_monster(*game_data, minion, altar.x + float(i % 3) - 1, altar.y + float(i / 3), fight.rng, diff, true, fight.game_players(), level->id, d2d::rules::Rng{ fight.spawning.game.next() }, fight.spawning.region(level->id));
                     fetish.boss = d2d::rules::Boss::minion;
                     fetish.leader = leader;                               // its pack's lord (FUN_005a43e0's group)
                     fight.add_monster(std::move(fetish));
@@ -277,14 +279,14 @@ auto World::act3_update(std::uint32_t now_ms) -> void {
             if (gidbinn && !actor->had_gidbinn && blade.picked_up(quests())) d2d::log::info("The Blade of the Old Religion: the Gidbinn (FUN_00553380)");
             actor->had_gidbinn = gidbinn;
         }
-        const std::pair<int, bool*> records[] = { { d2d::rules::LamEsenQuest::kQuest, &lam_esen.news }, { d2d::rules::BladeQuest::kQuest, &blade.news },
-                                                  { d2d::rules::GoldenBirdQuest::kQuest, &golden_bird.news }, { d2d::rules::BlackenedTempleQuest::kQuest, &temple.news },
-                                                  { d2d::rules::GuardianQuest::kQuest, &guardian.news } };
-        for (const auto& [quest, news] : records) {
+        const std::tuple<int, bool*, const int*> records[] = { { d2d::rules::LamEsenQuest::kQuest, &lam_esen.news, &lam_esen.log }, { d2d::rules::BladeQuest::kQuest, &blade.news, &blade.log },
+                                                  { d2d::rules::GoldenBirdQuest::kQuest, &golden_bird.news, &golden_bird.log }, { d2d::rules::BlackenedTempleQuest::kQuest, &temple.news, &temple.log },
+                                                  { d2d::rules::GuardianQuest::kQuest, &guardian.news, &guardian.log }, { d2d::rules::KhalimQuest::kQuest, &khalim.news, &khalim.log } };
+        for (const auto& [quest, news, log] : records) {
             if (!std::exchange(*news, false)) continue;
             for (auto& player : players) {
                 const auto difficulty = std::size_t(std::clamp(player->character.header.active_difficulty(), 0, 2));
-                if (d2d::rules::quest_log_goes_to(player->character.header.quests[difficulty], quest)) player->events.push_back(ev::QuestNews{ quest });
+                if (d2d::rules::quest_log_goes_to(player->character.header.quests[difficulty], quest)) player->events.push_back(ev::QuestNews{ quest, *log });
             }
         }
     }

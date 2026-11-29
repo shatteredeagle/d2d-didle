@@ -6,7 +6,9 @@ the rest of the SLog functions on 2026-11-23. The
 module's cited functions are in [source-module.md](source-module.md).
 Read from the decompile; no oracle was run for these rows but
 `FUN_0041fba0` (`tools/emu/slog_stamp.py`), `FUN_0041fb80` and
-`FUN_0041fce0` (`tools/emu/slog_helpers.py`), and the SLog calls
+`FUN_0041fce0` (`tools/emu/slog_helpers.py`), `FUN_00422050`
+(`tools/emu/sbig_reserve_digit.py`), `FUN_004255c0`
+(`tools/emu/sbig_pow_mod.py`), and the SLog calls
 `tools/emu/slog_api.py` lists in its `gaps-runs` line. Re-check with
 `tools/ghidra/fn.py <address>`. The **d2d** column is as in
 [game-frontier.md](game-frontier.md). d2d reads MPQs through StormLib and
@@ -40,9 +42,11 @@ uses the standard library for the rest, so most rows have no counterpart.
 | `FUN_004216e0` | `sbig_resize` | The dword buffer `+8` to n entries (`FUN_004133d0`, else a new block with the old entries copied and the old freed); `+0` = n | no counterpart (as `sbig_grow_step`) |
 | `FUN_00421e10` | `sbig_temps_ctor` | Zeroes five dwords, constructs 16 big numbers of 0x14 bytes at `+0x14`, zeroes `+0x154..+0x164`. Only caller `FUN_00423950` | no counterpart (as `sbig_grow_step`) |
 | `FUN_00421fe0` | `sbig_reserve` | Makes room for `+0x10` + n entries: grows (by `+0xc`, else `sbig_grow_step`, rounded up to its multiple) and zero-fills the new part (`FUN_0041d300`), `+4` = that size | no counterpart (as `sbig_grow_step`) |
+| `FUN_00422050` | `sbig_reserve_digit` | `ECX` number, n (`RET 4`): calls `sbig_reserve` (`FUN_00421fe0`), then the address of the digit at the first index + n: buffer `+8` + (`+0x10` + n) × 4 | no counterpart (as `sbig_grow_step`) |
 | `FUN_004235f0` | `sbig_zero` | `EAX` number: count `+4` = 0, then `FUN_00421cb0` | no counterpart (as `sbig_grow_step`) |
 | `FUN_00424e40` | `sbig_delete` | Non-null: `FUN_00421d80`, then freed ("delete"). Callers `FUN_0041d300`, `FUN_00425330`, `d2d_warden_verify_signature`, `FUN_0052a120` | no counterpart (as `sbig_grow_step`) |
 | `FUN_00425150` | `sbig_pow_mod` | base^exp mod m with 2-bit windows: temporaries from the `EAX` pool (`+0x140` its top), the base and its square and cube, then two squarings and a multiply-reduce (`FUN_00424b00`, `FUN_00423dc0`) per two exponent bits. Only caller `FUN_00425330` | no counterpart (as `sbig_grow_step`) |
+| `FUN_004255c0` | `sbig_pow_mod_forward` | stdcall forwarder to the modular-exponentiation core `FUN_00425350` (`sbig_pow_mod`): reads its single stack argument (a number pointer), adds 0x14, pushes it as the core's sole stack argument, and returns the core's EAX unchanged (`RET 0x4`). No callers found in the image (XrefsTo: 0) | no counterpart (as `sbig_pow_mod`) |
 | `FUN_00425d90` | `sha1_init` | Count 0, state 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 (SHA-1). Callers `FUN_0041d300`, `d2d_warden_digest`, `FUN_0051dbf0` | no counterpart: d2d has no Battle.net or Warden client |
 | `FUN_00425dd0` | `sha1_update` | Adds n × 8 to the 64-bit bit count, buffers to 64 bytes at `+0x1c` and runs the block function (`FUN_00425850`) per full block | no counterpart (as `sha1_init`) |
 | `FUN_00425f00` | `sha1_final` | Pads (`0x708890`) to 56 mod 64, appends the count, writes the five state words big-endian (20 bytes) | no counterpart (as `sha1_init`) |

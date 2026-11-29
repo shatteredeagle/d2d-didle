@@ -80,28 +80,24 @@ int pick_affix(const Tables& tables, const std::vector<Affix>& list, const std::
 // A scroll's or tome's Books.txt row.
 int books_row(const Tables& tables, const std::string& code, bool scroll);
 
-// What the maker asks of a new item besides its base, level and quality
-// (FUN_00558d90's args): forced prefix / suffix rows per slot (+0x68 /
-// +0x74, a row of its list counted from 1; 0 none; magic: below 0 none at
-// all) and the creation flags (+0x80): 2 never ethereal, 4 always (the
-// 5% roll still draws), 8 no drop sockets (their roll still draws), 0x10
-// sockets for sure. The cube passes its output's pre= / suf= and 8 or 0x10
-// (sock without a count), 2 or 4 (eth); drops none.
-namespace item_flags {
-inline constexpr int kNeverEthereal = 2, kEthereal = 4, kNoSockets = 8, kSockets = 0x10;
-}
-struct ItemRequest {
-    std::array<int, 3> prefixes{}, suffixes{};
-    int flags = 0;
-};
-
 // A new item of `code` at level ilvl and quality (4 magic, 5 set, 6 rare, 7 unique, 8 crafted; a set / unique
 // none fits is remade, below), identified, with its defence and durability rolled. `classic`: a classic game's
-// (version 0) item, by the classic rules. `request`: the maker's forced affixes and creation flags
-// (ItemRequest); none: a drop's (no forced rows, no flags).
+// (version 0) item, by the classic rules. `record_flags`: the create record's +0x80 bits it reads,
+// kNoEthereal and kNoSockets (a new character's start items have both; the cube's outputs without eth / sock).
+// kForceEthereal (bit 4): ethereal whatever the draw (the draw still spent), as an imbue of an ethereal item
+// or a cube output with eth. kForceSockets (bit 0x10): sockets whatever the 33% draw (the draw still spent),
+// as a cube output with sock and no count. `forced`: the maker's forced affix rows (ForcedAffixes); none: a
+// drop's.
+inline constexpr int kNoEthereal = 0x2, kForceEthereal = 0x4, kNoSockets = 0x8, kForceSockets = 0x10;
+// Forced prefix / suffix rows per slot (FUN_00558d90's args +0x68 / +0x74, a row of its list counted from 1;
+// 0 none; magic: below 0 none at all). The cube passes its output's pre= / suf=; drops none.
+struct ForcedAffixes {
+    std::array<int, 3> prefixes{}, suffixes{};
+};
 d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                          Rng* unit_seed = nullptr, std::vector<bool>* found_uniques = nullptr, bool bovine = false,
-                         int difficulty = 0, int special_wanted = 0, bool classic = false, const ItemRequest* request = nullptr);
+                         int difficulty = 0, int special_wanted = 0, bool classic = false, int record_flags = 0,
+                         const ForcedAffixes* forced = nullptr);
 
 // A classic item's set pick (FUN_005c2740): durabilities x2, rand(n) start, the SetItems row or -1 (the seed reset on none).
 int classic_set_pick(const Tables& tables, const std::string& code, Rng& rng, int& durability, int& max_durability);
@@ -109,7 +105,8 @@ int classic_set_pick(const Tables& tables, const std::string& code, Rng& rng, in
 // The item as roll_item makes it, with its unit's seed.
 d2d::d2s::Item generate_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                              Rng* unit_seed = nullptr, std::vector<bool>* found_uniques = nullptr, bool bovine = false,
-                             int difficulty = 0, int special_wanted = 0, bool classic = false, const ItemRequest* request = nullptr);
+                             int difficulty = 0, int special_wanted = 0, bool classic = false, int record_flags = 0,
+                             const ForcedAffixes* forced = nullptr);
 
 // An item's three prefix and three suffix ids as game.exe keeps them (item
 // data +0x38 / +0x3e, FUN_00627ec0 / FUN_00627f80): an index into its one
@@ -140,7 +137,7 @@ bool imbuable(const Tables& tables, const d2d::d2s::Item& item, bool expansion =
 inline int player_ilvl(int clvl) { return clvl < 2 ? 1 : clvl; }
 
 // The imbued item.
-d2d::d2s::Item imbue_item(const Tables& tables, const d2d::d2s::Item& item, int clvl, Rng& rng);
+d2d::d2s::Item imbue_item(const Tables& tables, const d2d::d2s::Item& item, int clvl, Rng& game_seed);
 
 // The most sockets `item` may have: its gemsockets, capped by its type's MaxSock1 / 25 / 40 for item level <=
 // 25, <= 40, above.

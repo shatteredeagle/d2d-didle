@@ -109,7 +109,7 @@ std::string cube_type_item(const Tables& tables, const std::string& type, int il
 // What a row makes (FUN_00565ab0), each output: its item level (lvl, else
 // plvl% of clvl plus ilvl% of the input's, 1..99); a new item (by code,
 // type, usetype's base, quality and named row; the forced pre= / suf= rows
-// and the creation flags sock / eth as an ItemRequest) off the game seed as
+// as ForcedAffixes, the creation flags sock / eth as record_flags) off the game seed as
 // a drop's (FUN_00558d90), or the input itself (useitem / mod: FUN_0055a2a0,
 // its code changed for mod and the new base's stats set); its five mods,
 // each on its chance off the unit seed, values off the own seed

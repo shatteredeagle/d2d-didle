@@ -30,6 +30,7 @@ int main() try {
     auto& target = world.add_player();
     auto& member = world.add_player();
     auto& low_member = world.add_player();
+    for (auto* player : { &target, &member, &low_member }) player->own_screen = true;   // other clients, not local co-op
     for (auto* player : { &declarer, &target, &member }) player->character.stats.values[d2d::d2s::kLevel] = 9;
     low_member.character.stats.values[d2d::d2s::kLevel] = 8;
     target.party = member.party = low_member.party = 7;
@@ -60,6 +61,12 @@ int main() try {
     assert(declarer.relations.get(declarer.id, target.id, d2d::rules::kRelationHostile) == 0);
     assert(target.relations.get(target.id, declarer.id, d2d::rules::kRelationHostile) == 8);
     assert(declarer.hostile_at == now_ms + 1);
+    // The declarer's View: a player hostile to us (FUN_0047a560: the target's bit 8 toward the declarer), till it's cleared.
+    assert(world.view().hostile_to_us);
+    target.relations.set(target.id, declarer.id, d2d::rules::kRelationHostile, false);
+    assert(world.view().hostile_to_us);                               // the target's party member still is
+    member.relations.set(member.id, declarer.id, d2d::rules::kRelationHostile, false);
+    assert(!world.view().hostile_to_us);
     std::puts("OK: hosted hostility reaches relation nodes, target party and portal closure");
     return 0;
 } catch (const std::exception& error) {

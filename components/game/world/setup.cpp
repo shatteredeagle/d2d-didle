@@ -17,6 +17,7 @@
 #include "npc.hpp"
 
 #include <d2s_items.hpp>
+#include <item_gen.hpp>
 #include <level_ids.hpp>
 #include <light.hpp>
 #include <monster_ids.hpp>
@@ -70,7 +71,7 @@ World::World(const GameData* loaded_data, int start_x, int start_y) : game_data(
     loot.gold_sharers = [this] {
         std::vector<Character*> others;
         for (const auto& player : players)
-            if (player.get() != actor && player->pmode != kModeDT && player->pmode != kModeDD) others.push_back(&player->character);
+            if (player.get() != actor && same_party(*player, *actor) && player->pmode != kModeDT && player->pmode != kModeDD) others.push_back(&player->character);   // FUN_005405a0: the party on the level
         return others;
     };
     loot.class_voice = [this](std::string_view name, std::uint32_t now_ms) { fight.class_voice(name, now_ms); };
@@ -91,17 +92,18 @@ World::World(const GameData* loaded_data, int start_x, int start_y) : game_data(
     // state's (Battle Command's aurastat1: its stats on the player,
     // FUN_00644180 adding item_allskills to every skill).
     fight.skill_base = [this](int id) { return skill_base_level(*game_data, actor->character, id); };
-    fight.skill_level = [this](int id) {
-        if (fight.from_charges(id)) return actor->item_charge.level;   // a charged entry's own level: no +skills (the entry's, SKILLS_AddOrRemoveItemSkill)
+    fight.skill_level = [this](int id) { return fight.hero_level(*actor, id); };
+    fight.hero_level = [this](const Fight::Hero& hero, int id) {
+        if (hero.item_charge.item >= 0 && hero.item_charge.skill == id) return hero.item_charge.level;   // a charged entry's own level: no +skills (the entry's, SKILLS_AddOrRemoveItemSkill)
         std::vector<d2d::d2s::ItemProp> extra;
-        if (now < actor->boost.until)
-            for (const auto& [stat, value] : actor->boost.stats) if (stat == d2d::d2s::kAllSkills) extra.push_back({ .stat = d2d::d2s::kAllSkills, .value = value });
-        for (const auto& state : actor->self_states)
+        if (now < hero.boost.until)
+            for (const auto& [stat, value] : hero.boost.stats) if (stat == d2d::d2s::kAllSkills) extra.push_back({ .stat = d2d::d2s::kAllSkills, .value = value });
+        for (const auto& state : hero.self_states)
             if (const auto* skill = game_data->skills.get(state.skill); skill && now < state.until)
                 for (std::size_t k = 0; k < skill->aurastat.size(); ++k)
                     if (skill->aurastat[k] == d2d::d2s::kAllSkills)
                         extra.push_back({ .stat = d2d::d2s::kAllSkills, .value = d2d::rules::eval_calc(game_data->skills, skill->aura_calc[k], {}, skill->id, state.level) });
-        return skill_level(*game_data, actor->character, id, extra);
+        return skill_level(*game_data, hero.character, id, extra);
     };
 }
 
@@ -323,7 +325,7 @@ auto World::take_character(const Character& entering) -> void {
         // The save's maxima are its own (Fight::own_stats): the last game's
         // gear and Battle Orders shares go, or the next refresh adds none and
         // the next save takes them off again.
-        actor->item_max = {}; actor->bo_life = actor->bo_mana = 0;
+        actor->item_max = {}; actor->bo_life = actor->bo_mana = 0; actor->stamina_share = 0;
         actor->held.reset();
         actor->store = {};
     }
@@ -352,9 +354,17 @@ auto World::lay_save_corpse(const Character& entering) -> void {
 
 // The quests hear of them through their +0xd8s (join_more), not the
 // +0xd4s the game's first player ran (FUN_00546270).
-auto World::join(const Character& entering) -> Player& {
+// The item records a save holds: its list's, the corpse's and the merc's, a socketed item each a record.
+static std::size_t saved_records(const std::vector<d2d::d2s::Item>& list) {
+    std::size_t records = 0;
+    for (const auto& item : list) records += 1 + item.socketed_items.size();
+    return records;
+}
+
+auto World::join(const Character& entering, bool own_screen) -> Player& {
         Player& was = *actor;
         Player& player = add_player();
+        player.own_screen = own_screen;
         act_as(player);
         take_character(entering);
         // They play the game's difficulty (the first player's), in its act.
@@ -371,10 +381,21 @@ auto World::join(const Character& entering) -> Player& {
         player.target_x = player.player.x; player.target_y = player.player.y;
         player.player.goal_x = player.target_x; player.player.goal_y = player.target_y;   // the path's SP3 with it (Hero::target_x)
         player.player.dir = 4;
-        spawn_merc();
+        spawn_merc(true);
+        if (entering.fresh) {                          // FUN_00569f80, as World::enter: its seed, then its start items
+            fight.player_joins(0, 0);
+            start_items();
+        } else fight.player_joins(saved_records(entering.items) + saved_records(entering.corpse), saved_records(entering.merc_items));
         lay_save_corpse(entering);
         item_ids();
         d2d::log::info("{} joins the game (player {})", player.character.name, player.id);
+        // d2d (deviations.md 7): as if the first player invited them and they accepted (world/party.cpp).
+        if (!own_screen || auto_party) {
+            act_as(lead());
+            party_action(player, 6, 0, now);
+            act_as(player);
+            party_action(lead(), 8, 0, now);
+        }
         act_as(was);
         return player;
     }
@@ -391,6 +412,11 @@ auto World::leave(int id) -> std::string {
         const auto why = save();
         d2d::log::info("{} leaves the game (player {})", actor->character.name, id);
         close_portal_pair((*found)->portal_pair);   // their town portal closes
+        // FUN_00555600 -> FUN_005407a0: out of their party; FUN_005349d0 -> FUN_0055b790: every
+        // player's node toward them goes (FUN_0055b1e0), then their own.
+        party_remove(**found);
+        each_player_anywhere([&](Player& other) { other.relations.remove(other.id, id); });
+        (*found)->relations = {};
         if (found == players.begin()) {
             // The first player: the next one takes their place (slot [0], what
             // the client's `hero` is), the game goes on.
@@ -436,14 +462,41 @@ auto World::enter(const Character& entering) -> void {
         if (level->start.first >= 0) std::tie(actor->player.x, actor->player.y) = level->nearest_free(level->start.first, level->start.second);
         actor->target_x = actor->player.x; actor->target_y = actor->player.y;
         actor->player.goal_x = actor->target_x; actor->player.goal_y = actor->target_y;   // the path's SP3 with it (Hero::target_x)
-        spawn_merc();
+        spawn_merc(true);
         lay_save_corpse(entering);                    // by the town's start, the player standing there
         new_game();
+        if (entering.fresh) {                          // FUN_00569f80: the player's seed (join init), then its start items
+            fight.player_joins(0, 0);
+            start_items();
+        } else fight.player_joins(saved_records(entering.items) + saved_records(entering.corpse), saved_records(entering.merc_items));
         act5_hide();                                  // a5q3's join: Anya home, Nihlathak gone (Anya's state grown in)
         grow_states(npc_states, *level);
         for (std::size_t i = 0; i < level->npcs.size() && i < npc_states.size(); ++i)
             if (level->npcs[i].quest == d2d::rules::CainQuest::kQuest) npc_states[i].hidden = !cain.camp_cain;
         show_palace();                                // a save left in act 2 starts in Lut Gholein
+    }
+
+// A fresh character's items are made in its first game, after its seed (FUN_00569f80 -> FUN_00534f10, in
+// CharStats slot order): each by FUN_00534c70 through FUN_00559ce0, the maker a drop's is (FUN_00558d90: its
+// two game seed steps, unit seed and own), normal at ilvl 1 (FUN_00558200, a level 1 player's), its record's
+// +0x80 bits 8 (no sockets: FUN_00556b60 still draws) and 2 (no ethereal: FUN_00556ca0 draws nothing) set by
+// its two 1s (0x534c95 / 0x534c97). Then the first slot's StartSkill stat, the stack full and the durability
+// at its max (FUN_00534d60), as new_character set them, and its place (new_character's).
+auto World::start_items() -> void {
+        auto& game_seed = fight.spawning.game;
+        for (auto& item : actor->character.items) {
+            d2d::rules::Rng unit_seed{ game_seed.next() }, own_seed{ game_seed.next() };
+            auto made = d2d::rules::generate_item(game_data->rules, item.code, 1, 2, own_seed, &unit_seed, nullptr, false, actor->character.header.active_difficulty(), 0,
+                                                  !actor->character.expansion, d2d::rules::kNoEthereal | d2d::rules::kNoSockets);
+            for (const auto& prop : item.props)
+                if (prop.stat == d2d::d2s::kSingleSkill) made.props.push_back(prop);
+            made.location = item.location; made.slot = item.slot; made.column = item.column; made.row = item.row; made.panel = item.panel;
+            if (item.quantity >= 0) made.quantity = item.quantity;
+            if (made.max_durability > 0) made.durability = made.max_durability;
+            made.id = -1;
+            item = std::move(made);
+        }
+        for (auto& item : actor->character.items) d2d::rules::replenish_arm(game_data->rules, item);
     }
 
 auto World::new_game() -> void {
@@ -512,7 +565,7 @@ auto World::new_game() -> void {
         actor->pick_item = -1;
     }
 
-auto World::spawn_merc() -> void {
+auto World::spawn_merc(bool from_save) -> void {
         actor->merc.reset();
         const auto& header = actor->character.header;
         if (const auto found = game_data->mercs.find(header.merc_type); header.merc_seed && !header.merc_dead && found != game_data->mercs.end()) {
@@ -523,7 +576,7 @@ auto World::spawn_merc() -> void {
             std::tie(actor->merc->unit.x, actor->merc->unit.y) = level->nearest_free(actor->player.x + 1, actor->player.y + 1);
             actor->merc_npc = &found->second.npc;
             actor->merc_listed = ++actor->list_serial;   // FUN_005b1900 (hire, join, FUN_00579aa0's revive): the newest in the player's list
-            fight.merc_joins();
+            fight.merc_joins(from_save);
         }
     }
 

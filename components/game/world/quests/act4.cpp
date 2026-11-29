@@ -52,7 +52,7 @@ auto World::seal_boss(const Level& where, int superunique, int x, int y) -> void
         const int diff = actor->character.header.active_difficulty();
         const auto& row = game_data->superuniques[std::size_t(superunique)];
         const auto [at_x, at_y] = where.nearest_free((float(x) + 0.5f) / 5, (float(y) + 0.5f) / 5);
-        auto boss = make_monster(*game_data, row.type, at_x, at_y, fight.rng, diff, false, fight.game_players(), where.id);
+        auto boss = make_monster(*game_data, row.type, at_x, at_y, fight.rng, diff, false, fight.game_players(), where.id, d2d::rules::Rng{ fight.spawning.game.next() }, fight.spawning.region(where.id));
         // An ancient's gear (rules::ancient_gear), made in FUN_005b2a00 before FUN_005a49b0's superunique
         // setup: at its start level.
         std::vector<d2d::rules::SpawnGear> gear;
@@ -62,15 +62,17 @@ auto World::seal_boss(const Level& where, int superunique, int x, int y) -> void
             gear.push_back({ std::move(code), loc, 4, d2d::rules::start_level(type_info, diff, area_monster_level(*game_data, where.id, diff)), unit_seed, item_seed });
         }
         const auto worn = spawn_gear(*game_data, gear, diff);
-        make_boss(*game_data, boss, d2d::rules::Boss::superunique, row.mods, superunique, 0, diff, fight.rng, fight.game_players(), gear.empty() ? nullptr : &worn);
+        make_boss(*game_data, boss, d2d::rules::Boss::superunique, row.mods, superunique, 0, diff, boss.seed, fight.game_players(), gear.empty() ? nullptr : &worn);
+        finish_unit_seed(*game_data, boss);   // its life on its unit seed, then the rest of the stat init's draws
         boss.aware = true;
         const int minion = game_data->monsters.types[std::size_t(row.type)].minion[0] >= 0 ? game_data->monsters.types[std::size_t(row.type)].minion[0] : row.type;
         const int count = row.min_grp + int(fight.rng.next() % std::uint32_t(std::max(row.max_grp - row.min_grp + 1, 1)));
         const int leader = fight.add_monster(std::move(boss), &where);
         for (int i = 0; i < count; ++i) {
             const auto [minion_x, minion_y] = where.nearest_free(at_x + float(i % 3 - 1) * 0.6f, at_y + float(i / 3 - 1) * 0.6f);
-            auto follower = make_monster(*game_data, minion, minion_x, minion_y, fight.rng, diff, false, fight.game_players(), where.id);
-            make_boss(*game_data, follower, d2d::rules::Boss::minion, row.mods, -1, 0, diff, fight.rng, fight.game_players());   // its mods' inits (FUN_0058f380)
+            auto follower = make_monster(*game_data, minion, minion_x, minion_y, fight.rng, diff, false, fight.game_players(), where.id, d2d::rules::Rng{ fight.spawning.game.next() }, fight.spawning.region(where.id));
+            make_boss(*game_data, follower, d2d::rules::Boss::minion, row.mods, -1, 0, diff, follower.seed, fight.game_players());   // its mods' inits (FUN_0058f380)
+            finish_unit_seed(*game_data, follower);
             follower.aware = true;
             follower.leader = leader;                                 // its leader the seal's boss (FUN_0058f380: the group it joins)
             fight.add_monster(std::move(follower), &where);
@@ -279,12 +281,12 @@ auto World::act4_update(std::uint32_t now_ms) -> void {
         }
         // A log moved with flag 1 (FUN_00544300): sent again (S->C 0x5d) to
         // each player its record's callback passes (FUN_005b3940, FUN_005b4e40, FUN_005b59c0).
-        for (auto [news, quest] : { std::pair{ &izual.news, d2d::rules::IzualQuest::kQuest }, { &hellforge.news, d2d::rules::HellforgeQuest::kQuest },
-                                    { &terror.news, d2d::rules::TerrorQuest::kQuest } })
+        for (auto [news, quest, log] : { std::tuple{ &izual.news, d2d::rules::IzualQuest::kQuest, &izual.log }, { &hellforge.news, d2d::rules::HellforgeQuest::kQuest, &hellforge.log },
+                                    { &terror.news, d2d::rules::TerrorQuest::kQuest, &terror.log } })
             if (std::exchange(*news, false))
                 for (auto& player : players) {
                     const auto difficulty = std::size_t(std::clamp(player->character.header.active_difficulty(), 0, 2));
-                    if (d2d::rules::quest_log_goes_to(player->character.header.quests[difficulty], quest)) player->events.push_back(ev::QuestNews{ quest });
+                    if (d2d::rules::quest_log_goes_to(player->character.header.quests[difficulty], quest)) player->events.push_back(ev::QuestNews{ quest, *log });
                 }
         // The seals' bosses at their flash's event 7 (FUN_005b5750 -> FUN_00545c30).
         const Level* sanctuary = game_data->level(d2d::rules::level_ids::kChaosSanctuary);
@@ -338,7 +340,7 @@ auto World::act4_update(std::uint32_t now_ms) -> void {
             if (start != sanctuary->npcs.end()) {
                 const int diff = actor->character.header.active_difficulty();
                 const auto [at_x, at_y] = sanctuary->nearest_free(start->x, start->y);
-                auto diablo = make_monster(*game_data, d2d::rules::TerrorQuest::kDiablo, at_x, at_y, fight.rng, diff, true, fight.game_players(), sanctuary->id);
+                auto diablo = make_monster(*game_data, d2d::rules::TerrorQuest::kDiablo, at_x, at_y, fight.rng, diff, true, fight.game_players(), sanctuary->id, d2d::rules::Rng{ fight.spawning.game.next() }, fight.spawning.region(sanctuary->id));
                 if (const auto boss = d2d::rules::act_boss(diablo.type, game_data->monsters.types[std::size_t(diablo.type)].base)) {   // FUN_005b1cf0
                     diablo.boss = d2d::rules::Boss::unique;
                     diablo.mods = boss->mods;

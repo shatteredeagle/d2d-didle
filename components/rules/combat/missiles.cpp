@@ -20,13 +20,27 @@ namespace d2d::rules {
 
 // A frame moves it velocity / 4096 subtiles (FUN_006502d0: x 0x400 >> 6,
 // then x the unit vector >> 12).
-int missile_velocity(int vel, int vel_lev, int level) {
-    return ((vel + vel_lev * level / 8) << 8) * 75 / 100;
+// FUN_0059fa30: (Vel + VelLev x lvl / 8) << 8, x the owner's Slow Missiles % (0x59fb5d) when its state
+// 0x57 is on and the row CanSlow (+4 bit 8), then x 75 / 100.
+int missile_velocity(int vel, int vel_lev, int level, int slow_pct) {
+    int velocity = (vel + vel_lev * level / 8) << 8;
+    if (slow_pct >= 0) velocity = velocity * slow_pct / 100;
+    return velocity * 75 / 100;
 }
 
 // Its life in frames, Range + LevRange x lvl (FUN_0064a330 keeps it a short).
 int missile_range(int range, int lev_range, int level) {
     return std::clamp(range + lev_range * level, -0x8000, 0x7fff);
+}
+
+// FUN_005ae780: none with no owner, its owner dead (FUN_005541b0) or its room a town's (FUN_0061ab00): it returns 2
+// before the step. Else, with a target (data +0x28 bit 1) alive and the owner's foe (FUN_00554200), it turns to it
+// (FUN_00649970) when its frames left (FUN_0064a380, data +0x10; the step FUN_005ae1f0 ticks it down after) are a
+// multiple of Param1 (at most 0: 5) and it's 4..24 off (FUN_006416d0, 0x5ae86a); then it steps (tools/emu/guided.py).
+GuidedFrame guided_frame(bool owner_alive, bool town, bool target_foe, int param1, int frames_left, int apart) {
+    if (!owner_alive || town) return GuidedFrame::ends;
+    const int every = param1 > 0 ? param1 : 5;
+    return target_foe && frames_left % every == 0 && apart >= 4 && apart <= 24 ? GuidedFrame::turns : GuidedFrame::flies;
 }
 
 // Draws on {the owner's stat 0x148 (pierce_idx), 666} count while each
@@ -68,6 +82,16 @@ int aim_direction(std::uint32_t x, std::uint32_t y, std::uint32_t to_x, std::uin
 
 // Each axis is a step of `seed` modulo 0x28, then less 0x14, so
 // -20..19. A (0, 0) pair is stored as x = 0x14.
+// FUN_005afb80 0x5afcae..0x5afceb: FUN_0064a730's data +0x28 into FUN_00650e40, two FUN_0045c390(2r + 1), FUN_00650e50's
+// low word back through FUN_0064a710.
+std::pair<int, int> volcano_throw(Rng& missile_seed, std::uint32_t& data, int radius) {
+    missile_seed = Rng{ data };
+    const int offset_x = missile_seed(2 * radius + 1) - radius;
+    const int offset_y = missile_seed(2 * radius + 1) - radius;
+    data = missile_seed.low;
+    return { offset_x, offset_y };
+}
+
 std::pair<int, int> release_spread_offset(Rng& seed) {
     const int offset_x = seed(0x28) - 0x14;
     const int offset_y = seed(0x28) - 0x14;

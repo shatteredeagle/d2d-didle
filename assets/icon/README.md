@@ -23,6 +23,7 @@ The rest are rendered from it (rsvg-convert, ImageMagick, macOS iconutil):
 | `d2d.ico` + `d2d.rc` | d2d-launcher.exe, d2d.exe (Windows) |
 | `d2d.png` (256) | the launcher's window icon (Qt resource) |
 | `d2d.bmp` (64, BMP4 with alpha) | d2d's window/dock icon (SDL_LoadBMP, embedded at configure) |
+| `android/` (res tree: `mipmap-*`, `values`) from `d2d.icns` (`android-icon.py`) | the Android APK's adaptive launcher icon: foreground, monochrome (themed icons), background `#1e1b1b` |
 | `hero.png` (1120 wide) | the launcher's banner, 2x its 560 px width |
 
 `steam-*.png` (capsule 600x900, wide 920x430, hero 1920x620, logo) are the pixel icon `d2d.png` centred on a dark background (logo: transparent), made for d.idle; the old per-file svg masters and `steam-render.sh` were removed.

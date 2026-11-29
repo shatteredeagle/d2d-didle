@@ -79,8 +79,8 @@ int skill_class(const d2d::rules::Skill& skill) {
 // stop a falling rate (0x5a695c). A rate of 0 ends the event; life stays 0..max, and at 0 the pet dies. Under a point
 // of life the poison takes nothing in a town or out of a room (`town`: FUN_0061ab00, tools/emu/pet_poison_town.py).
 // ponytail: which runs first in a frame, a pet's hits or its event 3, isn't traced: here the hits (tick.cpp).
-// ponytail: preventheal and open wounds (state 0x34 by stat 117, 0x3e by stat 135) come only from a player's hits
-// (FUN_0057d810, FUN_005bfe60), and no player strikes a pet in d2d (no enemy players): the pet keeps neither.
+// Preventheal and open wounds (state 0x34 by stat 117, 0x3e by stat 135) come only from a player's hits
+// (FUN_0057d810, FUN_005bfe60), and a pet's foes in d2d's games are monsters (no hostile players): it keeps neither.
 void pet_regen(const GameData& game_data, Monster& monster, bool town, std::uint32_t now_ms) {
     if (monster.regen_from == 0 || now_ms < monster.regen_from || !monster.alive()) return;
     const bool poisoned = now_ms < monster.poison_until && monster.poison_rate > 0;
@@ -97,7 +97,7 @@ void pet_regen(const GameData& game_data, Monster& monster, bool town, std::uint
 // with it (FUN_005a2d10: FUN_0058f380 -> FUN_005a2cc0, then FUN_005a7e60 mode 0, no credit). The first piece's owner is
 // the Necromancer, not a monster, so it falls alone (FUN_0058f380 walks a monster owner's list only); so does a later
 // one whose first is gone (FUN_00552f60 finds no owner by its id).
-// ponytail: a piece that ends by its time (pets_turn) dies after this frame's check, so the rest fall a frame later.
+// A piece that ends by its time dies before the check (pets_turn), so the rest fall the same frame.
 void prison_falls(std::vector<Fight::Pet>& pets, const GameData& game_data, std::uint32_t now_ms) {
     for (auto& pet : pets) {
         if (pet.monster.alive() || pet.monster.party_owner < 0) continue;
@@ -142,7 +142,7 @@ auto Fight::clay_slows(const Pet& pet, const Foe& foe, std::uint32_t now_ms) -> 
             }
     }
 
-auto Fight::pet_foe(const Pet& pet) const -> Foe {
+auto Fight::pet_foe(Pet& pet) const -> Foe {
         const auto swung = pet.monster.classic_stats();                 // a revived one's swing in a classic game
         auto fighter = d2d::rules::simple_fighter(swung.a1_min, swung.a1_max, swung.to_hit,
                                                   pet.monster.stats.armor_class * (100 + pet_buff_stat(pet, d2d::d2s::kSkillArmorPercent)) / 100);   // Shout's
@@ -156,6 +156,7 @@ auto Fight::pet_foe(const Pet& pet) const -> Foe {
         Foe foe{ pet.monster.unit.x, pet.monster.unit.y, pet.monster.stats.level, pet.monster.alive() && pet.monster.mode != "DT" && pet.shot_skill < 0 && !still && pet.where == level,
                  pet.monster.unit.walking, fighter };
         foe.pet = true; foe.size = type_info.size; foe.threat = type_info.threat; foe.id = pet.monster.id; foe.listed = pet.listed; foe.room_stamp = pet.monster.unit.room_stamp;
+        foe.seed = &pet.monster.seed;
         monster_foe_props(*game_data, pet.monster, foe);
         foe.life_pct = int(std::int64_t(pet.monster.hit_points) * 100 / std::max(pet.monster.stats.hit_points, 1));
         const auto& own = type_info.diff[std::size_t(pet.monster.difficulty)].res;
@@ -215,7 +216,7 @@ auto Fight::pet_aura(Pet& pet, std::uint32_t now_ms) -> void {
                                                    .ehi = d2d::rules::elem_damage(game_data->skills, *skill, calc_env(), pet.aura_level, true) };
         for (std::size_t i = 0; i < monsters.size(); ++i)
             if (monsters[i].targetable() && std::hypot(monsters[i].unit.x - pet.monster.unit.x, monsters[i].unit.y - pet.monster.unit.y) * 5 <= float(radius))
-                land(i, d2d::rules::missile_blow(damage, target_of(i), {}, rng), false, now_ms, pet.monster.id);
+                land(i, d2d::rules::missile_blow(damage, target_of(i), {}, pet.monster.seed), false, now_ms, pet.monster.id);   // the aura's owner's seed
     }
 
 // The Fire Golem's death blast (MonUMod 31 goboom, FUN_005a2840) and a
@@ -363,10 +364,22 @@ auto Fight::pet_swing(const Pet& pet) const -> d2d::rules::Fighter {
 // stat 25 (a curse on it: Weaken) in the same damage % sum before the roll,
 // as FUN_0057b420 reads the unit's stat 25 whole: the weapon's, floored at
 // -90 (0x57b5a8), and the kick's (FUN_00646280).
+// Venom on it (Skills 278: stats 57, 58, 101, pet_buffs): FUN_0057b7d0 rolls
+// the unit's whole stats 57 / 58 and, with that roll nonzero, takes a
+// positive stat 101 as the length before stat 59 (tools/emu/venom_length.py),
+// so the gear's poison runs over Venom's length too, as the player's does.
 auto Fight::shadow_fighter(const Pet& pet, d2d::rules::Fighter fighter) -> d2d::rules::Fighter {
         const int percent = pet_buff_stat(pet, d2d::d2s::kDamagePercent);
         fighter.phys_pct = std::max(fighter.phys_pct + percent, -90);
         fighter.kick_pct += percent;
+        if (const int length = pet_buff_stat(pet, d2d::d2s::kPoisonOverrideLength); length > 0) {
+            const auto total = [&](int rate) { return int(std::int64_t(rate) * length / 256 * (100 + fighter.poison_mastery) / 100); };
+            auto& rate = fighter.elem_stats[3];
+            rate.first += pet_buff_stat(pet, d2d::d2s::kPoisonMinDamage);
+            rate.second += pet_buff_stat(pet, d2d::d2s::kPoisonMaxDamage);
+            fighter.elem[3] = { total(rate.first), total(rate.second) };
+            fighter.poison_len = length;
+        }
         return fighter;
     }
 
@@ -408,11 +421,16 @@ auto Fight::pet_skill_damage(Pet& pet) -> void {
 // FUN_005e0400) only stand (pet.idle).
 auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -> void {
         for (auto& pet : actor->pets) (void)golem_blast(pet, now_ms);
+        // A pet whose time is up dies now (mode 0), so a Bone Prison piece's partydead takes the rest this frame.
+        for (auto& pet : actor->pets)
+            if (pet.until && now_ms >= pet.until && pet.monster.alive()) { pet.monster.hit_points = 0; set_mode(*game_data, pet.monster, "DT", now_ms); }
         prison_falls(actor->pets, *game_data, now_ms);
         std::erase_if(actor->pets, [&](const Pet& pet) { return !pet.monster.alive() && pet.monster.mode == "DT" && now_ms >= pet.monster.mode_until && !blast_due(pet.monster); });
-        const auto save_class = std::size_t(std::max(actor->character.character_class, 0));
         for (const auto& made : std::exchange(actor->pet_summons, {}))            // a Shadow's traps and Blade Sentinel from last turn
-            if (const auto* skill = game_data->skills.get(made.skill)) summon(*skill, made.level, made.x, made.y, now_ms);
+            if (const auto* skill = game_data->skills.get(made.skill)) {
+                if (skill->srvdofunc == ServerDoFunction::kBladeSentinel) blade_sentinel(*skill, made.level, made.from_x, made.from_y, made.x, made.y, made.caster_level, now_ms);
+                else summon(*skill, made.level, made.x, made.y, now_ms);
+            }
         for (auto& pet : actor->pets)   // the pet's own room (FUN_00620bb0 on the unit, FUN_0061ab00): one left behind keeps its level's
             pet_regen(*game_data, pet.monster, !pet.where || d2d::rules::level_ids::is_town(pet.where->id), now_ms);
         for (auto& pet : actor->pets) {
@@ -424,16 +442,21 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
             if (!monster.alive() || pet.where != level) continue;
             unit.turns_on = true;                                        // a monster unit's turn, a step a frame (turn_frame)
             if (!unit.walking) turn_frame(unit);
+            pet_breath(pet, now_ms);
             pet_skill_damage(pet);                                          // its swings at the owner's level now
             for (const auto& buff : pet.buffs)                              // a Shadow's Blade Shield, as the player's
                 if (const auto* skill = game_data->skills.get(buff.skill); skill && skill->srvdofunc == ServerDoFunction::kBladeShield && now_ms >= pet.blade_next) {
                     pet.blade_next = now_ms + std::uint32_t(std::max(calc(*skill, skill->perdelay_calc, buff.level), 1)) * 40;
-                    blade_shield(*skill, buff.level, unit.x, unit.y, actor->player_combat, false, monster.id, now_ms);
+                    blade_shield(*skill, buff.level, unit.x, unit.y, actor->player_combat, false, monster.id, monster.seed, now_ms);
                 }
             if (pet.until && now_ms >= pet.until) { monster.hit_points = 0; set_mode(*game_data, monster, "DT", now_ms); continue; }
             if (monster.mode == "KB") { if (d2d::game::knock_slide(monster, now_ms)) continue; set_mode(*game_data, monster, "GH", now_ms); }   // knocked back, then its get-hit
+            // An Inferno Sentry's breath holds its skill's mode (FUN_005cc240 / do 95), and a monster thinks only once
+            // its mode ends: no shot is spent before the breath is over.
+            if (monster.breath >= 0) continue;
             const auto& ai_name = game_data->monsters.types[std::size_t(monster.type)].ai_name;
             const bool traced = d2d::rules::traced_pet_ai(ai_name);
+            const bool revived = !traced && ai_name != "NecroPet";       // a revived monster: its own think runs its modes (monster_update)
             if (pet.aura >= 0) pet_aura(pet, now_ms);
             if (pet.idle) continue;                            // Decoy stands where it was cast
             if (pet.seq && (monster.mode == "GH" || monster.mode == "KB" || monster.mode == "DT")) pet.seq = nullptr;   // struck: the sequence is cut
@@ -450,7 +473,7 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 pet.cast = -1;
                 set_mode(*game_data, monster, "NU", now_ms);
             }
-            if (monster.mode != "NU" && monster.mode != "WL" && monster.mode != "RN" && monster.mode != "GH" && monster.mode != "DT") {
+            if (!revived && monster.mode != "NU" && monster.mode != "WL" && monster.mode != "RN" && monster.mode != "GH" && monster.mode != "DT") {
                 if (!monster.struck && (pet.target >= 0 || pet.cast >= 0) && now_ms >= unit.mode_ms + action_due_ms(*game_data, monster, monster.mode)) {   // FUN_005539b0's tick at its mode rate
                     monster.struck = true;
                     const auto monster_index = std::size_t(std::max(pet.target, 0));
@@ -467,11 +490,13 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                         pending.push_back(std::move(x));
                     } else if (monsters[monster_index].targetable() && std::hypot(monsters[monster_index].unit.x - unit.x, monsters[monster_index].unit.y - unit.y) <= kMeleeReach + 0.3f) {
                         auto target = target_of(monster_index);
-                        // A Shadow swings the owner's blow (its copied gear); its skills are shadow_cast's. Its damage rolls on its own
-                        // unit seed too (FUN_0057b420 takes the swinging unit's seed, the pet's and a Shadow's alike).
-                        auto blow = pet.mirror ? d2d::rules::player_blow(shadow_fighter(pet, actor->player_combat), target, monster.stats.level, rng, {}, &monster.seed)
-                                               : d2d::rules::player_blow(pet_swing(pet), target, monster.stats.level, rng, {}, &monster.seed);
-                        if (blow.hit && pet.fire_hi > 0) blow.damage += d2d::rules::resisted(rng.range(pet.fire_lo, pet.fire_hi), target.res[2]);   // Fire Golem
+                        // A Shadow swings the owner's blow (its copied gear); its skills are shadow_cast's. Its rolls are on its own
+                        // unit seed (FUN_0057d9b0, FUN_0057b420 take the swinging unit's, the pet's and a Shadow's alike), the block
+                        // on the struck one's.
+                        auto& struck_seed = monsters[monster_index].seed;
+                        auto blow = pet.mirror ? d2d::rules::player_blow(shadow_fighter(pet, actor->player_combat), target, monster.stats.level, monster.seed, {}, nullptr, &struck_seed)
+                                               : d2d::rules::player_blow(pet_swing(pet), target, monster.stats.level, monster.seed, {}, nullptr, &struck_seed);
+                        if (blow.hit && pet.fire_hi > 0) blow.damage += d2d::rules::resisted(monster.seed.range(pet.fire_lo, pet.fire_hi), target.res[2]);   // Fire Golem
                         pet_strike(pet, monster_index, blow, now_ms);
                     }
                 }
@@ -479,8 +504,8 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 pet.cast = -1;
                 set_mode(*game_data, monster, "NU", now_ms);
             }
-            if (monster.mode == "GH" && now_ms < monster.mode_until) continue;
-            if (monster.mode == "GH") {   // its end (FUN_005a8030) goes to NU, whose start (FUN_005a73e0) files the think aidel on
+            if (!revived && monster.mode == "GH" && now_ms < monster.mode_until) continue;
+            if (!revived && monster.mode == "GH") {   // its end (FUN_005a8030) goes to NU, whose start (FUN_005a73e0) files the think aidel on
                 set_mode(*game_data, monster, "NU", now_ms);
                 if (monster.next_act <= now_ms) {
                     const int aidel = game_data->monsters.types[std::size_t(monster.type)].diff[std::size_t(monster.difficulty)].aidel;
@@ -499,9 +524,6 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
             // (its own size off) a walk to a spot 0x13 about the owner (FUN_005df530); within 1 a back-off 0x13
             // (FUN_005defe0), failing that the walk; the owner dead, never again.
             // Past that step it searches as its monster (below).
-            // ponytail: its think isn't: a stand-in chases the pick in WL and swings A1 (or shoots
-            // its pet missile), else follows at the owner's RunVelocity x 1.1; its MonStats think and skills, and
-            // a monster's missiles hitting monsters, aren't ported for a pet.
             {
                 const auto& kind = game_data->monsters.types[std::size_t(monster.type)];
                 const auto sub = [](float cells) { return int(std::floor(cells * 5)); };
@@ -509,42 +531,51 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 const int gap = d2d::rules::near_distance(owner_x - own_x, owner_y - own_y, kind.size);
                 const auto walk_speed = cells_per_sec(float(kind.velocity)) * float(std::max(kMonsterVelocityPct + pet.speed_pct, 25)) / 100;   // its walk %: 75 + its stats' (FUN_00573cb0)
                 const int stride = int(std::lround(walk_speed * elapsed * 5 * 4096));
+                const int aidel = kind.diff[std::size_t(monster.difficulty)].aidel;
+                const auto walk_ends = [&] {                  // NU: FUN_005a73e0 files its think AIDel frames on (0: 15)
+                    set_mode(*game_data, monster, "NU", now_ms);
+                    if (!monster.think_pending() || monster.next_act <= now_ms) monster.next_act = now_ms + std::uint32_t(aidel > 0 ? aidel : 15) * 40;
+                };
                 if (pet.homing && !unit.path.empty()) {       // the walk the step set going: on to its end
-                    if (!walk_on(*level, unit, stride, crowd)) pet.homing = false;
-                    if (monster.mode != "WL") set_mode(*game_data, monster, "WL", now_ms);
+                    if (!walk_on(*level, unit, stride, crowd)) { pet.homing = false; walk_ends(); }
+                    else if (monster.mode != "WL") set_mode(*game_data, monster, "WL", now_ms);
                     continue;
                 }
                 pet.homing = false;
+                // The step is its think's first (FUN_005b1740 -> FUN_005b10e0): it runs when a think is due.
+                const bool due = monster.think_pending() && now_ms >= monster.next_act && !monster.uninterruptable() && now_ms >= monster.frozen_until
+                                 && now_ms >= monster.stunned_until;   // stunned, FUN_005b10e0 stands it 3 first (monster_update)
                 bool backed = false;
-                if (!monster.leader_lost && kind.can_walk && !dead() && gap <= 1) {   // FUN_005defe0: 0x13 off on each axis, away
+                if (due && !monster.leader_lost && kind.can_walk && !dead() && gap <= 1) {   // FUN_005defe0: 0x13 off on each axis, away
                     const int away_x = own_x < owner_x ? -1 : owner_x < own_x ? 1 : 0, away_y = own_y < owner_y ? -1 : owner_y < own_y ? 1 : 0;
                     backed = set_off(*level, unit, (float(own_x + 0x13 * away_x) + 0.5f) / 5, (float(own_y + 0x13 * away_y) + 0.5f) / 5, false, crowd);
                 }
-                const auto step = d2d::rules::leader_follow(monster.leader_lost ? -1 : 0, 0, kind.can_walk, true, dead(), gap, backed);
-                if (step.cleared) monster.leader_lost = true;
-                if (step.walk) {
-                    const auto [spot_x, spot_y] = d2d::rules::spot_about(monster.seed, owner_x, owner_y, 0x13);
-                    set_off(*level, unit, (float(spot_x) + 0.5f) / 5, (float(spot_y) + 0.5f) / 5, false, crowd);
-                }
-                if (step.acted) {
-                    pet.target = -1;
-                    pet.homing = !unit.path.empty() && walk_on(*level, unit, stride, crowd);
-                    if (monster.mode != (pet.homing ? "WL" : "NU")) set_mode(*game_data, monster, pet.homing ? "WL" : "NU", now_ms);
-                    continue;
+                if (due) {
+                    const auto step = d2d::rules::leader_follow(monster.leader_lost ? -1 : 0, 0, kind.can_walk, true, dead(), gap, backed);
+                    if (step.cleared) monster.leader_lost = true;
+                    if (step.walk) {
+                        const auto [spot_x, spot_y] = d2d::rules::spot_about(monster.seed, owner_x, owner_y, 0x13);
+                        set_off(*level, unit, (float(spot_x) + 0.5f) / 5, (float(spot_y) + 0.5f) / 5, false, crowd);
+                    }
+                    if (step.acted) {
+                        pet.target = -1;
+                        monster.thought_ms = now_ms;              // this think spent on the step
+                        pet.homing = !unit.path.empty() && walk_on(*level, unit, stride, crowd);
+                        if (pet.homing) { if (monster.mode != "WL") set_mode(*game_data, monster, "WL", now_ms); }
+                        else walk_ends();
+                        continue;
+                    }
                 }
             }
             if (pet.target >= 0 && !monsters[std::size_t(pet.target)].alive()) pet.target = -1;
             // Its search is its monster's (FUN_005dd7f0): alignment 2 (FUN_005c55c0's FUN_005543b0), so
-            // FUN_005dd0b0 mode 5 over the monsters about it (search_foe), the player's side its friends.
-            // A revived one keeps its corpse's sighted flag (8: no sight test once it has found one).
-            // It searches on each think, a target or not (its pick replaces the last), the next think
-            // AIDel frames on (FUN_005a73e0's filing, as the get-hit's end above). One that can't walk
-            // (Velocity 0) times its shots by that clock below: it searches when it has no target.
+            // FUN_005dd0b0 mode 5 over the monsters about it, the player's side its friends; a revived one keeps
+            // its corpse's sighted flag (8: no sight test once it has found one). Its think does it (below), on
+            // each think, a target or not. One that can't walk (Velocity 0) searches here when it has no target
+            // and times its shots by its own clock.
             const auto& type_info = game_data->monsters.types[std::size_t(monster.type)];
             const bool standing = type_info.velocity <= 0;
-            if (standing ? pet.target < 0 : now_ms >= monster.next_act) {
-                const int aidel = type_info.diff[std::size_t(monster.difficulty)].aidel;
-                if (!standing) monster.next_act = now_ms + std::uint32_t(aidel > 0 ? aidel : 15) * 40;
+            if (standing && pet.target < 0) {
                 restamp();                                    // the room lists as they stand now
                 std::vector<Foe> foes;
                 foes.reserve(monsters.size());
@@ -554,12 +585,10 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                     foe.x = other.unit.x; foe.y = other.unit.y; foe.level = other.stats.level;
                     foe.alive = other.targetable() && other.mode != "DT";
                     foe.size = other_type.size; foe.threat = other_type.threat; foe.monster = &other; foe.id = other.id; foe.room_stamp = other.unit.room_stamp;
+                    foe.seed = &other.seed;
                 }
                 pet.target = search_foe(*game_data, *level, monster, foes, crowd);
             }
-            // The chase goes in WL: MonStats Velocity (FUN_00621360 mode 1, +0x32) at the walk % from 75
-            // (FUN_00573cb0, 0x573f16) + its velocitypercent, as pet_walking's.
-            const int stride = path_velocity(type_info.velocity, std::max(kMonsterVelocityPct + pet.speed_pct, 25));
             if (standing) {                                  // a Hydra: it stands and shoots what comes in range
                 if (pet.target >= 0 && std::hypot(monsters[std::size_t(pet.target)].unit.x - unit.x, monsters[std::size_t(pet.target)].unit.y - unit.y) > 6.f) pet.target = -1;
                 for (std::size_t i = 0; pet.target < 0 && i < monsters.size(); ++i)
@@ -573,25 +602,34 @@ auto Fight::pets_turn(std::uint32_t now_ms, float elapsed, const Crowd& crowd) -
                 }
                 continue;
             }
-            if (pet.target >= 0) {
-                const auto& target = monsters[std::size_t(pet.target)];
-                const float dx = target.unit.x - unit.x, dy = target.unit.y - unit.y;
-                if (std::hypot(dx, dy) <= (pet.ranged >= 0 ? 6.f : kMeleeReach)) {
-                    turn_to(unit, target.unit.x.subtile(), target.unit.y.subtile());
-                    unit.path.clear(); unit.walking = false;
-                    set_mode(*game_data, monster, "A1", now_ms);
-                    monster.struck = false;
-                    continue;
-                }
-                if (unit.path.empty() || std::hypot(unit.goal_x - target.unit.x, unit.goal_y - target.unit.y) > 1.f)
-                    set_off(*level, unit, target.unit.x, target.unit.y, true, crowd);
-                unit.walking = walk_on(*level, unit, stride, crowd);
-                if (!unit.walking) pet.target = -1;
-            } else {
-                pet_follow(*level, unit, actor->player.x, actor->player.y, cells_per_sec(float(game_data->run_velocity[save_class])) * 1.1f, now_ms, elapsed, crowd);
+            // Past its owner step, its own MonStats think (FUN_005c55c0 swaps no AI): the monster's update, as a
+            // converted monster's, over the monsters as foes (its search mode 5 there, its pick its target); the
+            // blows it lands go on them, a kill its owner's (FUN_0057e7b0).
+            // ponytail: with no monster about (a town, a cleared level) it stands; its think's missed search
+            // (a wander, a stand) isn't run on an empty foe list.
+            // ponytail: its update has no born / seen / open_door / rooms_in_play (a revived shaman's
+            // Resurrect raises nothing, no door, no teleport rooms), no group (FUN_0058f030 makes the player
+            // its owner; d2d's leader is a pack index, -1), and its event 7 at frame + calc1 (FUN_005c55c0,
+            // 0x5c569b..0x5c56ae: MonUMod 0x15) isn't filed.
+            if (monsters.empty()) {
+                if (monster.mode != "NU" && monster.mode != "DT") set_mode(*game_data, monster, "NU", now_ms);
+                pet.target = -1;
+                continue;
             }
-            const std::string_view want = unit.walking ? "WL" : "NU";
-            if (monster.mode != want) set_mode(*game_data, monster, want, now_ms);
+            restamp();                                                  // the room lists as they stand now
+            std::vector<Foe> foes;
+            foes.reserve(monsters.size());
+            for (auto& other : monsters) foes.push_back(monster_foe(other, now_ms));
+            monster.leader = -1;                                        // its leader is its owner (the step above), no pack
+            // Its velocitypercent (Revive's, its buffs') and a curse's damage % on it as a monster's own (the walk %,
+            // the swing); its damagepercent and to-hit % are in its stats already (summon_one).
+            monster.speed_pct = pet.speed_pct;
+            monster.dmg_pct = std::max(pet_buff_stat(pet, d2d::d2s::kDamagePercent), -90);
+            (void)monster_update(*game_data, *level, monster, foes, rng, now_ms, elapsed, crowd, missiles, monsters, nullptr, nullptr, nullptr, nullptr,
+                                 game_players(), &spawning);
+            pet.target = monster.searched;                          // its think's search pick
+            for (std::size_t i = 0; i < foes.size(); ++i)
+                if (!foes[i].blows.empty() || !foes[i].crushed.empty() || foes[i].knocked_from) land_on_monster(i, foes[i], now_ms, true);
         }
     }
 
@@ -810,6 +848,21 @@ auto Fight::pet_second_foe(const Monster& searcher, int size, const Crowd& crowd
         return chosen >= 0 ? sight_index[std::size_t(chosen)] : -1;
     }
 
+// The Blade Sentinel's blade, made once by its think (FUN_005ea540, 0x5ea660): FUN_0056ede0 with EDX its
+// owner (the player: its damage and weapon are the player's, FUN_0064b860) at the pet's subtile, its
+// Skill1's srvmissilea (row +0x48) at its level, then FUN_00621ce0 records the pet as the unit it rides
+// (do 20). The pet takes the owner's attack rating (stat 0x13, FUN_00622560) and item_tohit_percent plus
+// the weapon's mastery (0x77, FUN_00645830): the blade's to-hit is the owner's, as d2d rolls it.
+auto Fight::pet_blade(Pet& pet, std::uint32_t now_ms) -> void {
+        const auto& type_info = game_data->monsters.types[std::size_t(pet.monster.type)];
+        const auto* skill1 = skill_named(type_info.skill[0]);
+        if (!skill1) return;
+        const auto row = game_data->missiles.find(skill1->srvmissilea);
+        if (row == game_data->missiles.end()) return;
+        const float x = (std::floor(pet.monster.unit.x * 5) + 0.5f) / 5, y = (std::floor(pet.monster.unit.y * 5) + 0.5f) / 5;
+        launch(row->second, *skill1, std::max(pet.level, 1), x, y, 0, 0, 10, now_ms).rider = pet.monster.id;
+    }
+
 // A traced pet's frame outside an attack (rules::traced_pet_ai): a walk
 // goes on, then at its think the AI's rules::*_think on a PetScene, its
 // follows and follow-or-fight tests by rules::PetFollow as NecroPet's. The
@@ -819,8 +872,8 @@ auto Fight::pet_second_foe(const Monster& searcher, int size, const Crowd& crowd
 // Vines' and the Sentries' `foe2` is FUN_005ddc30's (0x5ddc30), below.
 // The foe2 poisoned (state 2: its poison running), the pet under
 // Decrepify (0x3c), the owner's life / mana in 256ths.
-// Fenris's rage is pet_cast's (its buff, fenris_rage). Blade Sentinel isn't
-// summoned, so its think doesn't run.
+// Fenris's rage is pet_cast's (its buff, fenris_rage). Blade Sentinel's
+// bladecreeper walks its line (Pet::line) and carries its blade (pet_blade).
 // The Shadows: the Warrior's scene and the Master's think below.
 auto Fight::pet_think_turn(Pet& pet, std::uint32_t now_ms, float elapsed, const Crowd& crowd) -> void {
         using d2d::rules::PetUnit;
@@ -936,6 +989,10 @@ auto Fight::pet_think_turn(Pet& pet, std::uint32_t now_ms, float elapsed, const 
             return row && row->aurastate == "fenris_rage" && now_ms < buff.until;
         });
         scene.velocity = type_info.velocity; scene.run = type_info.run;
+        // Blade Sentinel's (FUN_005ea540): its line's two ends, and its last frame's span, its Skill1's
+        // calc4 (row +0x144) at its level in it (the cast's, FUN_005d5e10 gives it).
+        scene.ends = pet.lined; scene.end = pet.line;
+        if (type_info.ai_name == "BladeCreeper" && skill1) scene.skill_calc = calc(*skill1, skill1->calc[3], std::max(pet.level, 1));
         // How it follows: PetFollow on its PetView (as NecroPet's).
         d2d::rules::PetView view{ .x = pet_x, .y = pet_y, .size = size, .owner_x = sub(actor->player.x), .owner_y = sub(actor->player.y), .owner_mode = actor->owner_mode,
                                   .cur_x = sub(actor->target_x), .cur_y = sub(actor->target_y),
@@ -1188,6 +1245,11 @@ auto Fight::pet_think_turn(Pet& pet, std::uint32_t now_ms, float elapsed, const 
         else if (ai_name == "Totem") d2d::rules::totem_think(brain);
         else if (ai_name == "Vines") d2d::rules::poison_creeper_think(brain);
         else if (ai_name == "CycleOfLife") d2d::rules::cycle_vine_think(brain);
+        else if (ai_name == "BladeCreeper") {
+            const bool unmade = pet.ctrl[2] == 0;
+            d2d::rules::blade_sentinel_think(brain);
+            if (unmade && pet.ctrl[2] != 0) pet_blade(pet, now_ms);         // its missile, once (+0x1c)
+        }
         else d2d::rules::druid_bear_think(brain);
         const auto& act = brain.act;
         monster.force_sight = act.unreachable;
@@ -1261,13 +1323,14 @@ auto Fight::pet_think_turn(Pet& pet, std::uint32_t now_ms, float elapsed, const 
 // (missile_tick, missile do 29 / 33).
 // Vine Attack (do 130): its plague vines from the target's spot, laying a
 // trail every Param1 frames (missile do 26) that poisons who stands in it.
-// ponytail: the recycler's client vines aren't drawn.
+// Its client draws the vines: the delay's client do 51 (missiles_update).
 // Blade Shield's strike (do 54, a periodic skill every perdelay frames:
 // FUN_005d7e10 -> FUN_005d7ce0, each unit by FUN_005d7c40): every monster
 // within aurarange of (x, y), a hit at the skill's to-hit (FUN_006449f0),
 // its own damage (FUN_0056e170, MinDam..MaxDam by level) and the weapon's
 // at SrcDam (FUN_0057b7d0, 32 / 128).
-auto Fight::blade_shield(const d2d::rules::Skill& skill, int lvl, float x, float y, const d2d::rules::Fighter& fighter, bool by_player, int striker, std::uint32_t now_ms) -> void {
+auto Fight::blade_shield(const d2d::rules::Skill& skill, int lvl, float x, float y, const d2d::rules::Fighter& fighter, bool by_player, int striker, d2d::rules::Rng& seed,
+                         std::uint32_t now_ms) -> void {
         const auto env = calc_env();
         d2d::rules::Swing swing;
         swing.ar_pct = d2d::rules::skill_tohit(game_data->skills, skill, env, lvl);
@@ -1277,7 +1340,7 @@ auto Fight::blade_shield(const d2d::rules::Skill& skill, int lvl, float x, float
         const int radius = std::max(calc(skill, skill.aurarange, lvl), 1);
         for (std::size_t j = 0; j < monsters.size(); ++j)
             if (monsters[j].targetable() && std::hypot(monsters[j].unit.x - x, monsters[j].unit.y - y) * 5 <= float(radius))
-                land(j, d2d::rules::player_blow(fighter, target_of(j), int(actor->character.stats.get(d2d::d2s::kLevel)), rng, swing), by_player, now_ms, striker);
+                land(j, d2d::rules::player_blow(fighter, target_of(j), int(actor->character.stats.get(d2d::d2s::kLevel)), seed, swing, nullptr, &monsters[j].seed), by_player, now_ms, striker);
     }
 
 // What a Shadow's self states give it: their aurastats at their levels,
@@ -1344,7 +1407,7 @@ auto Fight::shadow_sequence(Pet& pet, std::uint32_t now_ms) -> void {
 // Dragon Flight plays its sequence (shadow_sequence): an event does the
 // flight (dragon_part 1) or the kick (2), as the player's.
 auto Fight::shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd, int dragon_part) -> void {
-        const auto& monster = pet.monster;
+        auto& monster = pet.monster;
         const auto* skill = game_data->skills.get(pet.cast);
         if (!skill) return;
         const auto listed = std::ranges::find(pet.skill_list, skill->id, &d2d::rules::ShadowListed::id);
@@ -1371,7 +1434,7 @@ auto Fight::shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd, int 
         // Its traps and Blade Sentinel (do 45 / 44): laid at its target (else
         // where it stands) once the pets have had their turns.
         if (skill->srvdofunc == ServerDoFunction::kTrap || skill->srvdofunc == ServerDoFunction::kBladeSentinel) {
-            actor->pet_summons.push_back({ skill->id, lvl, foe.x, foe.y });
+            actor->pet_summons.push_back({ skill->id, lvl, foe.x, foe.y, monster.unit.x, monster.unit.y, monster.stats.level });
             return;
         }
         // Attack with the owner's bow or crossbow shoots its missile (skill_missile: weapon_missile); fire spends no ammo.
@@ -1393,11 +1456,11 @@ auto Fight::shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd, int 
             auto swing = skill_swing(*skill, lvl, calc_env(), false);
             add_charges(pet.charges, fighter, swing, false);
             const auto target_view = target_of(std::size_t(target));
-            auto blow = d2d::rules::player_blow(fighter, target_view, monster.stats.level, rng, swing);
+            auto blow = d2d::rules::player_blow(fighter, target_view, monster.stats.level, monster.seed, swing, nullptr, &monsters[std::size_t(target)].seed);
             const auto frozen = freeze_on(std::size_t(target), target_view, blow, swing.freeze_len);
             pet_strike(pet, std::size_t(target), blow, now_ms);
             stand(std::size_t(target), frozen, now_ms);
-            release(pet.charges, std::size_t(target), now_ms, false);
+            release(pet.charges, std::size_t(target), now_ms, false, pet.monster.seed);
             return;
         }
         if (target < 0 || (skill->id != 0 && skill_kind(*skill, missile_weapon(*game_data, gfx())) != 1)) return;
@@ -1406,20 +1469,15 @@ auto Fight::shadow_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd, int 
         // takes the charges' bonus and releases them on a hit.
         auto swing = skill->id == 0 ? d2d::rules::Swing{} : skill_swing(*skill, lvl, calc_env(), false);
         auto fighter = shadow_fighter(pet, swing.kick ? actor->pf_kick : actor->player_combat);
-        if (const int length = pet_buff_stat(pet, d2d::d2s::kPoisonLength); length > 0) {   // Venom: its poison on the blow
-            auto& [low, high] = fighter.elem[3];
-            low += pet_buff_stat(pet, d2d::d2s::kPoisonMinDamage) * length / 256; high += pet_buff_stat(pet, d2d::d2s::kPoisonMaxDamage) * length / 256;
-            fighter.poison_len = std::max(fighter.poison_len, length);
-        }
         const bool finishing = finisher(skill);
         if (finishing) add_charges(pet.charges, fighter, swing, false);
         const auto target_view = target_of(std::size_t(target));
-        auto blow = d2d::rules::player_blow(fighter, target_view, monster.stats.level, rng, swing);
+        auto blow = d2d::rules::player_blow(fighter, target_view, monster.stats.level, monster.seed, swing, nullptr, &monsters[std::size_t(target)].seed);
         const auto frozen = freeze_on(std::size_t(target), target_view, blow, swing.freeze_len);
         pet_strike(pet, std::size_t(target), blow, now_ms);
         stand(std::size_t(target), frozen, now_ms);
         if (blow.hit && skill->srvstfunc == ServerStartFunction::kChargeUp) charge(pet.charges, *skill, lvl, now_ms, unit_key(kSoundOnMonster, pet.monster.id), pet.monster.unit.x, pet.monster.unit.y);
-        if (blow.hit && finishing) release(pet.charges, std::size_t(target), now_ms, false);
+        if (blow.hit && finishing) release(pet.charges, std::size_t(target), now_ms, false, pet.monster.seed);
     }
 
 auto Fight::pet_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd) -> void {
@@ -1486,6 +1544,9 @@ auto Fight::pet_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd) -> void
                     if (given_id == skill->id) cast_level = given_level;
                 const auto& corpse = monsters[std::size_t(target)].unit;
                 launch(recycler->second, *skill, cast_level, corpse.x, corpse.y, 0, 0, recycler->second.range, now_ms);
+                // Its client do 51 hides the corpse with the explosion at age CltParam2 (FUN_004d5dd0, 0x4d5f02).
+                if (recycler->second.clt_do == 51 && recycler->second.clt_sub2_info)
+                    monsters[std::size_t(target)].corpse_hide_at = now_ms + std::uint32_t(std::max(recycler->second.clt_params[1], 0)) * 40;
             }
             return;
         }
@@ -1504,7 +1565,8 @@ auto Fight::pet_cast(Pet& pet, std::uint32_t now_ms, const Crowd& crowd) -> void
         }
         if (!alive) { monsters[std::size_t(target)].corpse_used = true; return; }
         if (std::hypot(monsters[std::size_t(target)].unit.x - monster.unit.x, monsters[std::size_t(target)].unit.y - monster.unit.y) <= kMeleeReach + 0.3f)
-            pet_strike(pet, std::size_t(target), d2d::rules::player_blow(pet_swing(pet), target_of(std::size_t(target)), monster.stats.level, rng, {}, &monster.seed), now_ms);
+            pet_strike(pet, std::size_t(target), d2d::rules::player_blow(pet_swing(pet), target_of(std::size_t(target)), monster.stats.level, monster.seed, {}, nullptr,
+                                                                         &monsters[std::size_t(target)].seed), now_ms);
     }
 
 }  // namespace d2d::game

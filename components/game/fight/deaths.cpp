@@ -419,9 +419,9 @@ auto Fight::blast_reaches(const Monster& monster, const Foe& foe, int radius) co
 // Fire Enchanted's death blast (uniques.hpp fire_blast): physical and
 // fire, each a 64th of the roll in 256ths, on everyone within
 // difficulty + 4 subtiles; the corpse's guts (monstercorpseexplode).
-auto Fight::fire_blast(const Monster& monster, std::span<Foe> foes, std::uint32_t now_ms) -> void {
+auto Fight::fire_blast(Monster& monster, std::span<Foe> foes, std::uint32_t now_ms) -> void {
         const auto [low, high] = d2d::rules::fire_blast(monster.stats.hit_points, monster.difficulty);
-        const int pts = (low + rng(std::max(high - low, 1))) * 64 / 256;
+        const int pts = (low + monster.seed(high - low)) * 64 / 256;   // FUN_005a2620: rand(high - low) on its seed (0x5a27d6)
         for (auto& foe : foes) {
             if (!blast_reaches(monster, foe, monster.difficulty + 4)) continue;
             d2d::rules::Taken taken;
@@ -446,21 +446,23 @@ auto Fight::killed(std::size_t monster_index, std::uint32_t now_ms, bool credit)
             kills.push_back({ monster.type, monster.unit.x, monster.unit.y, monster.stats.level, monster.super, monster.id, 0 });
             return;
         }
-        // Who gets the experience (FUN_0057e990): alone, the killer; in a
-        // party (local co-op: everyone), its members alive within 80
-        // subtiles of the dead (dx² + dy² <= 0x1900, FUN_0057e5a0) share it
-        // by level (rules::party_shares) — one of them leaves it all the
-        // killer's, none nobody's.
+        // Who gets the experience (FUN_0057e990): alone (FUN_00554630 -1:
+        // in no party, wherever they stand; FUN_0057e510), the killer; in a
+        // party (FUN_005405a0: the killer's party on its level; local co-op is
+        // one), its members alive within 80 subtiles of the dead (dx² + dy²
+        // <= 0x1900, FUN_0057e5a0) share it by level (rules::party_shares) —
+        // one of them leaves it all the killer's, none nobody's.
         Hero& killer = *actor;
         if (!monster.no_exp) merc_share(monster);
         if (monster.no_exp) {
-        } else if (heroes.size() == 1) {
+        } else if (heroes.size() == 1 || killer.party < 0) {
             gain_exp(monster.stats.exp, monster, now_ms);
         } else {
             std::vector<Hero*> members;
             std::vector<int> levels;
             const auto subtile = [](float value) { return int(std::floor(value * 5)); };
             for (Hero* hero : heroes) {
+                if (hero != &killer && hero->party != killer.party) continue;
                 act_as(*hero);
                 const int dx = subtile(monster.unit.x) - subtile(hero->player.x), dy = subtile(monster.unit.y) - subtile(hero->player.y);
                 if (dead() || std::uint32_t(dx * dx + dy * dy) > 0x1900u || members.size() >= 8) continue;
@@ -505,13 +507,18 @@ auto Fight::merc_share(const Monster& monster) -> void {
     }
 
 // The players in the game (game_players: the /players count when it's
-// larger) and those of them alive (the party on the level: one screen),
-// for NoDrop (Loot::drop); alone, game_players() and 1.
+// larger) and those of the killer's party alive on the level (FUN_005405a0
+// with FUN_005404f0; no party, the killer), for NoDrop (Loot::drop); alone,
+// game_players() and 1.
 auto Fight::drop_counts() -> std::pair<int, int> {
         if (heroes.size() == 1) return { game_players(), 1 };
         Hero& was = *actor;
         int alive = 0;
-        for (Hero* hero : heroes) { act_as(*hero); alive += dead() ? 0 : 1; }
+        for (Hero* hero : heroes) {
+            if (hero != &was && (was.party < 0 || hero->party != was.party)) continue;
+            act_as(*hero);
+            alive += dead() ? 0 : 1;
+        }
         act_as(was);
         return { game_players(), std::max(alive, 1) };
     }
@@ -537,7 +544,8 @@ auto Fight::merc_strike(std::size_t target, const d2d::rules::Swing& swing, std:
         // No steal divisor: FUN_0057c420 divides a player's leech by DifficultyLevels' LifeStealDivisor / ManaStealDivisor
         // (0x57c49e..0x57c4ce), a hireling's not (it joins that path at 0x57c4d1); land() heals the merc.
         const auto struck = merc_target(target);                   // its divisors 1
-        const auto blow = d2d::rules::player_blow(fighter, struck, actor->merc_st.level, rng, swing);
+        auto own = actor->merc ? &actor->merc->seed : &rng;              // the hireling's seed (+0x20)
+        const auto blow = d2d::rules::player_blow(fighter, struck, actor->merc_st.level, *own, swing, nullptr, &monsters[target].seed);
         merc_blow = true;
         const bool landed = land(target, blow, false, now_ms, merc_foe_id());
         merc_blow = false;

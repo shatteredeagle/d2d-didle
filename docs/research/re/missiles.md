@@ -19,8 +19,9 @@ its EDX, run after the path is set.
 - Row record (0x1a4 bytes): +0x96 Range, +0x98 LevRange (shorts), +0x9a
   Vel, +0x9b VelLev, +0x9c MaxVel (bytes), +0x9e Accel (short), +0x136
   Activate, +0x183 CollideType, +0x18a Size.
-- Velocity: ((Vel + VelLev × lvl / 8, C division) << 8), × stat-87 % with
-  that state (not built), then **× 75 / 100** for every missile (+0x7c).
+- Velocity: ((Vel + VelLev × lvl / 8, C division) << 8), × the owner's state 0x57
+  (Slow Missiles) stat 161 % when the row CanSlow (+4 bit 8; d2d:
+  `slow_missiles_pct`, `tests/game/test_slow_missiles.cpp`), then **× 75 / 100** for every missile (+0x7c).
   MaxVel << 8 (+0x84, **not** scaled) and Accel (+0x88) come after.
 - No target unit and target = start: target + (1, 1). Over 99 subtiles
   off on an axis: no missile.
@@ -46,7 +47,7 @@ its EDX, run after the path is set.
 - Flag 0x400 (FUN_0056ee90): range = (FUN_006417f0 distance << 16) /
   (velocity << 4), the frames to arrive.
 - Collision mask (path +0x50) = DAT_0073c724[CollideType]; the unit
-  filter DAT_0073c720[CollideType] (3: 0x184 and FUN_005a8850 →
+  filter DAT_0073c720[CollideType] (3: 0x184 and 0x5a8850 →
   FUN_005a8730: targetable, not the last unit hit, hostile unless
   CollideFriend). In FUN_005a8730 (ESI the unit, EDI the owner, EBX the
   row): unit +0xc4 bits 2 and 3 set; row +0x188 with the unit in state
@@ -58,7 +59,7 @@ its EDX, run after the path is set.
   monster's missile is made; `MissileInfo::collide_friend`), the monsters
   as foes past the players' side whenever any is aligned or cursed
   (Fight::world's `monster_foes`, again around `missiles_update`);
-  `tests/game/test_missile_sides.cpp`. Not read here: what row +0x188 is.
+  `tests/game/test_missile_sides.cpp`. Row +0x188 is NextHit (below).
 
 ## Unit vectors — FUN_0064fc60
 
@@ -108,16 +109,34 @@ every room returns null.
 `FUN_005ae520` (missile do 5, a standing burner) ends in `FUN_005ae1f0`, which
 calls `FUN_00641cb0` on the missile's room (`FUN_00620bb0`) with the callback
 from the table at 0x73c720 (indexed by the missile's row field at +0x10 times 8)
-and, on a unit, hands it to `FUN_005adf10`. So two struck monsters in different
-rooms are not compared by creation time: the first near-list room with one
-wins, and only then that room's newest.
+and, on a unit, hands it to `FUN_005adf10`. All nine `pSrvDoFunc` 5 rows have
+`CollideType` 3 except `moltenboulderfirepath`'s 8; both table entries are
+`LAB_005a8850`. It rejects a null context or row, a null unit, and any type but
+player (0) or monster (1), then calls `FUN_005a8730`. That common filter requires
+unit flags `0x4` and `0x8`, rejects state 0x56 when the row's `NextHit` is set,
+rejects the unit recorded by `FUN_0064a470` for a `LastCollide` row, and, with
+an owner, requires `FUN_00554200(owner, unit)` unless `CollideFriend` is set.
+The stock do-5 rows have `NextHit`, `LastCollide` and `CollideFriend` clear, so
+their material extra gate is hostility to the owner. The callback reads no
+global itself. `FUN_00639df0` bounds state 0x56 by data tables `+0xc4` and reads
+the unit's state bitmap; `FUN_0064a470` bounds the missile class by data tables
+`+0xb6c`, takes its row from `+0xb64`, and compares the row-enabled last-unit
+record at missile data `+0x18/+0x1c`; `FUN_00554200` resolves monster owners
+with `FUN_0058f0d0`, tests player relations with `FUN_0055b300`, and otherwise
+compares alignments through `FUN_00650d70`. `tools/emu/burner_filter.py` runs
+both callback bodies with those three query boundaries hooked and
+`--mutation-check` breaks each gate.
+
+Thus two accepted monsters in different rooms are not compared by creation
+time: the first near-list room with one wins, and only then that room's newest.
+An allied monster earlier in the walk is skipped before that choice.
 
 d2d: `Fight::missile_tick`'s do 5 builds the missile's `near_rooms` (this
 level), `Fight::restamp` keeps each room chain's newest-first order, and
-`rules::room_order` over the monsters `standing_struck` takes gives the unit.
-Not traced: the 0x73c720 callback's own accept/reject for a burner row (d2d
-takes every struck, targetable monster), and the step list `FUN_005ae1f0`
-walks (d2d tests the missile's own position).
+`rules::room_order` over the hostile, targetable monsters `standing_struck`
+takes gives the unit, none in state 0x56 when the row has NextHit (+0x188; no
+burner row does); no burner row is LastCollide, so no last unit is passed by. Not traced: the step list `FUN_005ae1f0` walks (d2d tests
+the missile's own position).
 `tools/emu/burner_room_order.py` runs the stock function on synthetic
 multi-room cases against that selection model; `--mutation-check` shows it
 catches reversed rooms, oldest-first chains, a global-newest walk and
@@ -167,6 +186,28 @@ FUN_0045c3e0), the ends swapped when min > max: the max itself is never
 rolled. `rules::missile_blow` follows this for the elements, and
 tools/emu/missile_hit.py checks it with the skill's min / max and the hit
 (Sorceress elements only).
+
+A SrcDamage missile's record (FUN_0064b860, EBX the record, 0x64b867) puts
+the skill's element in its field by EType (the switch at 0x64be18: fire
++0xc / +0x10, lightning +0x18 / +0x1c, magic +0x20 / +0x24, cold +0x28 /
++0x2c and length +0x30, poison +0x34 / +0x38 and length +0x3c), then, on the
+weapon path (`[ebp-0xc]` the SrcDamage, 0x64bebe), FUN_0064a930 adds the
+owner's stats 0x30..0x37 shifted by BL 8 (0x64becf), 0x38 cold length, 0x39 /
+0x3a the poison a frame as they are, 0x65 when over 0 else 0x3b to the
+poison length, and FUN_0064aa60 (ECX the record, ESI the SrcDamage)
+scales all but the poison length toward zero. So the skill's element is
+scaled with the owner's (Lightning Bolt's at 96 / 128) and each element is
+one roll of the sum. The other path (0x64bef5: `[ebp-0x1c]` and the unit)
+adds the stats with BL 0, not traced further. FUN_0064a930 also adds stat 0x146 (poison_count)
+to +0x40 when 0x65 isn't over 0 (scaled with the rest), and FUN_0064ac60
+puts +0x3c / +0x40 on the missile as stats 0x3b / 0x146; the hit
+(FUN_005a89a0, 0x5a8a7d..) divides the length by that count when it is
+over 1, toward zero: `tools/emu/missile_poison_len.py`. Its +0x60 / +0x64
+/ +0x68 (stats 0x13c / 0x13d / 0x13b, burningmin / max, firelength) are
+named by ItemStatCost alone: no 1.14d table sets them, so a hit's burn is 0. d2d: `rules::missile_record`,
+rolled in `player_blow`'s missile path in 256ths, the pierce on the
+resistance, a burst's rolls shared (`MissileRoll::record`;
+`test_missile_elements`).
 
 The physical part (+0x08, inline) reads as the same rule in the decompile,
 but `rules::missile_blow` does not follow it: it rolls the physical with the
@@ -591,8 +632,23 @@ the emulator.
 - **`FUN_005ae400`** (ECX game, EDX missile): with a valid row whose +0x18
   (a short) is >= 0, evaluates the row's calc `FUN_0064b7c0` (missile, owner
   `FUN_00552fd0`, row +0x80, row index, level `FUN_0064a210`) and passes it
-  to `FUN_005a9720(row +0x18, 0, result)`, then `FUN_005ae1f0`. Neither the
-  call graph nor the data refs show who uses it: not placed in a table here.
+  to `FUN_005a9720(row +0x18, 0, result)`, then `FUN_005ae1f0`. It is missile
+  do 2 (table 0x73c768 + 2 x 4 = 0x73c770 holds 0x5ae400; read in tools/emu):
+  poisonjav, viper_poisjav and the two trap poison balls. `FUN_005a9720` (ECX
+  game, EDX missile, stack sub row, frames, calc) runs only on a frame the
+  path entered a new subtile (`FUN_006505c0`, path +0x34 & 8) and makes the
+  sub there by `FUN_0059fa30`: flags 5 (start subtile, velocity 0), 0x8000
+  with the frames over 0 (none here), 8 with the calc over 0; owner the
+  missile's (`FUN_00552fd0`), skill and level the missile's (`FUN_0064a280`,
+  `FUN_0064a210`). Its [0xd] takes the calc (0x5a9770) and then level x 2 - 2
+  (0x5a97fd), so with flag 8 and the sub's SubLoop its range runs on by
+  (SubStop - SubStart) x (level x 2 - 2). poisonjav's SrvCalc1 is 0: its
+  clouds last their Range, 60; viper_poisjav's is 3. A SrcDamage-0 sub with
+  SrcMissDmg (+0x12e: viper_poisjavcloud's 128) takes its parent's stats 21 /
+  22 x SrcMissDmg / 128 and its 25, 18 / 17, 121 / 122 (`FUN_0064b860`,
+  0x64bd07), not its poison or enchants. d2d: `Fight::missile_tick` (the
+  player's), `missiles_update` (a monster's, `Missile::trail_loops`);
+  `tests/game/test_poison_javelin_trail.cpp`, `tests/game/test_viper_trail.cpp`.
 - `FUN_00641cb0` (missile_touches) and `FUN_005ae1f0` read the same as
   d2d (`rules::missile_touches`, `standing_struck`) for missile sizes 1-3.
   Outside 1-3 `FUN_00641cb0` returns 0 (strikes no unit), while
@@ -636,8 +692,9 @@ Do 20 then sets the missile's frames left to 10 (`FUN_0064a330(missile,
 10)`, `0x5af564`) and strikes as do 1 (`FUN_005ae1f0`, `0x5af56d`), and
 returns 1; with no owner, or a dead one, `FUN_005adf10(0, 1)` and 2. So the
 blade creeper missile is put on its owner each time do 20 runs, and lasts
-as long as the owner does. Who that owner is (Blade Sentinel's bladecreeper
-monster, MonAI 102, is a lead) is not traced here, nor do 30's rest.
+as long as the owner does. That owner is Blade Sentinel's bladecreeper:
+its think makes the blade and records itself on it (`FUN_005ea540`,
+0x5ea66b `FUN_00621ce0`; pet-ai.md). Do 30's rest is not traced here.
 
 Checked: `tools/emu/missile_ride.py` runs `FUN_005a99e0` with the path
 readers, `FUN_00620bb0` and `FUN_00650be0` for real on owners of unit
@@ -645,8 +702,9 @@ types 0 to 7 and -1. Run on 2026-11-24 as `cd tools/emu && uv run python
 missile_ride.py --exe <game.exe> --mutation-check`: `ok: 3000 FUN_005a99e0
 cases`, then 7 `caught` lines (model defects). Hooked,
 not claimed: the owner lookup `FUN_00552fd0` and the move `FUN_00650910`.
-d2d's do 20 (`missiles.cpp`, "20 (Blade Sentinel)") moves the missile
-itself back and forth between the caster's spot and its point instead.
+d2d's do 20 (`missiles.cpp`, `Missile::rider`) puts the blade on its
+bladecreeper's subtile each frame, 10 frames left, and ends it once the
+pet is dead.
 
 ## d2d
 
@@ -1511,7 +1569,7 @@ Recheck:
 | `FUN_004d59e0` | At a skill-scaled interval, chooses a seeded collision-valid point near the owner, creates the row's primary missile there, and calls `d2d_unit_set_dead_flag` if creation succeeds; optionally creates a second row missile. The decompiler does not expose which object that no-argument helper mutates. |
 | `FUN_004d5ba0` | Calls `FUN_004ced20` on row-period intervals and then performs the ordinary missile step. |
 | `FUN_004d5c10` | Uses two skill calculations to choose count and period; between configured frame limits it makes a seeded child-spawn call to `FUN_004cdc30`, passing the owner, skill and row id, then advances the ordinary step. |
-| `FUN_004d5dd0` | At configured frames creates a type-`0x2001` row missile, then creates the row count of seeded nearby children. At a second configured frame it sets owner flag `0x40000`, creates another missile, and may play a sound. |
+| `FUN_004d5dd0` | Client do 51 (the recycler delays). At age (`FUN_0064a3b0`) CltParam1 (`+0x58`): a 0x2001 of CltSubMissile1 (`+0x1e`, recycler vine) at its spot, then CltParam3 (`+0x60`) more at spot − CltParam4 (`+0x64`) + rand(2 CltParam4 + 1), x then y, on its seed (`+0x20`). At age CltParam2 (`+0x5c`), with its unit (`FUN_004639d0`): that unit's `+0xc8` gains 0x40000 (the corpse hidden), a 0x2000 of CltSubMissile2 (`+0x20`, recycler explosion), and its ProgSound (`+0x34`) on that one when over 0. `tools/emu/recycler_delay.py` (2 000 cases, 5 mutations); d2d: `missiles_update`'s do 51, `Monster::corpse_hide_at`, `test_recycler_vines`. |
 | `FUN_004d5f80` | If path flag 8 is set, creates two type-2 records from missile data and the negated x/y vector, then advances the missile step. |
 | `FUN_004d6080` | Creates a row missile when path flag 8 is set, then calls `FUN_004d37f0` to perform target movement / ordinary missile update. |
 | `FUN_004d6130` | Counts enabled missile ids from three adjacent row fields, selects one with the missile seed, and at/after row threshold `+0x58` creates that child on a cadence stored beside its id; with no enabled ids it calls the generic end handler. |

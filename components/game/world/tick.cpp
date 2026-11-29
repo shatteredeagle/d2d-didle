@@ -28,6 +28,7 @@
 #include <monster_ids.hpp>
 #include <monsters.hpp>
 #include <object_ids.hpp>
+#include <player_relations.hpp>
 #include <points.hpp>
 #include <quest_clock.hpp>
 #include <quests.hpp>
@@ -328,6 +329,9 @@ auto World::stamina_frame() -> void {
 
 // Runs one game frame with these orders; it also steps the day and the environment's
 // intensity for the player's act and level (FUN_0061bb80).
+// The client runs the look for its own player's level only (split levels: a lead elsewhere looks at nothing here).
+auto World::look_viewer() const -> const UnitState* { return here(lead()) ? &lead().player : nullptr; }
+
 auto World::tick(std::span<const Order> orders, std::uint32_t now_ms, std::uint32_t last_ms) -> void {
         // The day moves a frame a tick (40 ms); a stall doesn't fast-forward it.
         if (now_ms - day_at > 1000) day_at = now_ms;
@@ -392,12 +396,28 @@ auto World::tick(std::span<const Order> orders, std::uint32_t now_ms, std::uint3
         hand_out_announced();                                // the joiners have them in their next View
     }
 
+// A player's chat line skips a listener who squelched them (the
+// listener's flag 4 toward the speaker) and one the speaker set "not
+// heard" (the speaker's flag 2 toward the listener): C->S 0x15's callback
+// FUN_0054a470 (FUN_0055b300 at 0x54a4bc and 0x54a4cb), before S->C 0x26.
+// ponytail: its FUN_0054a420 skip (either one interacting with a third
+// unit) isn't modelled.
 auto World::hand_out_announced() -> void {
         if (announced.empty()) return;
-        for (auto& player : players) for (const auto& message : announced) player->events.push_back(message);
+        for (auto& player : players)
+            for (const auto& message : announced) {
+                if (message.speaker >= 0 && message.speaker != player->id) {
+                    const Player* speaker = player_by_id(message.speaker);
+                    if (player->relations.get(player->id, message.speaker, d2d::rules::kRelationSquelched) != 0) continue;
+                    if (speaker && speaker->relations.get(message.speaker, player->id, d2d::rules::kRelationNotHeard) != 0) continue;
+                }
+                player->events.push_back(message);
+            }
         announced.clear();
     }
 
+// Runs one server frame for the current level: commands, NPCs, combat,
+// quests, objects, travel, drops, sounds and the resulting player events.
 auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std::uint32_t last_ms) -> void {
         const float elapsed = float(now_ms - last_ms) / 1000.f;
         now = now_ms;
@@ -606,7 +626,6 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
             }
             for (const auto& command : cmds) if (std::holds_alternative<cmd::Say>(command)) apply(command, now_ms);   // the dead chat too
             if (!fight.dead() || actor->ghost) {
-            const bool busy = actor->pmode >= 0 && !actor->ghost;
             for (const auto& command : cmds) {
                 if (std::holds_alternative<cmd::Resurrect>(command) || std::holds_alternative<cmd::Say>(command)) continue;
                 if (actor->ghost && !std::holds_alternative<cmd::Move>(command) && !std::holds_alternative<cmd::Run>(command)) continue;   // a ghost only walks
@@ -622,9 +641,9 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
                 // ItemMode.cpp's server moves end with FUN_0055dbc0: a hand's or body
                 // slot's item off (FUN_00560cd0) or on (FUN_005606b0 ..), into the
                 // inventory (FUN_00560200), the weapon switch (FUN_005616a0), a mend
-                // (FUN_0055f900).
-                if (std::holds_alternative<cmd::ToBody>(command) || std::holds_alternative<cmd::ToCursor>(command) || std::holds_alternative<cmd::ToGrid>(command)
-                    || std::holds_alternative<cmd::SwapWeapons>(command) || std::holds_alternative<cmd::Buy>(command) || std::holds_alternative<cmd::Sell>(command)
+                // (FUN_0055f900); d2d's EquipFromBag is a body slot's item on.
+                if (std::holds_alternative<cmd::ToBody>(command) || std::holds_alternative<cmd::EquipFromBag>(command) || std::holds_alternative<cmd::ToCursor>(command)
+                    || std::holds_alternative<cmd::ToGrid>(command) || std::holds_alternative<cmd::SwapWeapons>(command) || std::holds_alternative<cmd::Buy>(command) || std::holds_alternative<cmd::Sell>(command)
                     || std::holds_alternative<cmd::Repair>(command))
                     settle_requirements(*game_data, actor->character);
                 // A body slot's item off or on and the weapon switch then run the hand-skill
@@ -638,6 +657,8 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
                     actor->player_combat.bow = wielded && base != game_data->rules.item_base.end() && base->second.wclass == "bow";   // FUN_00623c60 1
                 }
             }
+            // Busy as the commands left it: one can cut a sequence (Fight::cut_sequence), then pick up or talk this tick.
+            const bool busy = actor->pmode >= 0 && !actor->ghost;
             // In reach as the server's interact has it (FUN_005b0f50): an
             // object by rules::object_reach (a player's size 2) with no wall
             // between (FUN_00622b50, 0x804), an NPC under 7 (unit_distance).
@@ -844,7 +865,7 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
                 if (const int pick = d2d::rules::npc_visitor_pick(int(std::floor(npc_states[i].x * 5)), int(std::floor(npc_states[i].y * 5)), candidates[i]); pick >= 0)
                     visitors[i] = &players[std::size_t(pick)]->player;
         }
-        npc_patrol(*game_data, *level, npc_states, talking, now_ms, elapsed, crowd, visitors, arcane.guard_state == 2);
+        npc_patrol(*game_data, *level, npc_states, talking, now_ms, elapsed, crowd, visitors, arcane.guard_state == 2, fight.monsters, look_viewer());
         for (std::size_t i = 0; i < npc_states.size() && i < level->npcs.size(); ++i)
             if (std::exchange(npc_states[i].greets, false)) {   // unit sound 0x12 to the visitor, at its spot
                 const UnitState& heard = visitors[i] ? *visitors[i] : lead().player;

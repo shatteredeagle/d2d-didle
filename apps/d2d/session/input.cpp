@@ -28,6 +28,7 @@
 #include "platform.hpp"
 #include "render/ingame.hpp"
 #include "scene.hpp"
+#include "skills/direct.hpp"
 #include "skills/pad.hpp"
 #include "skills/tree.hpp"
 #include "skills/tree_close.hpp"
@@ -241,9 +242,9 @@ auto ClientSession::shift_pick(int skill) const -> int {
 // relation bit 8, or FUN_00464f70's TargetAlly party pass), and one picked goes as a type 0 target.
 // The ground items go by the order they arrived in their room's list (ground_arrival; only Iron
 // Golem's search sees them).
-// ponytail: local co-op keeps no hostile relation nodes (and a hosted World reads UseSkill::unit as a
-// monster's id); View's local-co-op pets carry no unit id/owner, so the TargetPet / TargetAlly passes
-// cannot put them in this search; SelectProcs 4 and 6 also require MonStats2 soft, which the loaded
+// ponytail: a hosted World strikes no player (a hostile one named goes as its spot: no PvP);
+// View's local-co-op pets carry no unit id/owner, so the TargetPet / TargetAlly passes cannot put
+// them in this search; SelectProcs 4 and 6 also require MonStats2 soft, which the loaded
 // MonType does not retain; the stamps are the ones the last Fight::restamp left; Iron Golem's
 // item goes as its spot, and the World takes the one there (Fight::golem_item_at), not by its id.
 auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x, float& at_y) const -> bool {
@@ -265,6 +266,10 @@ auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x,
         units.reserve(view.monsters.size() + view.others.size() + (iron_golem ? view.ground.size() : 0));
         listed.reserve(units.capacity());
         const auto same_party = [&](std::uint32_t player_id) {
+            if (lan_game()) {                                          // a d2d LAN game: the View's roster
+                const auto row = std::ranges::find(view.roster, player_id, &View::RosterRow::id);
+                return row != view.roster.end() && view.party >= 0 && row->party == view.party;
+            }
             if (!net_game) return true;
             const auto self = net_game->units.find(std::uint64_t(net_game->self_id));
             const auto other = net_game->units.find(std::uint64_t(player_id));
@@ -456,7 +461,7 @@ auto ClientSession::pad_act(PadPlayer& player_pad, const UnitState& unit, bool d
         const PadPick pick = pad_pick(player_pad, unit, left && move.attack, pad_aim(skill, move.aim || move.active));
         if (pick.kind == PadPick::kMonster) {
             player_pad.target = pick.id;
-            out(cmd::UseSkill{ skill, pick.x, pick.y, pick.id, left, item });
+            out(skillpad::direct_cast(skill, pick.x, pick.y, pick.id, left, item));
             return;
         }
         player_pad.target = -1;
@@ -464,7 +469,7 @@ auto ClientSession::pad_act(PadPlayer& player_pad, const UnitState& unit, bool d
         // It does not pick up or talk.
         if (move.attack_down && !move.attack && !move.alt) {
             if (!(level && d2d::rules::level_ids::is_town(level->id)))
-                out(cmd::UseSkill{ skill, hero_x + face_x * 3.f, hero_y + face_y * 3.f, -1, left, item });
+                out(skillpad::direct_cast(skill, hero_x + face_x * 3.f, hero_y + face_y * 3.f, -1, left, item));
             return;
         }
         if (pick.kind == PadPick::kItem) {
@@ -475,7 +480,7 @@ auto ClientSession::pad_act(PadPlayer& player_pad, const UnitState& unit, bool d
         // Nothing in reach: the left skill swings only with a monster about (in camp A never just walks); the right one always casts (buffs, teleport).
         const bool foe_near = std::ranges::any_of(view.monsters, [&](const auto& foe) { return foe.alive() && !foe.ally_not_interact(*scene, level ? level->id : 0) && std::hypot(foe.unit.x - hero_x, foe.unit.y - hero_y) < 10.f; });
         if (move.alt || (move.attack && foe_near))
-            out(cmd::UseSkill{ skill, hero_x + face_x * 3.f, hero_y + face_y * 3.f, -1, left, item });
+            out(skillpad::direct_cast(skill, hero_x + face_x * 3.f, hero_y + face_y * 3.f, -1, left, item));
     }
 
 auto ClientSession::pad_walk(PadPlayer& player_pad, const UnitState& unit, bool dead, bool field, const Send& out) -> void {

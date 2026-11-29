@@ -30,6 +30,7 @@
 #include <combat.hpp>
 #include <cues.hpp>
 #include <d2s_items.hpp>
+#include <durability_alert.hpp>
 #include <font.hpp>
 #include <hire.hpp>
 #include <hover_box.hpp>
@@ -289,7 +290,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         if (net_game)
             for (const int row : net_game->self_states) if (std::size_t(row) < scene->state_names.size()) look_states.emplace_back(scene->state_names[std::size_t(row)]);
         player_look.x = view.player.x; player_look.y = view.player.y;
-        dress(*scene, player_look, -1, look_states, &state_clock);
+        dress(*scene, player_look, -1, look_states, &state_clock, { view.armor_pool, view.armor_max });
         // Setfunc 7 (FUN_004d9090: Hurricane's) plays the prgsound of the state's skill (its stat 0x15e)
         // on the unit as it comes on; remfunc 4 (FUN_004d90f0) stops it as it goes (stop_owners).
         // Remfunc 4 alone stops it, so a state without one plays it unowned.
@@ -327,6 +328,8 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         if (pmode < 0 && !view.ghost && (mode == kModeWL || mode == kModeRN || mode == kModeTW))
             if (const auto& walk_anim = scene->composite(cls, mode, view.gfx); walk_anim.speed || walk_anim.cof_speed)
                 rate = float(d2d::rules::moving_anim_rate(mode == kModeRN, view.walk_percent)) / float(walk_anim.speed ? walk_anim.speed : walk_anim.cof_speed);
+        // A stand plays at stat 69's % (FUN_00623f50's last branch): Fanaticism's quicker, a chill's slower.
+        if (pmode < 0 && !view.ghost && (mode == kModeNU || mode == kModeTN)) rate = float(view.stance_rate) / 100.f;
         if (!view.seq.empty() && (attack_mode(pmode) || pmode == kModeSC)) { std::tie(mode, mode_ms) = view_seq(*scene, int(cls), view, frame_ms); rate = 1.f; }   // an SQ skill's frame
         // A get-hit as game.exe's client draws it (FUN_00463390, combat.md "Drawn frame"): its frame steps at the
         // get-hit rate (rules::get_hit_frame), once through and held, and the client's mode ends a tick before the
@@ -365,6 +368,21 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         int holy_shield = 0;
         if (const auto skill = scene->skills.by_name.find("Holy Shield"); skill != scene->skills.by_name.end() && std::ranges::contains(view.buffs, skill->second))
             holy_shield = d2d::game::skill_level(*scene, character, skill->second, {});
+        // The worn items' durability alerts (FUN_00497fe0): not with the
+        // inventory (UI 1), a store (0xc) or an NPC's item panel (0xe) up.
+        // With the automap up, FUN_0047a560 (a player hostile to us: the
+        // View's hostile_to_us, from the host's relations) moves them 0x2b lower.
+        std::vector<d2d::rules::DurabilityIcon> durability_icons;
+        if (!inv_open && store.npc < 0 && !use_item.open()) {
+            std::array<d2d::rules::DurabilitySlot, 7> slots{};
+            for (std::size_t index = 0; index < slots.size(); ++index) {
+                const auto worn = std::ranges::find_if(character.items, [&](const d2d::d2s::Item& item) {
+                    return item.location == d2d::d2s::item_location::kEquipped && item.slot == d2d::rules::kDurabilitySlots[index];
+                });
+                slots[index] = d2d::rules::durability_slot(scene->rules, worn != character.items.end() ? &*worn : nullptr);
+            }
+            durability_icons = d2d::rules::durability_icons(slots, int(kScreenWidth), automap.open, view.hostile_to_us);
+        }
         render_ingame(framebuffer, *scene, *view.level, ui_cls,
                       view.gfx,
                       character.name, character.hardcore,
@@ -378,7 +396,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                       !(pmode == kModeDD && !view.corpses.empty()),    // dead, the corpse lies there instead
                       &player_look, alt_held || pad_show_items || touch_show_loot_labels() || function_held(keys::kShowItems),   // Alt, or a slot bound to Show Items
                       Hud{ view.poisoned, view.running, run_down, character.header.weapon_set != 0, coop_hud_hidden() || touch_compact,
-                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes);
+                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class, &durability_icons }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes);
         for (const auto& body : view.bodies)                       // local co-op: a body being raised
             if (body.raisers > 0 || body.raised > 0) {
                 const float dx = body.x - cam_x, dy = body.y - cam_y;
@@ -541,7 +559,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                     scene->font_small.draw(framebuffer, kScreenWidth, kScreenHeight, scene->pal, 12, 34, "Finish or cancel the item action to switch panels");
             }
         }
-        if (party.open && (net_game || coop_hud_hidden() || !party_preview.empty() || (pad_playing && pad_config.skill_buttons))) party.draw(framebuffer, *scene, party_rows(), party_own(), mouse.x, mouse.y);
+        if (party.open && (net_game || lan_game() || coop_hud_hidden() || !party_preview.empty() || (pad_playing && pad_config.skill_buttons))) party.draw(framebuffer, *scene, party_rows(), party_own(), mouse.x, mouse.y);
         if (hireling.open && view.merc_sheet)
             hireling.draw(framebuffer, *scene, *view.merc_sheet, merc_label, character.merc_items, held, mouse.x, mouse.y);
         if (scroll.open) scroll_sound = scroll.draw(framebuffer, *scene, now_ms) || scroll_sound;
@@ -710,6 +728,18 @@ auto ClientSession::draw_pad_hint(std::vector<std::uint8_t>& framebuffer) -> voi
 // (SOJs sold, 0x2afc) format their string with +3 (FUN_005269d0's %d /
 // %u); 0x12 is 0x2afd as is (its eclipse, quake and sound: update.cpp's
 // event loop).
+// A party line (0x5a event 7, FUN_0049e8f0): `sub` 1..11 by its table, naming `who`; "" else.
+auto ClientSession::party_text(int sub, std::string who) const -> std::string {
+    static constexpr std::array<std::uint16_t, 11> kParty{ 0x277a, 0x277b, 0xfba, 0xfbb, 0xfbc, 0xfbd, 0xfbe, 0xfbf, 0xfc0, 0x277c, 0x277d };
+    if (sub < 1 || sub > 11 || who.empty()) return {};
+    auto line = string_id(*scene, kParty[std::size_t(sub - 1)]);
+    if (sub <= 2 || sub >= 10) {                              // "%s permits you to loot his corpse."
+        if (const auto spot = line.find("%s"); spot != std::string::npos) line.replace(spot, 2, who);
+        return line;
+    }
+    return sub == 8 ? line + who : who + line;                // "You are now allied with " / " has left your party."
+}
+
 auto ClientSession::event_text(const NetGame::Event& event) const -> std::string {
     auto text = [&](std::uint16_t id) { return string_id(*scene, id); };
     auto format = [](std::string pattern, std::initializer_list<std::string> values) {
@@ -754,11 +784,7 @@ auto ClientSession::event_text(const NetGame::Event& event) const -> std::string
         std::string who;
         if (net_game)
             if (const auto found = net_game->units.find(std::uint64_t(event.argument)); found != net_game->units.end()) who = found->second.name;
-        static constexpr std::array<std::uint16_t, 11> kParty{ 0x277a, 0x277b, 0xfba, 0xfbb, 0xfbc, 0xfbd, 0xfbe, 0xfbf, 0xfc0, 0x277c, 0x277d };
-        if (event.sub < 1 || event.sub > 11 || who.empty()) return {};
-        const auto line = text(kParty[std::size_t(event.sub - 1)]);
-        if (event.sub <= 2 || event.sub >= 10) return format(line, { std::move(who) });   // "%s permits you to loot his corpse."
-        return event.sub == 8 ? line + who : who + line;      // "You are now allied with " / " has left your party."
+        return party_text(event.sub, std::move(who));
     }
     case 8: return event.name + text(0xfcc);                   // " is busy"
     case 9: return text(0xfcf);
@@ -877,6 +903,9 @@ auto ClientSession::draw_portraits(std::vector<std::uint8_t>& framebuffer, bool 
                 if (unit.type != 0 || unit.id == net_game->self_id || unit.party != self->second.party || unit.cls < 0 || unit.cls > 6) continue;
                 portrait(&scene->class_icons[std::size_t(unit.cls)], unit.party_life, unit.name, 0);
             }
+    if (lan_game() && view.party >= 0)                                // a LAN game's: the host's roster (its 0x7f life %)
+        for (const auto& row : view.roster)
+            if (row.party == view.party && row.cls >= 0 && row.cls <= 6) portrait(&scene->class_icons[std::size_t(row.cls)], row.life, row.name, 0);
     const auto& game_data = *world.game_data;
     const auto icon_of = [&](const GameData::PetType& type, int monster_class) {
         for (std::size_t i = 0; i < type.class_icons.size(); ++i)

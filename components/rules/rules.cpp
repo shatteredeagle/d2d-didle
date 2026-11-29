@@ -1595,17 +1595,19 @@ int classic_set_pick(const Tables& tables, const std::string& code, Rng& rng, in
 // rule (weapon_base_damage in make_fighter; item_text.cpp's own copy).
 // dmg%'s +1 max damage on a weak weapon is a prop in game.exe too
 // (FUN_0065f010 -> FUN_0065ee80 -> FUN_0065ea50, the item's mod list).
-// ponytail: without a unit seed none of the other rolls above is made; a
-// new low weapon's stats keep FUN_005c2d40's rule until a save and load
-// (1 / 2 from a 0 byte, its throw pair through FUN_005c0d40), where d2d
-// uses the load's throughout. A code with no ItemBase row still gets the
-// old stand-in affix counts (game.exe has no such item).
+// Without a unit seed none of the other rolls above is made: only tests and
+// new_character (whose items its first game makes again, World::start_items)
+// call it so. `record_flags` are the create record's +0x80 bits 2, 4, 8 and 0x10.
+// A new low weapon's stats keep FUN_005c2d40's rule until a save and load (1 / 2
+// from a 0 byte, its throw pair through FUN_005c0d40): Item::fresh, set here and
+// left off by a load, picks it in weapon_base_damage. A code with no ItemBase row
+// gets stand-in affix counts: game.exe has no such item to make.
 d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                          Rng* unit_seed, std::vector<bool>* found_uniques, bool bovine,
-                         int difficulty, int special_wanted, bool classic, const ItemRequest* request) {
-    const int flags = request ? request->flags : 0;
+                         int difficulty, int special_wanted, bool classic, int record_flags, const ForcedAffixes* forced) {
     d2d::d2s::Item item;
     item.code = code;
+    item.fresh = true;                                     // its stats are the make's till a save and load (weapon_base_damage)
     item.version = classic ? 0 : 101;                      // item data +0x30 (FUN_0055a550: game +0x78)
     item.identified = true;
     item.ilvl = std::max(ilvl, 1);                         // FUN_00628220: at least 1, no cap (Uber Diablo's are 110)
@@ -1694,10 +1696,9 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         const int most = std::min(base->gem_sockets, by_ilvl);                             // FUN_0062bc20
         const int capped = std::min(most, std::array{ 3, 4, 6 }[std::size_t(std::clamp(difficulty, 0, 2))]);
         if (capped <= 0 || (classic && type_is(tables, type, "tors"))) return;
-        // The roll draws; no sockets (flag 8) then stops, sockets for sure
-        // (0x10) takes it as a hit.
-        const bool hit = rng(100) < 33;
-        if ((flags & item_flags::kNoSockets) || (!hit && !(flags & item_flags::kSockets))) return;
+        // FUN_00556b60 draws, then a record with no sockets (+0x80 bit 8) stops there: the draw is spent; one with
+        // sockets for sure (0x10) takes any draw as a hit.
+        if (const bool under = rng(100) < 33; (record_flags & kNoSockets) || (!under && !(record_flags & kForceSockets))) return;
         const int count = !classic ? int(start % std::uint32_t(capped)) + 1 : std::min(capped, type_is(tables, type, "helm") ? 2 : 3);
         item.socketed = true;                              // FUN_0062bcb0: at most the grid, 6
         item.sockets = std::min({ count, info->width * info->height, 6 });
@@ -1706,10 +1707,10 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     // affix (a classic item: the sockets only).
     auto finish = [&] {
         if (!unit_seed || !base) return std::move(item);
-        // FUN_00556ca0: never ethereal (flag 2) draws nothing; always (4)
-        // still draws the 5% roll.
-        if (!classic && !(flags & item_flags::kNeverEthereal) && (kind == 1 || kind == 2) && item.quality != 1 && item.quality != 5 && !base->quest
-            && has_durability() && (rng(100) < 5 || (flags & item_flags::kEthereal))) {
+        // FUN_00556ca0: a record with no ethereal (+0x80 bit 2) tests that first and draws nothing; one with bit 4
+        // is ethereal whatever the rand(100) it still draws.
+        if (!(record_flags & kNoEthereal) && !classic && (kind == 1 || kind == 2) && item.quality != 1 && item.quality != 5 && !base->quest && has_durability()
+            && (rng(100) < 5 || (record_flags & kForceEthereal))) {
             item.ethereal = true;                          // FUN_0065e4d0
             if (kind == 1) item.defense = item.defense * 3 / 2;
             if (has_durability()) { item.max_durability = item.max_durability / 2 + 1; item.durability = max_durability(); }
@@ -2043,7 +2044,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
                 const bool suffix = filled[0] == 3 || (filled[1] != 3 && odd);
                 int& done = filled[suffix ? 1 : 0];
                 const auto& list = suffix ? tables.suffixes : tables.prefixes;
-                const int wanted = request ? (suffix ? request->suffixes : request->prefixes)[std::size_t(done)] : 0;
+                const int wanted = forced ? (suffix ? forced->suffixes : forced->prefixes)[std::size_t(done)] : 0;
                 for (int clashes = 0;; ++clashes) {
                     groups.clear();
                     for (const int side : { 0, 1 })
@@ -2128,7 +2129,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
                 if (prefixes_full && suffixes_full) break;
                 const bool suffix = prefixes_full || (!suffixes_full && (rng.next() & 1) != 0);
                 int& taken = suffix ? suffixes : prefixes;
-                const int wanted = request ? (suffix ? request->suffixes : request->prefixes)[std::size_t(taken)] : 0;
+                const int wanted = forced ? (suffix ? forced->suffixes : forced->prefixes)[std::size_t(taken)] : 0;
                 const int row = choose(suffix ? tables.suffixes : tables.prefixes, true, wanted);
                 if (!row) { (suffix ? suffixes_full : prefixes_full) = true; --slot; continue; }
                 item.affixes[std::size_t(taken * 2 + (suffix ? 1 : 0))] = row;
@@ -2170,7 +2171,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         // a must; below 0 skips that side (FUN_005565e0: no prefix forces
         // the suffix). A classic item takes no forced row.
         item.quality = 4;
-        const int forced_prefix = request && !classic ? request->prefixes[0] : 0, forced_suffix = request && !classic ? request->suffixes[0] : 0;
+        const int forced_prefix = forced && !classic ? forced->prefixes[0] : 0, forced_suffix = forced && !classic ? forced->suffixes[0] : 0;
         auto magic_pick = [&](const std::vector<Affix>& list, bool must, int wanted) { return classic ? choose_classic(list, must) : choose(list, must, wanted); };
         if (forced_prefix >= 0 && (item.prefix = magic_pick(tables.prefixes, forced_prefix > 0, forced_prefix))) apply_affix(tables.prefixes, item.prefix);
         if ((!item.prefix || forced_suffix >= 0) && (item.suffix = magic_pick(tables.suffixes, !item.prefix || forced_suffix > 0, forced_suffix)))
@@ -2187,7 +2188,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     const int shape = rng(4);                              // 0 prefix, 1 suffix, 2-3 both
     if (shape != 1) item.prefix = add(true);
     if (shape != 0) item.suffix = add(false);
-    if (!item.prefix && !item.suffix) return roll_item(tables, code, ilvl, 3, rng, unit_seed, found_uniques, bovine, difficulty, 0, classic, request);
+    if (!item.prefix && !item.suffix) return roll_item(tables, code, ilvl, 3, rng, unit_seed, found_uniques, bovine, difficulty, 0, classic, record_flags, forced);
     return item;
 }
 
@@ -2197,9 +2198,9 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
 // the seed goes on from where the making left it (Item::seed_kept).
 d2d::d2s::Item generate_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                              Rng* unit_seed, std::vector<bool>* found_uniques, bool bovine,
-                             int difficulty, int special_wanted, bool classic, const ItemRequest* request) {
+                             int difficulty, int special_wanted, bool classic, int record_flags, const ForcedAffixes* forced) {
     const std::uint32_t fingerprint = unit_seed ? unit_seed->low : 0;
-    auto item = roll_item(tables, code, ilvl, quality, rng, unit_seed, found_uniques, bovine, difficulty, special_wanted, classic, request);
+    auto item = roll_item(tables, code, ilvl, quality, rng, unit_seed, found_uniques, bovine, difficulty, special_wanted, classic, record_flags, forced);
     if (unit_seed) {
         item.uid = fingerprint;
         item.seed_low = unit_seed->low;
@@ -2265,11 +2266,14 @@ bool imbuable(const Tables& tables, const d2d::d2s::Item& item, bool expansion) 
 
 // The imbued item (FUN_00579d60, kind 0 at Charsi): the same base made
 // anew, rare (+0x30 = 6), item level player_ilvl plus 4 when that is past
-// 5, a fresh seed; ethereal stays so (flag 4 / 2) and a personalized name is kept.
-d2d::d2s::Item imbue_item(const Tables& tables, const d2d::d2s::Item& item, int clvl, Rng& rng) {
+// 5; ethereal stays so (its record's +0x80: 4 for an ethereal item, else 2; FUN_00579d60 0x579ea9) and a
+// personalized name is kept. It is made as a drop is (FUN_00558d90: FUN_00555230's two game seed steps, its
+// unit seed and its own, then FUN_00557ab0), its ethereal stats with the flag.
+d2d::d2s::Item imbue_item(const Tables& tables, const d2d::d2s::Item& item, int clvl, Rng& game_seed) {
     const int ilvl = player_ilvl(clvl);
-    auto made = generate_item(tables, item.code, ilvl > 5 ? ilvl + 4 : ilvl, 6, rng);
-    made.ethereal = item.ethereal;
+    Rng unit_seed{ game_seed.next() }, item_seed{ game_seed.next() };
+    auto made = generate_item(tables, item.code, ilvl > 5 ? ilvl + 4 : ilvl, 6, item_seed, &unit_seed, nullptr, false, 0, 0, false,
+                              item.ethereal ? kForceEthereal : kNoEthereal);
     made.personalized = item.personalized;
     made.owner = item.owner;
     return made;

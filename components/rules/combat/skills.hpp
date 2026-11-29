@@ -366,6 +366,7 @@ struct Skill {
     std::string prg_overlay;               // prgoverlay (+0x10c): cltstfunc 15's overlay on its start with state inferno off (Arctic Blast)
     int prgdam = 0;
     std::string seqtrans;                  // +0x12: the mode a sequence counts as (SC: FUN_006216e0 times it as a cast)
+    int seqinput = 0;                      // +0x16: the sequence frame a new command may cut it from (0 none, 0xff never)
     int seqnum = 0;                        // +0x13: anim SQ's sequence (sequences.hpp)                        // +0x44: what a charge-up's charges add to the releasing hit
     std::array<ServerDoFunction, 3> prgfunc{};   // srvprgfunc1..3 (+0x30): srvdofunc slots run on release
     std::array<Calc, 3> prgcalc;           // prgcalc1..3 (+0x38..): by the charges held (FUN_005d3da0)
@@ -649,6 +650,14 @@ std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const Ca
 // level: Raise, the golems, the Decoy, the Valkyrie), at least 1 and at most
 // the owner's.
 inline int summon_level(int clvl, int forced, int bonus) { return forced > 0 ? forced : std::min(std::max(clvl * 3 / 4 + bonus, 1), clvl); }
+
+// A raised skeleton's (`mage` false, MonStats 0x16b) or skeletal mage's (0x16c) look after Raise's
+// FUN_005c4430, over the 16 picks its stat init rolled: `mastery` the owner's Skeleton Mastery level
+// (state skel_mastery's modifierlist_level), 0 without; `skill_level` Raise's level, `par1` its Param1.
+// The owner's seed steps for a skeleton's shield roll at level 3 and up and for a mage's element
+// (`element`, its missile's variant).
+struct RaisedLook { std::array<std::uint8_t, 16> look{}; int element = 0; };
+RaisedLook raised_look(std::array<std::uint8_t, 16> look, bool mage, int mastery, int skill_level, int par1, Rng& owner_seed);
 
 // Its passive stats (Skills +0x98, added to the pet's own: FUN_006272b0) and
 // aurastats (+0x54, on its state node: FUN_00627150), each at the skill's

@@ -74,8 +74,11 @@ void right_skill_set(Fight::Hero& hero, int skill) {
 // FUN_005a5e50 after C->S 0x5d action 4 has resolved both player units.
 // FUN_005a5dc0 makes the declarer hostile both ways with the target, or with
 // every level-9+ member of the target's party. FUN_005a5d20 removes the
-// declarer when both players were in that party. FUN_00535430 closes the
-// declarer's town-portal pair before the party comparison.
+// declarer when both players were in that party (its members told, type 9).
+// FUN_00535430 closes the declarer's town-portal pair before the party
+// comparison. The notices are 0x5a event 7: type 3 to each one made hostile
+// (FUN_005a5dc0, 0x5a5e0a), type 4 to the other when cleared.
+// ponytail: the cooldown's voice line (event 0x13) and 0x5a 0x10 aren't sent.
 auto World::toggle_hostility(Player& other, std::uint32_t requested, std::uint32_t now_ms) -> d2d::rules::HostileToggle {
     const Level* const actor_level = level_of(*actor);
     const int self_level = int(actor->character.stats.get(d2d::d2s::kLevel));
@@ -97,6 +100,7 @@ auto World::toggle_hostility(Player& other, std::uint32_t requested, std::uint32
     other.relations.add(other.id, actor->id, actor->party >= 0);
     if (result == d2d::rules::HostileToggle::kCleared) {
         actor->relations.set(actor->id, other.id, d2d::rules::kRelationHostile, false);
+        other.events.push_back(ev::Message{ ev::Message::party, actor->character.name, {}, 4 });   // FUN_005a5690 type 4, to the other
         return result;
     }
     if (result != d2d::rules::HostileToggle::kDeclared) return result;
@@ -108,6 +112,7 @@ auto World::toggle_hostility(Player& other, std::uint32_t requested, std::uint32
         member.relations.add(member.id, actor->id, actor->party >= 0);
         actor->relations.set(actor->id, member.id, d2d::rules::kRelationHostile, true);
         member.relations.set(member.id, actor->id, d2d::rules::kRelationHostile, true);
+        member.events.push_back(ev::Message{ ev::Message::party, actor->character.name, {}, 3 });   // type 3, to each made hostile
     };
     if (other.party < 0) {
         set_both(other);
@@ -116,11 +121,10 @@ auto World::toggle_hostility(Player& other, std::uint32_t requested, std::uint32
             if (&member != actor && member.party == other.party
                 && member.character.stats.get(d2d::d2s::kLevel) >= d2d::rules::kHostileMinLevel) set_both(member);
         };
-        for (auto& member : players) party_member(*member);
-        for (Player* member : elsewhere) party_member(*member);
+        each_player_anywhere(party_member);
     }
     close_portal_pair(actor->portal_pair);
-    if (actor->party >= 0 && actor->party == other.party) actor->party = -1;
+    if (same_party(*actor, other)) party_action(other, 9, 0, now_ms);   // FUN_005a5d20, as the leave button
     return result;
 }
 
@@ -471,7 +475,7 @@ auto World::deal(const Command& command, std::uint32_t now_ms) -> bool {
             }
             if (service_npc != d2d::rules::monster_ids::kCharsi) return true;
             if (!d2d::rules::quest::bit(quests(), d2d::rules::ToolsQuest::kQuest, 1) || !d2d::rules::imbuable(item_rules, *actor->held, actor->character.expansion)) return answer(false);
-            auto made = d2d::rules::imbue_item(item_rules, *actor->held, int(actor->character.stats.get(d2d::d2s::kLevel)), rng);
+            auto made = d2d::rules::imbue_item(item_rules, *actor->held, int(actor->character.stats.get(d2d::d2s::kLevel)), fight.spawning.game);
             made.location = actor->held->location; made.panel = actor->held->panel; made.column = actor->held->column; made.row = actor->held->row;
             actor->held = std::move(made);
             tools.imbued(quests());
@@ -581,8 +585,13 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             if (removed) fight.update_fighters(now_ms);
             return;
         }
+        if (const auto* click = std::get_if<cmd::PartyScreen>(&command)) {   // C->S 0x5d / 0x5e (world/party.cpp)
+            Player* other = click->action == 9 ? actor : player_by_id(click->player);   // LEAVE: the sender (d2d's wire names no one)
+            if (other && click->action >= 0 && click->action <= 10) party_action(*other, click->action, click->bits, now_ms);
+            return;
+        }
         if (const auto* say = std::get_if<cmd::Say>(&command)) {   // typed chat: to everyone in the game
-            if (!say->text.empty()) announce({ ev::Message::chat, actor->character.name, say->text.substr(0, 255) });
+            if (!say->text.empty()) announce({ ev::Message::chat, actor->character.name, say->text.substr(0, 255), 0, actor->id });
             d2d::log::info("chat: {}: {}", actor->character.name, say->text);
             return;
         }
@@ -874,7 +883,22 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             if (actor->store.npc >= 0 && !actor->store.gamble) stocks[{ level->id, actor->store.npc }] = actor->store;   // what the trade left in the vendor's stock
             return;
         }
-        if (actor->pmode >= 0 && !actor->ghost) return;   // busy (a ghost, dead, only walks: the tick lets nothing else through)
+        // Busy (a ghost, dead, only walks: the tick lets nothing else through), but for a sequence with a
+        // seqinput (FUN_0057edd0 -> FUN_0057ed90) from that frame on, when the client's FUN_00464600 sends
+        // a click (Fight::press_open, asked here: the commands that come mid-mode still say the button's
+        // held, tick.cpp): the new mode cuts it, a held breath's next cast aside.
+        if (actor->pmode >= 0 && !actor->ghost) {
+            if (!fight.sequence_open() || !fight.press_open(now_ms)) return;
+            const auto* again = std::get_if<cmd::UseSkill>(&command);
+            const auto* again_row = again ? game_data->skills.get(again->skill) : nullptr;
+            const bool breath = again_row && again_row->srvdofunc == ServerDoFunction::kBreath && actor->swing_skill == again->skill
+                             && actor->channel == again->skill && now_ms < actor->burning;
+            // A charged entry that's gone starts nothing (below), so it cuts nothing either: the sequence plays on.
+            if (again && again->item >= 0 && std::ranges::none_of(charged_skills(actor->character.items), [&](const ChargedSkill& had) {
+                    return had.item == again->item && had.skill == again->skill; }))
+                return;
+            if (!breath) fight.cut_sequence(now_ms);
+        }
         const bool in_moor = !in_town(level);
         auto walk_to = [&](float x, float y, bool fresh) {
             actor->target_x = x; actor->target_y = y;
@@ -950,7 +974,17 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             if (npc.operate_fn == d2d::rules::operate_fn::kStash || npc.operate_fn == d2d::rules::operate_fn::kWaypoint || npc.operate_fn == d2d::rules::ToolsQuest::kStand || usable || quest_object(npc.operate_fn) || (npc.root == "monsters" && menu)) actor->interact_npc = interact->npc;
             return;
         }
-        const auto& use_skill = std::get<cmd::UseSkill>(command);
+        auto use_skill = std::get<cmd::UseSkill>(command);
+        // Native direct input carries its own policy; pointer commands never enter here.
+        if (direct_casts && use_skill.direct) {
+            if (!std::isfinite(use_skill.x) || !std::isfinite(use_skill.y)) return;
+            const auto* row = game_data->skills.get(use_skill.skill);
+            if (row && (self_cast(*row) || row->srvdofunc == ServerDoFunction::kNova || row->srvdofunc == ServerDoFunction::kWarCry
+                || row->srvdofunc == ServerDoFunction::kStaticField || row->srvdofunc == ServerDoFunction::kStateAroundCaster)) {
+                use_skill.x = actor->player.x; use_skill.y = actor->player.y;
+                use_skill.unit = -1; use_skill.unit_type = 1;
+            }
+        }
         // A charged entry's cast (UseSkill::item): only while the entry is
         // there, its item active with charges left (FUN_00647840; a client
         // with none starts nothing, FUN_004c6140). Its level and cost go
@@ -969,7 +1003,9 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
         }
         if (actor->pmode < 0) actor->item_charge = entry;
         const auto* skill = game_data->skills.get(use_skill.skill);
-        const int monster_index = fight.monster_index(use_skill.unit);
+        // ponytail: no player strikes another (PvP): a hostile player named (unit_type 0, the client's
+        // SearchEnemyNear) is cast at as its spot, never looked up as a monster's id.
+        const int monster_index = use_skill.unit_type == 0 ? -1 : fight.monster_index(use_skill.unit);
         // A converted monster is the player's side: the cursor never picks it, so no attack.
         // FUN_00467a10 gives a converted monster as a null target, so the click walks (attacks in
         // place with shift) and a held attack never targets it (cursor-units.md "The click's own
@@ -1042,6 +1078,14 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
         // FUN_004f6190 only sleeps a frame out to 5 ms, and FUN_00478350 exempts skill packets (0x05..0x11) from its
         // 200 ms repeat drop; so the count follows the frame rate, game.exe's too (deviations.md #16).
         if (goes >= 0) ++actor->pierce_idx;
+        // Only direct input cancels a stale approach for an accepted location cast.
+        const bool direct = direct_casts && use_skill.direct && use_skill.unit < 0 && use_skill.unit_type == 1
+            && skill && !skill->passive && !skill->aura;
+        if (direct && goes == use_skill.skill && actor->pmode < 0) {
+            actor->attack_mon = actor->interact_npc = actor->pick_item = -1;
+            actor->player.walking = false;
+            actor->player.path.clear();
+        }
         if (goes != use_skill.skill) {
             // Attack in the skill's place goes at the spot; a refusal swings nothing.
             actor->attack_mon = -1;
@@ -1051,6 +1095,14 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             else class_cue("not_in_town_2", now_ms);
         } else if (skill && self_cast(*skill)) {                                            // Holy Shield: where the player stands
             if (fight.cast(use_skill.skill, now_ms)) { actor->player.walking = false; actor->interact_npc = -1; }
+        } else if (skill && direct && (skill->srvdofunc == ServerDoFunction::kCharge || skill->srvdofunc == ServerDoFunction::kLeapAttack)) {
+            if (actor->pmode >= 0 || (skill->srvdofunc == ServerDoFunction::kLeapAttack && level->unit_blocked(use_skill.x, use_skill.y))) return;
+            actor->move_x = use_skill.x; actor->move_y = use_skill.y;
+            actor->attack_skill = use_skill.skill;
+            actor->attack_charge = entry;
+            if (use_skill.x != actor->player.x || use_skill.y != actor->player.y)
+                actor->player.dir = direction16(use_skill.x - actor->player.x, use_skill.y - actor->player.y);
+            (void)fight.start_direct_swing(now_ms);
         } else if (skill && skill->srvdofunc == ServerDoFunction::kWhirlwind && monster_index < 0) {                      // Whirlwind to that point (FUN_005d8f50)
             actor->move_x = use_skill.x; actor->move_y = use_skill.y;
             actor->attack_mon = -1;
@@ -1062,10 +1114,22 @@ auto World::apply(const Command& command, std::uint32_t now_ms) -> void {
             (void)fight.start_swing(now_ms);
         } else if (skill && !live && (fight.missile_skill(*skill) || fight.spot_skill(*skill)) && (in_moor || skill->in_town)) {
             actor->interact_npc = actor->pick_item = -1;                                   // a missile, Teleport, Corpse Explosion at the spot
-            if (fight.cast_missile(use_skill.skill, use_skill.x, use_skill.y, now_ms)) actor->player.walking = false;
+            const int facing = actor->player.dir;
+            if (fight.cast_missile(use_skill.skill, use_skill.x, use_skill.y, now_ms)) {
+                actor->player.walking = false;
+                if (direct && use_skill.x == actor->player.x && use_skill.y == actor->player.y) actor->player.dir = facing;
+            }
         } else if (skill && !live && fight.summon_skill(*skill) && in_moor) {        // Raise Skeleton: the corpse there
             actor->interact_npc = actor->pick_item = -1;
             if (fight.cast_summon(use_skill.skill, use_skill.x, use_skill.y, now_ms)) actor->player.walking = false;
+        } else if (skill && direct && !skill->passive && !skill->target_corpse && !skill->target_ally && !skill->target_pet
+                   && skill->range == "h2h" && skill_built(*skill)) {
+            if (actor->pmode >= 0) return;
+            actor->attack_skill = use_skill.skill;
+            actor->attack_charge = entry;
+            if (use_skill.x != actor->player.x || use_skill.y != actor->player.y)
+                actor->player.dir = direction16(use_skill.x - actor->player.x, use_skill.y - actor->player.y);
+            (void)fight.start_direct_swing(now_ms);
         } else if (skill && !live && use_skill.skill == 0 && use_skill.unit < 0) {
             attack_spot();
         } else if (zeal && !live && use_skill.unit < 0) {

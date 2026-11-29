@@ -522,6 +522,12 @@ auto ClientSession::handle(const Event& event, Audio& audio, std::uint32_t frame
             case ev::Message::joined: if (message->name != character.name) add_chat(named(0xe39), 4); break;             // "%s joined our world..."
             case ev::Message::left: add_chat(named(0xe3a), 4); break;                                                      // "%s left our world..."
             case ev::Message::slain: add_chat(message->name + (message->text.empty() ? text(0xe41) : text(0xe3f) + message->text), 4); break;   // " was slain." / " was slain by " + the killer
+            case ev::Message::party: {                                                                                    // 0x5a event 7: its colour byte by type (FUN_005a5690, jump table 0x5a5720)
+                const int sub = message->sub;
+                const int colour = sub == 1 || sub == 2 ? 4 : sub == 3 ? 8 : sub == 4 ? 0 : sub == 5 || sub == 7 || sub == 8 ? 2 : sub == 6 || (sub >= 9 && sub <= 11) ? 9 : 3;
+                if (auto line = party_text(sub, message->name); !line.empty()) add_chat(line, colour);
+                break;
+            }
             }
             return;
         }
@@ -565,7 +571,11 @@ auto ClientSession::handle(const Event& event, Audio& audio, std::uint32_t frame
             return;
         }
         if (const auto* news = std::get_if<ev::QuestNews>(&event)) {
-            if (d2d::rules::quest_log_send_in_act(news->quest, view_act())) quest_log_notify(quest_log, news->quest);
+            if (d2d::rules::quest_log_send_in_act(news->quest, view_act())) {
+                if (news->quest > 0 && std::size_t(news->quest) < quest_log.shown.size())   // FUN_004a2cb0: the state byte into 0x7bf380
+                    quest_log.shown[std::size_t(news->quest)] = std::uint8_t(news->state >= 0 ? news->state : view.quest_log[std::size_t(news->quest)]);
+                quest_log_notify(quest_log, news->quest);
+            }
             return;
         }
         if (const auto* music = std::get_if<ev::MusicCue>(&event)) { audio.quest_music(*scene, music->sound, frame_ms, music->jingle_ms, music->back_ms, music->from_block); return; }

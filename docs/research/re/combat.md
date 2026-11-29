@@ -30,10 +30,12 @@ taken off, -100 at the least; a plain monster gets no difficulty penalty and no
 75 % cap, LAB_0057c242), 100 % or more is nothing, else MulDiv
 (FUN_00483360) of the fine value, then absorb (FUN_0057bf10). d2d keeps whole
 points in `Monster::hit_points` plus `life_frac` (256ths already taken off it);
-only a missile's element roll (FUN_005a89a0) carries a fraction (`Blow::frac`,
-`rules::resisted_fine`), a heal (FUN_0057a980, `heal`) is whole points capped
-at max life, and dead is life 0. Physical, poison, burning, thorns, pets and
-mercs still deal whole points (ponytail: not traced one by one).
+a blow's physical (melee and missile: `player_blow`, `missile_blow`) and a
+missile's element rolls (FUN_005a89a0, its record's sum: missiles.md "The
+roll") carry their fraction (`Blow::frac`, `rules::resisted_fine`); a melee
+blow's gear elements, poison, burning, thorns, pets and mercs still deal whole
+points (ponytail: not traced one by one); a heal (FUN_0057a980, `heal`) is
+whole points capped at max life, and dead is life 0.
 Oracle: `tools/emu/life_apply.py` against `test_game --life-apply`.
 
 Gear absorb (FUN_0057bf10, the last step of FUN_0057bf80 on a fire, lightning, cold or
@@ -587,10 +589,21 @@ cases d2d's data can hold (own 0..5, mask < 0x40) differ
 (`tests/game/test_set_item_lists.cpp`, 2026-11-26). The 512 others that
 differ are add func 2 with a mask ≥ 0x40 (game.exe: all off); d2d's loader
 gives at most 6 members (0..5), so its mask stays below 0x40.
-Not ported: a piece taken off keeps its lists as last set (FUN_00663cc0
-(.., 1, 0) skips FUN_00663a20), where d2d recomputes them; only an unworn
-piece's tooltip shows it. The client's copy (`FUN_004c0d20` and the other
-0x4c… callers of FUN_00663cc0) is not traced.
+A piece taken off keeps its lists as last set: FUN_00663cc0 (.., 1, 0)
+skips FUN_00663a20. The client's copy does the same: its equip handlers
+(`FUN_004c3380`, `FUN_004c3760`, `FUN_004c23e0`, `FUN_004c4740`,
+`FUN_004c4c70`) call FUN_00663cc0 (1, 1) on the piece each puts on, and
+on nothing else, never the one coming off. FUN_00663cc0 tests no flag of
+the piece's own (only FUN_0062a370's mask leaves flagged members out), so
+a piece going on gets its lists however the pass then flags it; the pass's
+last loop skips a piece flagged 0x100 / 0x4000, which keeps its lists worn
+or not (`set_lists_going_on`, `Item::lists_worn`). FUN_004c3380 also clears
+0x4000 on a piece it takes to the cursor (Item.cpp line 0x69c); `FUN_004c0d20`'s (0, 0) and
+`FUN_004c2270`'s (S->C 0x7d, item flag 0x100) re-run it on the item
+they update. d2d: `Item::set_on` (not saved; made off, flags 0x2040),
+written for each worn piece by `game::refresh_set_lists` after a move
+(FUN_0055dbc0's last loop) and read for a piece not worn
+(`test_set_item_lists`).
 Re-check: `python3 tools/ghidra/fn.py 00663a20 00663cc0 006279a0 00625650
 0062a370 0055dbc0`.
 
@@ -848,9 +861,10 @@ V (`tools/emu/swing_start.py`, game.exe's functions run natively, 11,270 cells o
   cast branch, which has no such term). `seq_rate.py table` runs the function on each sequence record: Jab, Impale, Double Swing,
   Double Throw, Frenzy and the four Assassin finishers take the 30 points; Lightning and Chain Lightning are casts; Charge, Leap Attack,
   Whirlwind, Inferno and Arctic Blast (no UseAttackRate) take another stat's rate (U: not checked here). `rules::sequence_sias` is the term;
-  `Fight::start_sequence` adds it to the skill speed. U: Double Throw reaches d2d through `cast_missile` (mode SC), not `start_sequence`, so the term is not applied to it in play yet. A Jab at 0 IAS with bare hands lasts 19 ticks, not 13; Frenzy 25, not 17. U: the AnimData
-  speed game.exe counts a mode 0x12 sequence at (d2d keeps the class's A1 record: the Assassin's claws have 208 there; FUN_00620f00 gives the
-  `GH` record for mode 0x12, speed 256 for no weapon, other weapon classes not run) and the step count are unchanged by this rule.
+  `Fight::start_sequence` adds it to the skill speed. U: Double Throw reaches d2d through `cast_missile` (mode SC), not `start_sequence`, so the term is not applied to it in play yet. A Jab at 0 IAS with bare hands lasts 19 ticks, not 13; Frenzy 25, not 17. The AnimData
+  record a mode 0x12 sequence is counted at is the class's `GH` for the weapon class: FUN_00620f00 -> FUN_0066a9b0 -> FUN_0064f5b0, whose
+  override table (0x745900) gives player modes 0x12 and 0x13 the mode token `gh` (compcode.md). d2d: `Fight::start_sequence`'s record;
+  `seq_rate.py compare` agrees on all 7600 cells with it (the claws' GH speed, not A1's 208).
 - The end event's floor in game.exe is 2 ticks (`frame + max(n, 1) + 1`), not 1: the two differ only when one tick covers the whole rest of the
   animation (rate >= 256 (frames - start)), which no player record reaches; d2d's closed form gives the same for the real records.
 - U: which frames the client draws for a swing that starts in; d2d keeps drawing the whole animation over the shorter swing.

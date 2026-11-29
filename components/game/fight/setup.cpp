@@ -27,6 +27,7 @@
 #include <quests_act5.hpp>
 #include <rules.hpp>
 #include <sequences.hpp>
+#include <shrines.hpp>
 #include <skills.hpp>
 #include <sound_ids.hpp>
 #include <state_death.hpp>
@@ -137,7 +138,7 @@ auto Fight::monsters_cross(const Level* destination, float dx, float dy) -> void
 auto Fight::own_stats() const -> d2d::d2s::Stats {
         using namespace d2d::d2s;
         auto stats = actor->character.stats;
-        stats.values[kMaxLife] -= actor->bo_life + actor->item_max[0]; stats.values[kMaxMana] -= actor->bo_mana + actor->item_max[1]; stats.values[kMaxStamina] -= actor->item_max[2];
+        stats.values[kMaxLife] -= actor->bo_life + actor->item_max[0]; stats.values[kMaxMana] -= actor->bo_mana + actor->item_max[1]; stats.values[kMaxStamina] -= actor->item_max[2] + actor->stamina_share;
         return stats;
     }
 
@@ -156,6 +157,7 @@ auto Fight::new_game(int difficulty) -> void {
         kept.clear();
         kept_missiles.clear();
         next_id = 1;
+        revived_ids.clear();                                   // the ids start over
         missiles.clear();
         actor->regen.clear();
         actor->merc_hurt = 0; actor->merc_poison_rate = actor->merc_poison_acc = 0; actor->merc_poison_until = 0; actor->merc_heal_rate = actor->merc_heal_acc = 0; actor->merc_heal_until = 0; actor->merc_potion_states = {};
@@ -172,8 +174,38 @@ auto Fight::new_game(int difficulty) -> void {
         actor->struck_class = actor->shown_class = 0;   // a new game's unit: no hit class yet
     }
 
-auto Fight::merc_joins() -> void {
-        const auto& header = actor->character.header;
+// player_join_init (FUN_00569f20) seeds the player's unit off the game seed
+// (FUN_00552df0 with EDX game +0xd0, 0x569f4b) as its save's header is read
+// (FUN_0056a090); its save's items follow, each a unit FUN_00558cb0 makes
+// through FUN_00555230 type 4: FUN_00552df0 then FUN_00552e90, two game seed
+// steps whatever the record (its own seed comes from its fingerprint after,
+// FUN_0062cbe0). A socketed item is a record of its own (FUN_005335e0's
+// inner loop), as are the corpse's and the merc's lists'.
+// The save's merc (FUN_00533c70 -> FUN_005774f0) is made after the player's lists, its own list
+// (FUN_005337f0) after it.
+auto Fight::player_joins(std::size_t own_records, std::size_t merc_records) -> void {
+        actor->seed = d2d::rules::Rng{ spawning.game.next() };
+        for (std::size_t record = 0; record < own_records; ++record) { spawning.game.next(); spawning.game.next(); }
+        if (actor->merc) merc_seed();
+        for (std::size_t record = 0; record < merc_records; ++record) { spawning.game.next(); spawning.game.next(); }
+    }
+
+// FUN_005774f0 makes the merc unit (FUN_00555230(0, 0, game, 0, 1, ...): type 1, FUN_00574250's
+// init) and FUN_00573270 sets it up as a hireling; nothing reseeds it: the save's merc seed (+0xb3)
+// is the hire record's, not the unit's.
+auto Fight::merc_seed() -> void {
+        if (!actor->merc) return;
+        d2d::rules::Rng unit{ spawning.game.next() };
+        if (actor->merc->type >= 0) {
+            d2d::rules::Rng unused;
+            const auto made = make_monster(*game_data, actor->merc->type, actor->merc->unit.x, actor->merc->unit.y, unused, actor->merc->difficulty, true, 1,
+                                           level ? level->id : -1, unit, level ? spawning.region(level->id) : nullptr);
+            unit = made.seed;
+        }
+        actor->merc->seed = unit;
+    }
+
+auto Fight::merc_joins(bool from_save) -> void {
         actor->merc_target = -1; actor->merc_chase = false;
         actor->merc_hurt = 0; actor->merc_poison_rate = actor->merc_poison_acc = 0; actor->merc_poison_until = 0; actor->merc_heal_rate = actor->merc_heal_acc = 0; actor->merc_heal_until = 0; actor->merc_potion_states = {};
         actor->merc_growth = 0; actor->merc_aura = -1; actor->merc_skill = -1; actor->merc_seq = nullptr; actor->merc_buff = {}; actor->merc_cry = {}; actor->leap.reset(); actor->knock.reset();
@@ -181,8 +213,8 @@ auto Fight::merc_joins() -> void {
         if (!actor->merc) return;
         actor->merc->hit_points = merc_max_life();
         actor->merc->mode = "NU"; actor->merc->next_act = 0; actor->merc->move_pct = 0;
-        actor->merc->seed = d2d::rules::Rng(header.merc_seed);
         actor->merc->type = actor->merc_npc ? game_data->monsters.row(actor->merc_npc->id) : -1;
+        if (!from_save) merc_seed();
         // Given to the client (FUN_00571f90, a monster): SetStat(0x148, (x + y) & 0xffff), its subtile spot (FUN_00620870).
         const auto& joined = actor->merc->unit;
         actor->merc_pierce_idx = std::uint32_t(int(std::floor(joined.x * 5)) + int(std::floor(joined.y * 5))) & 0xffffu;
@@ -231,9 +263,8 @@ auto Fight::revive(std::uint32_t now_ms) -> void {
 // what's left of the last one; a rejuvenation its percentages at once
 // (FUN_005beac0, no bonus).
 
-// The doubling rolls on the drinker's seed (unit +0x20) in game.exe,
-// on d2d's rng here (rules::potion_amount): deviations.md
-// approximation 18.
+// The doubling rolls on the drinker's seed (unit +0x20, Hero::seed;
+// rules::potion_amount).
 auto Fight::drink(int col, std::uint32_t now_ms) -> void {
         if (!dead()) potion(d2d::rules::drink_belt(game_data->rules, actor->character.items, col), now_ms);
     }
@@ -317,7 +348,7 @@ auto Fight::potion(const std::string& code, std::uint32_t now_ms) -> void {
         } else {                                       // FUN_005be3f0: into the healthpot / manapot state, with what's left of it
             const bool life = potion.life > 0;
             const int stat = int(actor->character.stats.get(life ? kVit : kEne) + actor->character.panel.bonus[life ? kVit : kEne]);
-            const int amount = d2d::rules::potion_amount(life ? potion.life : potion.mana, actor->character.character_class, life, stat, rng);
+            const int amount = d2d::rules::potion_amount(life ? potion.life : potion.mana, actor->character.character_class, life, stat, actor->seed);
             auto state = std::ranges::find_if(actor->regen, [&](const Regen& regen_entry) { return !regen_entry.poison && (life ? regen_entry.life > 0 : regen_entry.mana > 0); });
             if (state == actor->regen.end()) state = actor->regen.insert(actor->regen.end(), Regen{});
             const int left = state->until > now_ms ? int((state->until - now_ms) / 40) : 0;
@@ -614,6 +645,7 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
         actor->seq = {};                                           // a new mode's frames: start_sequence's, or a cast sequence's below
         if (mode != kModeSC && mode != kModeA1) actor->owed = {};   // a cast cut off before its action frame pays nothing
         actor->player.mode_ms = now_ms;
+        actor->seq_since = now_ms;
         actor->player.walking = false;
         actor->player.path.clear();
         const auto& anim = player_anim(mode);
@@ -713,8 +745,9 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             // The server never sends state 0xc (States.txt inferno is nosend: FUN_005711d0 skips +0x10 bit 0 at
             // 0x5712f0), so the client's unit has no server list or bit for it: only its own (Hero::inferno_list;
             // the server's Hero::burning doesn't count). tools/emu/state_nosend.py.
-            // With the list there it puts the sequence at frame 8 (FUN_006212c0) with 0x500 to run (+0x48,
-            // 0x4e3154): not ported, start_sequence sets the frames after this.
+            // With the list there it puts the sequence at row 8 (FUN_006212c0: +0x38 = 8 << 8, its low byte kept)
+            // with 0x500 to run (+0x48, 0x4e3154): inferno_client_start, on a held cast's renewal (breath_again);
+            // a fresh one's start_sequence sets the frames after this.
             if (skill->clt_st_func == 15) inferno_client_start(*skill, now_ms);
         }
     }
@@ -729,6 +762,15 @@ auto Fight::inferno_client_start(const d2d::rules::Skill& skill, std::uint32_t n
             d2d::rules::add_one_shot(actor->one_shots, row, now_ms);
         if (!state_on) cues.cue_on(0, skill.prg_sound, now_ms, actor->player.x, actor->player.y);
         actor->inferno_list = now_ms + std::uint32_t(state_on ? 7 : 0x15) * 40;
+        // The list there: the sequence's position back to row 8, its fraction kept (FUN_006212c0, 0x4e314c), so the
+        // seqinput gate (press_open, 10 for both) opens again two rows on. Its +0x48 = 0x500 (five rows to run) is the
+        // client's own unit's draw; d2d draws the host's mode, which the breath's do holds (breath_do).
+        if (state_on && !actor->seq.empty()) {
+            const std::uint32_t row_ms = std::max<std::uint32_t>(actor->seq_frame_ms, 1);
+            const auto fine = std::uint64_t(now_ms - std::min(now_ms, actor->seq_since)) * 256 / row_ms;
+            const auto frame_at = (std::uint64_t(8) << 8) | (fine & 0xff);
+            actor->seq_since = now_ms - std::uint32_t(std::min<std::uint64_t>(frame_at * row_ms / 256, now_ms));
+        }
     }
 
 // The skill's do (FUN_004c6680, its client do-function done): dosound on the
@@ -743,6 +785,8 @@ auto Fight::do_sounds(std::uint32_t now_ms) -> void {
 
 auto Fight::dead() const -> bool { return actor->pmode == kModeDT || actor->pmode == kModeDD; }
 
+// FUN_0057f330 -> FUN_00639fb0: start the player's death and prune the modeled
+// player states without touching the living merc's independent state bitmap.
 auto Fight::die(std::uint32_t now_ms) -> void {
     actor->character.stats.values[d2d::d2s::kLife] = 0;
     actor->killer = std::exchange(actor->struck_by, {});
@@ -750,24 +794,71 @@ auto Fight::die(std::uint32_t now_ms) -> void {
     actor->attack_mon = -1;
     actor->smove = {};           // a Whirlwind / Charge / Leap cut short isn't resumed by the next attack mode
     actor->kicks_left = 0;
-    // FUN_0057f330 -> FUN_00639fb0 (a player, boss 0): a state States.txt doesn't mark plrstaydeath leaves the
-    // unit's state bitmap, so the skill states it came from end with the death.
-    // ponytail: only self_states; potions, curses, charges and the merc's states are not run through it.
+    // FUN_0057f330 -> FUN_00639fb0 (a player, boss 0): each covered state whose States.txt row does not mark
+    // plrstaydeath leaves the player's bitmap. The merc is a separate, living unit and is not passed to this call.
     std::vector<std::uint32_t> held_bits((game_data->state_names.size() + 31) / 32), parked_bits(held_bits.size()), stay_mask(held_bits.size());
-    for (const auto& [name, info] : game_data->states)
+    for (const auto& [state_name, info] : game_data->states)
         if (info.plr_stay_death && info.row >= 0) stay_mask[std::size_t(info.row) / 32] |= 1u << (info.row % 32);
-    const auto state_row = [&](const SelfState& state) {
-        const auto* skill = game_data->skills.get(state.skill);
-        const auto info = skill ? game_data->states.find(skill->aurastate) : game_data->states.end();
-        return info != game_data->states.end() ? info->second.row : -1;
+    const auto add_state = [&](std::string_view state_name) {
+        const auto info = game_data->states.find(std::string(state_name));
+        if (info != game_data->states.end() && info->second.row >= 0)
+            held_bits[std::size_t(info->second.row) / 32] |= 1u << (info->second.row % 32);
     };
-    for (const auto& state : actor->self_states)
-        if (const int row = state_row(state); row >= 0) held_bits[std::size_t(row) / 32] |= 1u << (row % 32);
+    const auto skill_state = [&](int skill_id, bool target) -> std::string_view {
+        const auto* skill = game_data->skills.get(skill_id);
+        return !skill ? std::string_view{} : target ? std::string_view(skill->auratarget) : std::string_view(skill->aurastate);
+    };
+    for (const auto& state : actor->self_states) add_state(skill_state(state.skill, false));
+    for (const auto& charge : actor->charges) add_state(skill_state(charge.skill, false));
+    add_state(skill_state(actor->aura, false));
+    add_state(skill_state(actor->curses[0].skill, true));
+    add_state(skill_state(actor->marks[0].skill, true));
+    for (const auto& regen : actor->regen) {
+        if (regen.poison) add_state("poison");
+        else {
+            if (regen.life != 0) add_state("healthpot");
+            if (regen.mana != 0) add_state("manapot");
+        }
+    }
+    if (actor->potion_states[0].until != 0) add_state("antidote");
+    if (actor->potion_states[1].until != 0) add_state("thawing");
+    if (actor->stamina_pot.until != 0) add_state("staminapot");
+    if (actor->chilled != 0) add_state("cold");
+    if (actor->burning != 0) add_state("inferno");
+    if (actor->stunned != 0) add_state("stunned");
+    if (actor->no_mana_regen) add_state("nomanaregen");
+    if (actor->skill_delay != 0) add_state("skilldelay");
+    if (const int shrine_row = actor->boost.shrine; actor->boost.until != 0 && shrine_row > 0 && std::size_t(shrine_row) < game_data->shrines.size())
+        add_state(d2d::rules::shrine_state(game_data->shrines[std::size_t(shrine_row)].code));
     d2d::rules::states_leave_on_death(held_bits, parked_bits, stay_mask);
+    const auto state_kept = [&](std::string_view state_name) {
+        const auto info = game_data->states.find(std::string(state_name));
+        const int row = info != game_data->states.end() ? info->second.row : -1;
+        return row < 0 || (held_bits[std::size_t(row) / 32] >> (row % 32) & 1u) != 0;
+    };
     std::erase_if(actor->self_states, [&](const SelfState& state) {
-        const int row = state_row(state);
-        return row >= 0 && !(held_bits[std::size_t(row) / 32] >> (row % 32) & 1u);
+        return !state_kept(skill_state(state.skill, false));
     });
+    std::erase_if(actor->charges, [&](const Charge& charge) {
+        return !state_kept(skill_state(charge.skill, false));
+    });
+    if (!state_kept(skill_state(actor->aura, false))) actor->aura = 0;
+    if (!state_kept(skill_state(actor->curses[0].skill, true))) actor->curses[0] = {};
+    if (!state_kept(skill_state(actor->marks[0].skill, true))) actor->marks[0] = {};
+    std::erase_if(actor->regen, [&](const Regen& regen) {
+        if (regen.poison) return !state_kept("poison");
+        return (regen.life != 0 && !state_kept("healthpot")) || (regen.mana != 0 && !state_kept("manapot"));
+    });
+    if (!state_kept("antidote")) actor->potion_states[0] = {};
+    if (!state_kept("thawing")) actor->potion_states[1] = {};
+    if (!state_kept("staminapot")) actor->stamina_pot = {};
+    if (!state_kept("cold")) actor->chilled = 0;
+    if (!state_kept("inferno")) actor->burning = 0;
+    if (!state_kept("stunned")) actor->stunned = 0;
+    if (!state_kept("nomanaregen")) actor->no_mana_regen = false;
+    if (!state_kept("skilldelay")) actor->skill_delay = 0;
+    if (const int shrine_row = actor->boost.shrine; shrine_row > 0 && std::size_t(shrine_row) < game_data->shrines.size()
+        && !state_kept(d2d::rules::shrine_state(game_data->shrines[std::size_t(shrine_row)].code))) actor->boost = {};
     d2d::log::info("the player died");
 }
 

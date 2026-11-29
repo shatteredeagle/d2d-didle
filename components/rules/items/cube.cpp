@@ -271,17 +271,17 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
             // The creation args (0x565fee..0x5660c0): the forced rows, sock
             // without a count 0x10 else 8, eth 4 else 2; FUN_00557450's
             // type flags on the quality.
-            ItemRequest request;
+            ForcedAffixes forced;
             for (std::size_t k = 0; k < 3; ++k) {
-                if (k < output.prefixes.size()) request.prefixes[k] = output.prefixes[k];
-                if (k < output.suffixes.size()) request.suffixes[k] = output.suffixes[k];
+                if (k < output.prefixes.size()) forced.prefixes[k] = output.prefixes[k];
+                if (k < output.suffixes.size()) forced.suffixes[k] = output.suffixes[k];
             }
-            request.flags = ((output.flags & kSock) && !output.qty ? item_flags::kSockets : item_flags::kNoSockets)
-                            | ((output.flags & kEthereal) ? item_flags::kEthereal : item_flags::kNeverEthereal);
+            const int record_flags = ((output.flags & kSock) && !output.qty ? kForceSockets : kNoSockets)
+                                     | ((output.flags & kEthereal) ? kForceEthereal : kNoEthereal);
             // FUN_00557450 rolls the quality first: a classic item's roll draws even when it's asked.
             const int rolled = quality && expansion ? 0 : stand_quality(tables, code, level, own, !expansion);
             quality = quality ? made_quality(tables, code, quality) : rolled;
-            auto item = generate_item(tables, code, level, quality, own, &unit, found_uniques, false, difficulty, 0, !expansion, &request);
+            auto item = generate_item(tables, code, level, quality, own, &unit, found_uniques, false, difficulty, 0, !expansion, record_flags, &forced);
             if (named && quality == 7) item.unique_id = named - 1;
             if (named && quality == 5) item.set_id = named - 1;
             replenish_arm(tables, item);   // FUN_00558d90's end (0x559117, 0x559120)

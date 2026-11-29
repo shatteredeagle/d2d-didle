@@ -150,15 +150,15 @@ int main() try {
     }
     // A forced row (pre= / suf=): taken past its level window; one the
     // base can't take (row 7, armor only) leaves an ordinary pick.
-    ItemRequest forced;
+    ForcedAffixes forced;
     forced.prefixes[0] = 8;
     forced.suffixes[0] = 7;
     for (std::uint32_t seed = 1; seed <= 200; ++seed) {
         Rng own{ seed * 0x9E3779B1u }, unit{ seed };
-        const auto ring = generate_item(tables, "rin", 30, 4, own, &unit, nullptr, false, 0, 0, false, &forced);
+        const auto ring = generate_item(tables, "rin", 30, 4, own, &unit, nullptr, false, 0, 0, false, 0, &forced);
         assert(ring.prefix == 8 && ring.suffix != 7);
         Rng own2{ seed * 0x9E3779B1u }, unit2{ seed };
-        const auto armor = generate_item(tables, "aar", 30, 4, own2, &unit2, nullptr, false, 0, 0, false, &forced);
+        const auto armor = generate_item(tables, "aar", 30, 4, own2, &unit2, nullptr, false, 0, 0, false, 0, &forced);
         assert(armor.prefix == 8 && armor.suffix == 7);
     }
     // Creation flags: never / always ethereal, no / sure sockets (normal armor).
@@ -166,11 +166,10 @@ int main() try {
     for (std::uint32_t seed = 1; seed <= 400; ++seed) {
         auto make = [&](int flags) {
             Rng own{ seed * 0x9E3779B1u }, unit{ seed };
-            const ItemRequest request{ .flags = flags };
-            return generate_item(tables, "aar", 30, 2, own, &unit, nullptr, false, 0, 0, false, &request);
+            return generate_item(tables, "aar", 30, 2, own, &unit, nullptr, false, 0, 0, false, flags);
         };
-        assert(!make(item_flags::kNeverEthereal | item_flags::kNoSockets).ethereal && !make(item_flags::kNoSockets).socketed);
-        assert(make(item_flags::kEthereal).ethereal && make(item_flags::kSockets).socketed);
+        assert(!make(kNoEthereal | kNoSockets).ethereal && !make(kNoSockets).socketed);
+        assert(make(kForceEthereal).ethereal && make(kForceSockets).socketed);
         ethereals += make(0).ethereal;
         with_sockets += make(0).socketed;
     }
