@@ -433,7 +433,7 @@ int main() {
     const auto rare = generate_item(gamble_tables, "cap", 10, 6, roll);
     int pre = 0, suf = 0;
     for (int j = 0; j < 6; ++j) (j % 2 ? suf : pre) += rare.affixes[std::size_t(j)] != 0;
-    assert(rare.quality == 6 && pre == 1 && suf == 1 && rare.rare1 >= 156 && rare.rare2 >= 1);   // one per group
+    assert(rare.quality == 6 && pre == 1 && suf == 1 && rare.rare1 > 10 && rare.rare2 >= 1 && rare.rare2 <= 10);   // one per group; prefix names after the 10 suffixes
     const auto uni = generate_item(gamble_tables, "cap", 10, 7, roll);
     assert(uni.quality == 7 && uni.unique_id == 0 && uni.props.size() == 2);
     assert(uni.props[0].stat == 188 && uni.props[0].param == (1 << 3 | 1) && uni.props[0].value == 2);   // sorc tab 1

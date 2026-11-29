@@ -227,8 +227,11 @@ int main() try {
     for (int i = 0; i < 1000; ++i) { Rng trap_rng{ std::uint32_t(i) }; trapped += roll_trap(40, trap_rng) > 0; }   // 10 % at MonLvl1 40
     assert(trapped > 60 && trapped < 140);
     // Charsi's imbue (FUN_00579d60): a normal / superior / low item of a
-    // base with bitfield1 & 1 comes back rare, ilvl clvl + 4 past 5.
+    // base with bitfield1 & 1 comes back rare, ilvl clvl + 4 past 5 (a rare
+    // needs a name pair and one affix that takes it, FUN_005c1bf0).
     tables.item_base["hax"].bitfield1 = 1;
+    tables.rare_prefixes = tables.rare_suffixes = 1;
+    tables.prefixes = { {}, { .name = "Sharp", .level = 1, .group = 1, .frequency = 1, .spawnable = true, .rare = true, .itypes = { "axe" } } };
     d2d::d2s::Item axe{ .code = "hax", .quality = 2 };
     assert(imbuable(tables, axe));
     const auto imbued = imbue_item(tables, axe, 8, rng);

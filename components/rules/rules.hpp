@@ -1311,14 +1311,28 @@ inline d2d::d2s::Item generate_item(const Tables& tables, const std::string& cod
         }
         static constexpr std::array kAuto{ 1, 2, 3, 4, 6, 8, 9 };
         if (base->auto_prefix != 0 && std::ranges::find(kAuto, item.quality) != kAuto.end()) {
+            // FUN_005c1940 -> FUN_005c1560 with its first flag 0: spawnable isn't
+            // asked; rare-capable on a rare / crafted / tempered item, the
+            // item type's class or none, no group its affixes have, as a pick.
             rng.next();                                    // FUN_005c1560's coin (forced on)
             const int alvl = affix_level(item.ilvl, qlvl, base->magic_lvl);
+            const bool rare_item = item.quality == 6 || item.quality == 8 || item.quality == 9;
+            static constexpr std::array<std::string_view, 7> kClasses = { "ama", "sor", "nec", "pal", "bar", "dru", "ass" };
+            const int own_class = item_type ? int(std::ranges::find(kClasses, std::string_view(item_type->cls)) - kClasses.begin()) : 7;
+            std::vector<int> taken;
+            auto take = [&](const std::vector<Affix>& list, int row) { if (row > 0 && std::size_t(row) < list.size()) taken.push_back(list[std::size_t(row)].group); };
+            take(tables.prefixes, item.prefix);
+            take(tables.suffixes, item.suffix);
+            for (std::size_t k = 0; k < 3; ++k) { take(tables.prefixes, item.affixes[2 * k]); take(tables.suffixes, item.affixes[2 * k + 1]); }
             std::vector<std::pair<int, int>> fits;         // (row, weight)
             int total = 0;
             for (std::size_t row = 0; row < tables.automagic.size(); ++row) {
                 const auto& affix = tables.automagic[row];
-                if (!affix.spawnable || affix.frequency <= 0 || affix.group != base->auto_prefix || affix.level > alvl || (affix.max_level > 0 && affix.max_level < alvl))
+                if (affix.frequency <= 0 || affix.group != base->auto_prefix || affix.level > alvl || (affix.max_level > 0 && affix.max_level < alvl))
                     continue;
+                if (rare_item && !affix.rare) continue;
+                if (affix.class_specific >= 0 && own_class != 7 && affix.class_specific != own_class) continue;
+                if (std::ranges::find(taken, affix.group) != taken.end()) continue;
                 if (std::ranges::none_of(affix.itypes, [&](const auto& wanted_type) { return type_is(tables, type, wanted_type); })) continue;
                 if (std::ranges::any_of(affix.etypes, [&](const auto& excluded_type) { return type_is(tables, type, excluded_type); })) continue;
                 const int weight = base->magic_lvl ? affix.frequency * affix.level : affix.frequency;
