@@ -114,7 +114,12 @@ Each output:
    input copied, its class changed to the kind's, re-made (`FUN_00557ab0`).
 3. `rem`: the socketed items come out as their own items (`uns` drops them).
 4. **Mods** 1..5 (a property ≥ 0): a chance 1..99 rolls rand(100) on the
-   item's own seed (applied when the roll ≤ the chance); `FUN_00660240`.
+   item's **unit** seed (unit+0x20 / +0x24 at 0x566204; applied when the
+   roll ≤ the chance); `FUN_00660240`, whose values draw on the item's own
+   seed (`FUN_0065e9e0` → `FUN_00627d90`). A new item's streams carry on
+   from its making; a copy's unit seed restarts from the fingerprint and
+   its own seed is the fresh one `FUN_00555230` drew off the game seed (V
+   read, 2026-11-28).
 5. `rep`: a stack refilled to min(qty, its max); durability to its max
    (stat 0x48), or the broken flag cleared (`FUN_0055f900`). `rch`: charges
    (`FUN_0055fe80`).
@@ -210,6 +215,15 @@ no ethereal x1.5 on defence or damage; redraw a stackable's quantity; draw all
 of these, then the output mods' `rand(100)` chances, from the one stream the
 input's fingerprint restarts (unit seed, not a fresh seed).
 
+Done in d2d (`cube_make`, branch itemgen-upgrade): the class set to the
+tier's base, two game-seed draws per copied unit (the item and each
+socketed item), the unit seed restarted from `Item::uid`, armor durability
+then defence (weapons: stack, durability) redrawn, the ethereal flag kept
+without its bonus. Checked against game.exe's `FUN_00557ab0` (args NULL,
+quality step off) in the emulator on xap, xuc, uap, xtp, 9ha, 7wa, xrs,
+200 fingerprints each: defence and durability equal (1400 / 1400). Block,
+speed and a weapon's base damage aren't kept on d2d's item.
+
 Open (U): required level / strength are read from the new base table at query
 time (I: no stat is stored); the exact `FUN_00472280` / `FUN_0045c3e0`
 upper bound (the samples sit in [dur/2, dur-1] and [min, max]); the order of
@@ -217,13 +231,11 @@ the armor block / speed writes against the draws (they do not draw).
 
 ## Gaps
 
-d2d makes the items through `generate_item` (its rare roll isn't game.exe's
-yet), so: crafted (`crf`) is made rare and then called crafted; forced
-`pre=` / `suf=` aren't applied; `mod`'s new base doesn't recompute its
-stats (see "Base upgrade (`mod`): what is kept": defence, durability,
-block, speed redrawn, the ethereal bonus dropped, the unit seed restarted
-from the fingerprint); useitem / mod outputs roll their mods
-off a fresh seed, not the item's own; op 28's
+d2d makes the items through `generate_item` (its rare roll is game.exe's
+on branch itemgen-rare), so: crafted (`crf`) is made rare and then called
+crafted; forced `pre=` / `suf=` and the creation flags (never ethereal
+without `eth`, no sockets with `sock=N`) aren't passed; `mod`'s new block
+and speed aren't kept; op 28's
 difficulty stat isn't checked; the auto placement is d2d's first fit. A
 valid recipes play `cursor_convert_ready`, then a successful transmute plays
 `cursor_convert_item`. Checked live (devctl, 2026-10-11): the Horadric Staff (bit 11) and
