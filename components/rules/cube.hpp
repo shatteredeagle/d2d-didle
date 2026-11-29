@@ -407,6 +407,10 @@ inline CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const 
             if (mod.code.empty()) continue;
             if (chance > 0 && chance < 100 && unit(100) > chance) continue;
             apply_mod(tables, mod, item.props, own, target.base ? &target : nullptr);
+            // FUN_00660240 then runs FUN_0065e4d0 on an ethereal item: its
+            // x1.5 again, per mod (a weapon's base damage, not kept here;
+            // else the defence). V read, and run in the emulator (drops.py cube).
+            if (item.ethereal && !(info && info->kind == 2)) item.defense = item.defense * 3 / 2;
         }
         const bool stackable = base != tables.item_base.end() && base->second.stackable;
         if (output.flags & kRepair) {
