@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Lab verbs of labverbs-20261123, end to end on a headless d2d (private fork only, never upstream):
+"""Lab verbs of labverbs-20261123, end to end on a headless d2d (d.idle fork only, not for upstream):
 `debug merc hire <type> <level>`, `merc level <n>`, `merc heal`; `debug wp list` (the LIVE waypoint bits, equal to
 `dump quests` waypoints); `debug quest words` (all 48 live words of the 3 difficulties, equal to `dump quests`);
 `debug objectlist` (every object row); and that the three reads (and `warptriggers`) answer without --lab-verbs while

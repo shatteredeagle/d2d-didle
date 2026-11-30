@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""devp26 fixes (stepverbs2-20261124, private fork only): debug pads (teleport pad pairing), debug position, debug grid <n> raw,
+"""devp26 fixes (stepverbs2-20261124, d.idle fork only): debug pads (teleport pad pairing), debug position, debug grid <n> raw,
 debug warptriggers `exact` (a click point for a 0 x 0 Select box: Kurast Bazaar to the Ruined Temple), debug give j34 pack.
 Usage: devp26_d2d.py <path-to-d2d>. Skips without MPQs."""
 import json, math, os, socket, subprocess, sys, tempfile, time

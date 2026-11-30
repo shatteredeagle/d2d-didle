@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Lab patch (private fork, branch lab2-stats): READ-ONLY sums of what the
+// Lab patch (d.idle fork, branch lab2-stats): READ-ONLY sums of what the
 // worn gear, charms, socketed items and set bonuses add to the damage and
 // skill-bonus stats, for `dump stats` ("gear"). d2d keeps no player stat
 // table past ids 0..15 (Stats::values); these are the item props the

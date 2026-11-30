@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Direct equip verbs (private lab fork, d2d --item-verbs / --lab-verbs / --vault-verbs; refused in a measured run):
+// Direct equip verbs (d.idle lab fork, d2d --item-verbs / --lab-verbs / --vault-verbs; refused in a measured run):
 //   item equipdirect <hex> <slot> [identified=0|1]   a unit made from the item hex straight into a body slot in ONE call
 //   item unequipdirect <slot> | charm <id>           the worn unit out of the character, answered as hex
 //   item wearset <slot>=<hex> ... (up to 12)         equipdirect for each piece in a safe order, one result line each
