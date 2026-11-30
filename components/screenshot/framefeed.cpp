@@ -19,7 +19,9 @@ namespace {
 constexpr std::size_t   kHeader = 64;
 constexpr std::uint32_t kVersion = 1, kRGBA8 = 1;
 
+#ifdef D2D_FRAMEFEED
 void put32(std::uint8_t* p, std::uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = std::uint8_t(v >> (8 * i)); }
+#endif
 void put64(std::uint8_t* p, std::uint64_t v) { for (int i = 0; i < 8; ++i) p[i] = std::uint8_t(v >> (8 * i)); }
 
 }  // namespace

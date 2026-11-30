@@ -205,9 +205,26 @@ jobs:
           if (-not (Test-PkgConfig)) { throw "pkg-config is missing: the Chocolatey install failed 3 times" }
           pkg-config --version
 
+      # The runner image ships ninja; only fetch one (Chocolatey, retried) when
+      # it doesn't. gha-setup-ninja's zip download failed once ("No END header
+      # found", 2026-11-30), so it is no longer used.
       - name: Set up Ninja (Windows)
         if: runner.os == 'Windows'
-        uses: seanmiddleditch/gha-setup-ninja@3b1f8f94a2f8254bd26914c4ab9474d4f0015f67 # v6
+        shell: pwsh
+        run: |
+          function Test-Ninja { [bool](Get-Command ninja -ErrorAction SilentlyContinue) }
+          foreach ($try in 1..3) {
+            if (Test-Ninja) { break }
+            choco install ninja -y --no-progress
+            $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + $env:PATH
+            if (Test-Ninja) { break }
+            Write-Host "ninja not installed (try $try of 3)"
+            Start-Sleep -Seconds (20 * $try)
+          }
+          if (-not (Test-Ninja)) { throw "ninja is missing: the Chocolatey install failed 3 times" }
+          ninja --version
+          # Later steps are new processes: put ninja's directory on their PATH.
+          (Get-Command ninja).Source | Split-Path | Add-Content -Path $env:GITHUB_PATH
 
       - name: Install Qt6 (Windows)
         if: runner.os == 'Windows'
