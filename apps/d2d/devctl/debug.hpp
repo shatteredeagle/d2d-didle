@@ -51,7 +51,7 @@ public:
     // `--read-combat` (default off): the combat READ verbs `debug minions|skillstate|combatlog` and the journal behind the last one (reads, ADR 0022 and 0026 of the bot repo). --lab-verbs implies it.
     static void set_read_combat(bool on);
     [[nodiscard]] static bool read_combat();
-    // `--vault-pay` (default off, lab fork only, NEVER upstream): the one write the vault gold Reveal may do, `debug paygold <amount> <orderid>`
+    // `--vault-pay` (default off, d.idle fork only, not for upstream without the owner's approval): the one write the vault gold Reveal may do, `debug paygold <amount> <orderid>`
     // (ADR 0029 of the bot repo, amending ADR 0014). --lab-verbs does NOT imply it. Refused in a measured run (set_measured_run).
     static void set_vault_pay(bool on);
     [[nodiscard]] static bool vault_pay();

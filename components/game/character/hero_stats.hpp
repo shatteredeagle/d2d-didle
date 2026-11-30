@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Lab patch (private fork, branch sandbox-herostats): READ-ONLY hero numbers
+// Lab patch (d.idle fork, branch sandbox-herostats): READ-ONLY hero numbers
 // for `dump stats` ("hero"): what the fight code's own model (rules::
 // make_fighter, the one Fight::player_fighter feeds) gives the character
 // from its gear: block chance with the shield and class base, attack

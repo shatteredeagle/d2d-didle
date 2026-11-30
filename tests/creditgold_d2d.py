@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""`debug creditgold <amount> <orderid>` (apps/d2d/devctl/debug_hero.cpp; d2d --vault-pay; private fork only, ADR 0029 of the bot repo, vault sale amendment).
+"""`debug creditgold <amount> <orderid>` (apps/d2d/devctl/debug_hero.cpp; d2d --vault-pay; d.idle fork only, ADR 0029 of the bot repo, vault sale amendment).
 Covers: refused without --vault-pay (also with --lab-verbs alone), adds to the stash exactly, refuses an amount past the stash limit (2,500,000: nothing changes, the answer names the room) and non-positive and
 junk amounts, an idempotent repeat of an order id (credited 0, already true, stash unchanged), the purse and every other part of
 the state digest unchanged (`dump player stats items`: only the stash gold line differs; a paygold after a creditgold takes it back), a measured run (--lockstep, or the

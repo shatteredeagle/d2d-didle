@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""`debug paygold <amount> <orderid>` (apps/d2d/devctl/debug_hero.cpp; d2d --vault-pay; private fork only, ADR 0029 of the bot repo).
+"""`debug paygold <amount> <orderid>` (apps/d2d/devctl/debug_hero.cpp; d2d --vault-pay; d.idle fork only, ADR 0029 of the bot repo).
 Covers: refused without --vault-pay (also with --lab-verbs alone), pays from the stash, refuses overdraft and non-positive and
 junk amounts, an idempotent repeat of an order id (paid 0, already true, stash unchanged), the purse and every other part of
 the state digest unchanged (`dump player stats items`: only the stash gold line differs), a measured run (--lockstep, or the

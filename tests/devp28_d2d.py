@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""devp28 (stepverbs3-20261124, private fork only): debug rooms up (every room of the level in play, the player stays), so the town
+"""devp28 (stepverbs3-20261124, d.idle fork only): debug rooms up (every room of the level in play, the player stays), so the town
 NPC set of Kurast Docktown (Ormus, Meshif, Alkor, Asheara) is listed by `npcs`; Horadric Staff into the orifice with cmd interact,
 cmd hand, cmd place (Tal Rasha's Tomb, debug objectlist lists class 152 with its mode). Usage: devp28_d2d.py <path-to-d2d>."""
 import os, re, socket, subprocess, sys, tempfile, time

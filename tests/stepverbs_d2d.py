@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Step verbs (stepverbs-20261123, private fork only): debug spawn super <name|index> [group] (also debug spawn <name> for a superunique), debug object add <class> [x y], debug object state <index> <mode>; gated without --lab-verbs. Usage: stepverbs_d2d.py <path-to-d2d>. Skips without MPQs."""
+"""Step verbs (stepverbs-20261123, d.idle fork only): debug spawn super <name|index> [group] (also debug spawn <name> for a superunique), debug object add <class> [x y], debug object state <index> <mode>; gated without --lab-verbs. Usage: stepverbs_d2d.py <path-to-d2d>. Skips without MPQs."""
 import json, os, re, socket, subprocess, sys, tempfile, time
 
 d2d = sys.argv[1]
