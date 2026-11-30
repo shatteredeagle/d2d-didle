@@ -1,0 +1,76 @@
+# d.idle fork only (no upstream counterpart, so upstream merges stay clean).
+# When CI succeeds for a tag named didle-*, collect the per-OS packages that
+# CI uploaded (Linux .tar.gz, Windows MSVC .zip, macOS .dmg) and attach them
+# to a GitHub release with checksums and a SOURCE.txt. Unsigned beta builds.
+# Needs no secrets beyond the default GITHUB_TOKEN; SENTRY_AUTH_TOKEN stays unset.
+name: Fork release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "CI run id (a tag run) to publish"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release from CI artifacts
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'didle-'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Find the tag and commit of the CI run
+        id: run
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID" > run.json
+          tag=$(jq -r .head_branch run.json)
+          sha=$(jq -r .head_sha run.json)
+          case "$tag" in didle-*) ;; *) echo "not a didle-* tag: $tag"; exit 1;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Download the packages of every OS
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          pattern: d2d-*
+          path: pkg
+
+      - name: Checksums and SOURCE.txt
+        run: |
+          mkdir out
+          find pkg -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.dmg' \) -exec cp {} out/ \;
+          ls out
+          [ "$(ls out | wc -l)" -ge 3 ] || { echo "fewer than three packages"; exit 1; }
+          cat > out/SOURCE.txt <<EOF
+          Source: https://github.com/${{ github.repository }}
+          Tag: ${{ steps.run.outputs.tag }}
+          Commit: ${{ steps.run.outputs.sha }}
+          Licence: GPL-3.0-or-later (LICENSE in the source). No Blizzard data is included;
+          bring your own Diablo II LoD 1.14d files. Unsigned beta build.
+          EOF
+          (cd out && sha256sum * > SHA256SUMS.txt)
+
+      - name: Create the release
+        run: |
+          gh release create "${{ steps.run.outputs.tag }}" out/* \
+            --repo "${{ github.repository }}" \
+            --title "${{ steps.run.outputs.tag }}" \
+            --notes "d.idle line build (unsigned beta). See SOURCE.txt and SHA256SUMS.txt." \
+            --prerelease --verify-tag

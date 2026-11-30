@@ -30,13 +30,14 @@ build/apps/d2d/d2d --data /path/to/your/MPQ-folder
 
 ## Branches and tags
 
-* `didle/rebase-20261115`: the patch set re-applied on upstream main 485fe535 (2026-11-15). Upstream now carries our merged PRs up to #557 (among them #490 warp arrival, #547 clicked warp walk, #530 swing start, #541 block length, #548 get-hit, #553 missile block, #557 big-hit interrupt), so the nearest-free warp walk patches are dropped. Adds on top of rebase-20261114b: item merc-equip / merc-unequip verbs, dump stats hero block and gear sums, the merc live gear list.
-* `didle/rebase-20261113`: the whole patch set re-applied on upstream main 73bf565b (2026-11-13). Upstream now carries the Frozen Armor and freeze-resume fixes (#159), the warp arrival rule (#490) and the Zeal action-frame fix, so this branch no longer does; the lab ctrl-click sell is dropped for upstream's own Ctrl sale. Older branches below are kept unchanged for provenance.
-* `didle/main` (default branch): the working fork. Tag `didle-overlay-1` = ece607de1832141fdc7867d48b90ee9ac9f398e0 (this README is added on top).
+* `didle/line-20261130`: the current line (default branch): the d.idle patch set merged with upstream main 10cc53438 (2026-11-28). It carries everything described above and is what the release builds come from. Branches named `didle/line-*` build in CI; tags named `didle-*` are published as releases (Linux, Windows MSVC and macOS packages, unsigned beta).
+* `didle/main`: the older working fork (before the rebase). Kept unchanged for provenance. Tag `didle-overlay-1` = ece607de1832141fdc7867d48b90ee9ac9f398e0 (this README was first added on top).
 * `didle/lab3-labverbs`, tag `didle-gate2-lab3` = f75816c616c8253930d88277b90936e3eabe3bc8.
 * `didle/lab2-freezeresume`, tag `didle-gate2-lab2` = ee5e06d8ef990200b699e61779c64ded1451c33d.
 
-The lab2 and lab3 commits are what the measured Gate 1 and Gate 2 runs were built from, kept for provenance.
+The lab2 and lab3 commits are what the measured Gate 1 and Gate 2 runs were built from, kept for provenance. Older `didle/rebase-*` lines are superseded by the current line and are not published.
+
+Lab-only verbs stay off unless you start d2d with `--lab-verbs` (or the narrower `--item-verbs`, `--read-combat`, `--vault-verbs`, `--vault-pay`).
 
 ## Licence
 
