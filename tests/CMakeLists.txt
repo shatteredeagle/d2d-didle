@@ -167,7 +167,7 @@ if (Python3_Interpreter_FOUND)
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/quests_d2d.py $<TARGET_FILE:d2d> ${act})
         list(APPEND d2d_quest_tests quests_act${act})
     endforeach()
-    set_tests_properties(smoke_d2d lab_verbs_d2d item_verbs_d2d vault_verbs_d2d paygold_d2d creditgold_d2d itemprice_d2d item_colour_d2d item_create_identified_d2d input_verbs_d2d combat_reads_d2d levelmap_d2d item_pic_d2d merc_verbs_d2d cursor_verb_d2d overlay_d2d coop_d2d coop_lobby_d2d keyboard_bindings_d2d pad_identify_classic_d2d pad_identify_d2d pad_controls_ux_d2d pad_portal_d2d pad_seed_d2d pad_skill_use_d2d pad_use_d2d touch_controls_d2d touch_corpse_d2d ${d2d_quest_tests}
+    set_tests_properties(smoke_d2d lab_verbs_d2d item_verbs_d2d vault_verbs_d2d paygold_d2d creditgold_d2d itemprice_d2d item_colour_d2d item_create_identified_d2d input_verbs_d2d combat_reads_d2d levelmap_d2d item_pic_d2d labels_d2d merc_verbs_d2d cursor_verb_d2d overlay_d2d coop_d2d coop_lobby_d2d keyboard_bindings_d2d pad_identify_classic_d2d pad_identify_d2d pad_controls_ux_d2d pad_portal_d2d pad_seed_d2d pad_skill_use_d2d pad_use_d2d touch_controls_d2d touch_corpse_d2d ${d2d_quest_tests}
                          PROPERTIES SKIP_RETURN_CODE ${d2d_skip_code})
 endif()
 

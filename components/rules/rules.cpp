@@ -1949,9 +1949,9 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         const auto property = tables.properties.find(lower_case(affix.mods.front().code));
         return property != tables.properties.end() && !property->second.empty() && property->second.front().stat == 0xc2;
     };
-    auto choose = [&](const std::vector<Affix>& list, bool forced, int wanted = 0) {
+    auto choose = [&](const std::vector<Affix>& list, bool must, int wanted = 0) {
         const auto coin = rng.next();
-        if (!(coin & 1) && !forced) return 0;
+        if (!(coin & 1) && !must) return 0;
         std::vector<std::pair<int, int>> fits;
         int total = 0;
         for (std::size_t row = 0; row < list.size(); ++row) {
@@ -1985,9 +1985,9 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     // item: none on a stackable or throwable one), at most 0x1ff of them;
     // rand(count) over them, no weights, no max level, rare column, class
     // or group test.
-    auto choose_classic = [&](const std::vector<Affix>& list, bool forced) {
+    auto choose_classic = [&](const std::vector<Affix>& list, bool must) {
         const auto coin = rng.next();
-        if (!(coin & 1) && !forced) return 0;
+        if (!(coin & 1) && !must) return 0;
         const int most = std::min(item.ilvl + 2, 99);
         const bool takes_none = (base && base->stackable) || (item_type && item_type->throwable);
         std::vector<int> fits;
@@ -2001,7 +2001,6 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         }
         return fits.empty() ? 0 : fits[std::size_t(rng(int(fits.size())))];
     };
-    auto pick = [&](const std::vector<Affix>& list, bool forced) { return classic ? choose_classic(list, forced) : choose(list, forced); };
     auto apply_affix = [&](const std::vector<Affix>& list, int row) {   // FUN_0065fec0 with the item, as a unique's
         const ModItem target{ &item, base, kind, item_type && item_type->throwable, false };
         for (const auto& mod : list[std::size_t(row)].mods) apply_mod(tables, mod, item.props, rng, &target);
