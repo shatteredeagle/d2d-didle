@@ -19,9 +19,29 @@
 #ifndef _WIN32
 #include <csignal>
 #include <sys/resource.h>
+#include <unistd.h>
+#else
+#include <process.h>
 #endif
 
 namespace fs = std::filesystem;
+
+// POSIX setenv/unsetenv/getpid do not exist on MSVC (same shim as test_userdir.cpp).
+static void set_env(const char* name, const char* value) {
+#ifdef _WIN32
+    (void)::_putenv_s(name, value);   // empty value removes the variable
+#else
+    if (*value) (void)::setenv(name, value, 1);
+    else (void)::unsetenv(name);
+#endif
+}
+static int process_id() {
+#ifdef _WIN32
+    return ::_getpid();
+#else
+    return ::getpid();
+#endif
+}
 
 static std::vector<std::uint8_t> read_all(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -34,12 +54,12 @@ static std::vector<std::uint8_t> bytes_of(std::size_t size, std::uint8_t seed) {
 }
 
 int main() {
-    const auto dir = fs::temp_directory_path() / ("d2d_save_file_" + std::to_string(::getpid()));
+    const auto dir = fs::temp_directory_path() / ("d2d_save_file_" + std::to_string(process_id()));
     fs::remove_all(dir);
     fs::create_directories(dir);
     const auto file = dir / "Hero.d2s";
     const auto tmp = dir / "Hero.d2s.tmp", bak = dir / "Hero.d2s.bak";
-    ::unsetenv("D2D_SAVE_FAIL_AFTER");
+    set_env("D2D_SAVE_FAIL_AFTER", "");
 
     // A first save: no .bak (nothing to keep), no temp file left.
     const auto first = bytes_of(1500, 1), second = bytes_of(1700, 2), third = bytes_of(1600, 3);
@@ -59,14 +79,14 @@ int main() {
     // The hook: ENOSPC after 100 bytes and at the first byte. Old file and
     // .bak as they were, no temp file, the reason names the file and errno.
     for (const char* limit : { "100", "0" }) {
-        ::setenv("D2D_SAVE_FAIL_AFTER", limit, 1);
+        set_env("D2D_SAVE_FAIL_AFTER", limit);
         const auto why = d2d::d2s::write_file_atomic(file, third, true);
         assert(why.find("Hero.d2s.tmp") != std::string::npos && why.find("errno 28") != std::string::npos);
         assert(read_all(file) == first && read_all(bak) == second && !fs::exists(tmp));
     }
-    ::setenv("D2D_SAVE_FAIL_AFTER", "junk", 1);   // not a number: off
+    set_env("D2D_SAVE_FAIL_AFTER", "junk");   // not a number: off
     assert(d2d::d2s::write_file_atomic(file, third, false).empty() && read_all(file) == third);
-    ::unsetenv("D2D_SAVE_FAIL_AFTER");
+    set_env("D2D_SAVE_FAIL_AFTER", "");
 
 #ifndef _WIN32
     // A real failing write: the file size limit below the new save's size.
