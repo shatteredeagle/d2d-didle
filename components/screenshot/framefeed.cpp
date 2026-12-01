@@ -2,6 +2,9 @@
 #include "framefeed.hpp"
 
 #include <atomic>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #include <bit>
 #include <cstring>
 
@@ -117,7 +120,12 @@ bool FrameFeed::offer(std::span<const std::uint8_t> rgba, std::uint32_t width, s
     put64(base_ + 32, frame);
     put64(base_ + 40, game_ms);
     if constexpr (std::endian::native == std::endian::little) {
+#if defined(_MSC_VER)
+        // MSVC has no __atomic builtins; the interlocked exchange is a full barrier (stronger than release).
+        _InterlockedExchange64(reinterpret_cast<volatile __int64*>(base_ + 24), static_cast<__int64>(next));
+#else
         __atomic_store_n(reinterpret_cast<std::uint64_t*>(base_ + 24), next, __ATOMIC_RELEASE);
+#endif
     } else {
         std::atomic_thread_fence(std::memory_order_release);
         put64(base_ + 24, next);
