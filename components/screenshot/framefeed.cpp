@@ -117,7 +117,7 @@ bool FrameFeed::offer(std::span<const std::uint8_t> rgba, std::uint32_t width, s
     put64(base_ + 32, frame);
     put64(base_ + 40, game_ms);
     if constexpr (std::endian::native == std::endian::little) {
-        std::atomic_ref<std::uint64_t>(*reinterpret_cast<std::uint64_t*>(base_ + 24)).store(next, std::memory_order_release);
+        __atomic_store_n(reinterpret_cast<std::uint64_t*>(base_ + 24), next, __ATOMIC_RELEASE);
     } else {
         std::atomic_thread_fence(std::memory_order_release);
         put64(base_ + 24, next);

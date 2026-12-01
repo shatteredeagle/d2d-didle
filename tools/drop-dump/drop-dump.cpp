@@ -130,7 +130,7 @@ int main(int argc, char** argv) try {
                 input.code = code;
                 input.ilvl = std::stoi(ilvl);
             }
-            const std::vector<const d2d::d2s::Item*> items{ &input };
+            const std::vector<const d2d::d2s::Item*> inputs{ &input };
             CubeMatch match;
             for (std::size_t k = 0; k < 3; ++k) {
                 match.ilvl[k] = input.ilvl;
@@ -139,7 +139,7 @@ int main(int argc, char** argv) try {
                 if (copies && !tier.empty()) match.base[k] = tier;
             }
             Rng game{ std::uint32_t(std::stoul(seed)) };
-            const auto made = cube_make(rules, recipe, match, items, std::stoi(clvl), true, 0, game, &found);
+            const auto made = cube_make(rules, recipe, match, inputs, std::stoi(clvl), true, 0, game, &found);
             std::printf("%08x r%s c%s %s%s i%s s%08x:", unsigned(std::stoul(seed)), row.c_str(), clvl.c_str(), code.c_str(), tier.empty() ? "" : (">" + tier).c_str(),
                         ilvl.c_str(), unsigned(std::stoul(src)));
             if (!made.made || made.items.empty()) { std::printf(" none -> %08x\n", game.low); continue; }

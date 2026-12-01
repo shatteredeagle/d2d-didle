@@ -135,17 +135,17 @@ int main() try {
                               .itypes = { row == 7 ? "tors" : "ring", "tors" } });
     }
     for (const char* code : { "rin", "aar" }) {
-        for (const auto [ilvl, floor] : { std::pair{ 20, 1 }, { 40, 2 }, { 60, 3 }, { 80, 4 } }) {
-            std::array<int, 5> counts{};
+        for (const auto& [ilvl, floor] : { std::pair{ 20, 1 }, { 40, 2 }, { 60, 3 }, { 80, 4 } }) {
+            std::array<int, 5> tier_counts{};
             for (std::uint32_t seed = 1; seed <= 400; ++seed) {
                 Rng own{ seed * 0x9E3779B1u }, unit{ seed };
                 const auto item = generate_item(tables, code, ilvl, 8, own, &unit);
                 assert(item.quality == 8 && item.rare1 && item.rare2);
                 const int count = int(std::ranges::count_if(item.affixes, [](int row) { return row > 0; }));
                 assert(count >= floor && count <= 4);
-                ++counts[std::size_t(count)];
+                ++tier_counts[std::size_t(count)];
             }
-            for (int count = floor; count <= 4; ++count) assert(counts[std::size_t(count)] > 0);
+            for (int count = floor; count <= 4; ++count) assert(tier_counts[std::size_t(count)] > 0);
         }
     }
     // A forced row (pre= / suf=): taken past its level window; one the
