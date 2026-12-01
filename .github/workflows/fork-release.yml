@@ -1,6 +1,6 @@
 # d.idle fork only (no upstream counterpart, so upstream merges stay clean).
 # When CI succeeds for a tag named didle-*, collect the per-OS packages that
-# CI uploaded (Linux .tar.gz, Windows MSVC .zip, macOS .dmg) and attach them
+# CI uploaded (Linux .tar.gz, Windows MSVC .zip, macOS .dmg); other platforms are dispatch-only in CI and attach them
 # to a GitHub release with checksums and a SOURCE.txt. Unsigned beta builds.
 # Needs no secrets beyond the default GITHUB_TOKEN; SENTRY_AUTH_TOKEN stays unset.
 name: Fork release
@@ -55,7 +55,11 @@ jobs:
       - name: Checksums and SOURCE.txt
         run: |
           mkdir out
-          find pkg -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.dmg' \) -exec cp {} out/ \;
+          # Kept platforms only: Linux, Windows x64, macOS Apple Silicon.
+          for a in d2d-Linux d2d-Windows d2d-macOS; do
+            [ -d "pkg/$a" ] || { echo "missing artifact $a"; exit 1; }
+            find "pkg/$a" -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.dmg' \) -exec cp {} out/ \;
+          done
           ls out
           [ "$(ls out | wc -l)" -ge 3 ] || { echo "fewer than three packages"; exit 1; }
           cat > out/SOURCE.txt <<EOF
