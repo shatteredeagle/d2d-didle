@@ -74,7 +74,7 @@ void DebugVerbs::add_skills() {
             y = std::strtof(args[4].c_str(), &end_y);
             if (*end_x != '\0' || *end_y != '\0' || !std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 4096 || std::abs(y) > 4096) return std::string("err x y: cells, |v| <= 4096\n");
         }
-        const long mana = world.fight.actor->character.stats.values[d2d::d2s::kMana] >> 8;
+        const auto mana = world.fight.actor->character.stats.values[d2d::d2s::kMana] >> 8;
         session.send(cmd::UseSkill{ int(id), x, y, unit, false, -1 });
         return std::format("ok queued skill={} {} lvl={} at={:.2f},{:.2f} unit={} mana={}\n", id, skill->name, level, x, y, unit, mana);
     });
