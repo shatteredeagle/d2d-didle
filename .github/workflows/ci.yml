@@ -85,6 +85,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # d.idle fork: macOS Intel and Windows ARM64 run on workflow_dispatch only.
+        exclude: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[]' || '[{"os":"macos-15-intel"},{"os":"windows-11-arm"}]') }}
         include:
           # libsdl3-dev is only in 25.04+; ubuntu-latest (24.04) lacks it.
           - os: ubuntu-26.04
@@ -519,7 +521,8 @@ jobs:
     needs: changes
     # Pull requests only: a tag or a push to main has no changed list, so it would tidy
     # every file, and a release shouldn't wait on (or go red for) the style checks.
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    # d.idle fork: workflow_dispatch only.
+    if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -632,7 +635,8 @@ jobs:
     needs: changes
     # main and tags only: the slowest jobs, and a pull request rarely breaks
     # only the Flatpak. One that does shows on main after the merge.
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'push'
+    # d.idle fork: workflow_dispatch only.
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     container:
@@ -707,7 +711,8 @@ jobs:
   ports:
     name: ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # d.idle fork: workflow_dispatch only.
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container: ${{ matrix.image }}
@@ -830,7 +835,8 @@ jobs:
   appimage:
     name: AppImage (x86_64)
     needs: changes
-    if: startsWith(github.ref, 'refs/tags/')
+    # d.idle fork: workflow_dispatch only.
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     container: debian:13
     timeout-minutes: 90
@@ -936,7 +942,8 @@ jobs:
   # (CI ok still goes red, and re-running that job uploads its assets later).
   release:
     name: Publish release assets
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') }}
+    # d.idle fork: not here; fork-release.yml publishes the prerelease.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && github.repository_owner == 'psi29a' }}
     needs:
       - build
       - ports
