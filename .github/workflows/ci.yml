@@ -69,7 +69,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    env:
+    env: &build-env
       # Hash relative paths so ccache hits survive a moved workspace
       # (as ../opendf).
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -85,29 +85,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # d.idle fork: macOS Intel and Windows ARM64 run on workflow_dispatch only.
-        exclude: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[]' || '[{"os":"macos-15-intel"},{"os":"windows-11-arm"}]') }}
         include:
           # libsdl3-dev is only in 25.04+; ubuntu-latest (24.04) lacks it.
           - os: ubuntu-26.04
             name: Linux (GCC)
           - os: macos-latest
             name: macOS (Clang)
-          # Intel Macs. macOS 15's Homebrew bottles: the .dmg needs 15 or later.
-          - os: macos-15-intel
-            name: macOS Intel (Clang)
-            artifact_suffix: -Intel
           - os: windows-latest
             name: Windows (MSVC)
             arch: x64
-          # Native ARM64 (docs/design/platform-support.md), not x64 emulated:
-          # "Check the package's architecture" fails a binary of any other kind.
-          - os: windows-11-arm
-            name: Windows ARM64 (MSVC)
-            arch: arm64
-            artifact_suffix: -ARM64
 
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -510,6 +498,31 @@ jobs:
             build/d2d-*.tar.gz
             build/d2d-*.zip
           if-no-files-found: error
+
+  # d.idle fork: the legs dropped from `build` (macOS Intel, Windows ARM64), on
+  # workflow_dispatch only. Same env and steps as `build` through YAML anchors.
+  build-extra:
+    name: ${{ matrix.name }}
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env: *build-env
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Intel Macs. macOS 15's Homebrew bottles: the .dmg needs 15 or later.
+          - os: macos-15-intel
+            name: macOS Intel (Clang)
+            artifact_suffix: -Intel
+          # Native ARM64 (docs/design/platform-support.md), not x64 emulated:
+          # "Check the package's architecture" fails a binary of any other kind.
+          - os: windows-11-arm
+            name: Windows ARM64 (MSVC)
+            arch: arm64
+            artifact_suffix: -ARM64
+    steps: *build-steps
 
   # clang-tidy reads compile_commands.json, not objects: it runs beside the
   # build instead of after it (4-7 min off a full sweep). Only FFmpeg's
@@ -929,7 +942,7 @@ jobs:
   # passed or was skipped for a docs-only change.
   ci-ok:
     name: CI ok
-    needs: [changes, build, tidy, flatpak, ports, appimage]
+    needs: [changes, build, build-extra, tidy, flatpak, ports, appimage]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -946,6 +959,7 @@ jobs:
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && github.repository_owner == 'psi29a' }}
     needs:
       - build
+      - build-extra
       - ports
       - flatpak
       - appimage
