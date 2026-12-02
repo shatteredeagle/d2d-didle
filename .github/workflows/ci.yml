@@ -68,6 +68,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    # d.idle fork: the Linux leg builds in Debian 13 (glibc 2.41, GCC 14's
+    # libstdc++) so its package runs there; the other legs have no container.
+    container: ${{ matrix.container }}
     timeout-minutes: 120
     env: &build-env
       # Hash relative paths so ccache hits survive a moved workspace
@@ -87,8 +90,9 @@ jobs:
       matrix:
         include:
           # libsdl3-dev is only in 25.04+; ubuntu-latest (24.04) lacks it.
-          - os: ubuntu-26.04
+          - os: ubuntu-24.04
             name: Linux (GCC)
+            container: debian:13
           - os: macos-latest
             name: macOS (Clang)
           - os: windows-latest
@@ -96,6 +100,14 @@ jobs:
             arch: x64
 
     steps: &build-steps
+      # Debian's image has no git or sudo: git first, so checkout makes a repository.
+      - name: Install git (Linux container)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git
+
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -117,19 +129,24 @@ jobs:
           key: apt-${{ matrix.os }}-${{ steps.apt-week.outputs.week }}
           restore-keys: apt-${{ matrix.os }}-
 
+      - name: Trust the checkout (Linux container)
+        if: runner.os == 'Linux'
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
+        shell: bash
         run: |
           mkdir -p ~/apt-archives/partial
           apt_opts=(-o Dir::Cache::Archives="$HOME/apt-archives" -o APT::Keep-Downloaded-Packages=true
                     -o Acquire::Retries=3 -o Acquire::http::Timeout=30)
-          sudo rm -f /var/lib/man-db/auto-update   # skip the man-db trigger
-          sudo apt-get "${apt_opts[@]}" update -qq
-          sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build build-essential pkg-config libcurl4-openssl-dev \
-            libsdl3-dev libopenal-dev zlib1g-dev libbz2-dev libstorm-dev qt6-base-dev libgl1-mesa-dev \
+          rm -f /var/lib/man-db/auto-update   # skip the man-db trigger
+          apt-get "${apt_opts[@]}" update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" install -y --no-install-recommends \
+            ca-certificates curl ccache cmake ninja-build build-essential pkg-config libcurl4-openssl-dev \
+            libsdl3-dev libopenal-dev zlib1g-dev libbz2-dev qt6-base-dev libgl1-mesa-dev \
             clang-tidy
-          sudo apt-get "${apt_opts[@]}" autoclean -qq   # drop superseded versions from the cache
-          sudo chown -R "$USER" ~/apt-archives          # so the cache step can read them
+          apt-get "${apt_opts[@]}" autoclean -qq   # drop superseded versions from the cache
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
@@ -316,6 +333,10 @@ jobs:
           EXTRA_ARGS=()
           if [ "${{ runner.os }}" = "macOS" ]; then
             EXTRA_ARGS+=("-DCMAKE_PREFIX_PATH=$(brew --prefix qtbase)")
+          fi
+          # Debian 13's libstorm.so.9 isn't on a player's system: link StormLib in.
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            EXTRA_ARGS+=("-DD2D_BUNDLED_STORMLIB=ON")
           fi
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
