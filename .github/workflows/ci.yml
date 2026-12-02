@@ -148,6 +148,26 @@ jobs:
             clang-tidy
           apt-get "${apt_opts[@]}" autoclean -qq   # drop superseded versions from the cache
 
+      # Debian 13's libSDL3 NEEDs libsndio.so.7, which players' systems lack and
+      # the package would not ship. libsdl3-dev stays (it pulls SDL's dev
+      # headers: X11, Wayland, ALSA, PipeWire, ...); SDL is rebuilt over it
+      # with sndio off, into /usr/local, which the loader and CMake both
+      # search before /usr.
+      - name: Build SDL3 without sndio (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/SDL3-$SDL3_VERSION" -B "$RUNNER_TEMP/sdl3-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+            -DSDL_SNDIO=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/sdl3-build"
+          cmake --install "$RUNNER_TEMP/sdl3-build"
+          ldconfig
+          lib=$(readlink -f /usr/local/lib/libSDL3.so.0)
+          echo "SDL3 NEEDED:"; readelf -d "$lib" | grep NEEDED
+          if readelf -d "$lib" | grep -q sndio; then echo "libSDL3 still needs sndio" >&2; exit 1; fi
+
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install cmake ninja sdl3 openal-soft qtbase stormlib
