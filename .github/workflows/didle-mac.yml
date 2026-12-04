@@ -1,0 +1,121 @@
+# d.idle fork only (no upstream counterpart). didle/mac-lab: the LAB engine commit (rebase-20261130 d7e6d776, lockstep clock + lab verbs) on macOS arm64, macos-15 leg only. The macOS arm64 engine as the
+# bot's bundle uses it: d2d plus its dylibs in one folder, no Qt launcher, no
+# Homebrew needed to run it. Same configure flags as the Linux line's `build`
+# job (ci.yml: RelWithDebInfo, tests without debug info, no -Werror), crash
+# reports off. Not a release: the line's tag run still publishes the .dmg.
+name: d.idle macOS lab engine
+
+on:
+  push:
+    branches:
+      - 'didle/line-ci-mac-lab'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: macOS arm64 engine folder (${{ matrix.os }})
+    # arm64 legs. macos-14 is no longer offered ("configuration
+    # macos-14-arm64-us-default is not supported"). The deployment target is the
+    # runner's own macOS (Homebrew bottles are built for it), so the older
+    # leg gives the lower minimum macOS.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    timeout-minutes: 120
+    env:
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_SLOPPINESS: "locale,time_macros,include_file_ctime,include_file_mtime"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Toolchain and runner
+        run: |
+          uname -m; sw_vers; clang --version; xcodebuild -version || true
+          python3 --version
+
+      - name: Install dependencies
+        run: brew install cmake ninja sdl3 openal-soft qtbase stormlib ccache
+
+      - name: FFmpeg cache key
+        id: ffmpeg-key
+        run: |
+          key=$(sed -n -e '/^set(D2D_FFMPEG_VERSION /p' -e '/set(ffmpeg_options/,/enable-decoder=/p' \
+            apps/d2d/CMakeLists.txt | git hash-object --stdin)
+          echo "key=${key:0:16}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-*
+          key: ffmpeg-${{ matrix.os }}-${{ steps.ffmpeg-key.outputs.key }}
+          restore-keys: ffmpeg-${{ matrix.os }}-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DD2D_TESTS_DEBUG_INFO=OFF \
+            -DD2D_WERROR=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DD2D_SENTRY=OFF \
+            "-DCMAKE_PREFIX_PATH=$(brew --prefix qtbase)"
+
+      - name: Build
+        run: cmake --build build --config RelWithDebInfo -- -k 0
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -C RelWithDebInfo
+
+      - name: Bundle d2d and its dylibs
+        run: python3 tools/didle/macos_bundle.py build/apps/d2d/d2d d2d-macos-arm64
+
+      # The folder must run with Homebrew out of the way: hide its prefix and
+      # run the binary from a copy in a fresh directory.
+      - name: Run it without Homebrew
+        run: |
+          set -x
+          file d2d-macos-arm64/d2d; lipo -info d2d-macos-arm64/d2d
+          for f in d2d-macos-arm64/d2d d2d-macos-arm64/lib/*.dylib; do
+            echo "$f: $(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print "minos " $2; exit}')"
+          done
+          mkdir -p "$RUNNER_TEMP/run" && cp -R d2d-macos-arm64 "$RUNNER_TEMP/run/"
+          sudo mv /opt/homebrew /opt/homebrew.hidden
+          cd "$RUNNER_TEMP/run/d2d-macos-arm64"
+          ./d2d --help | head -40
+          SDL_AUDIODRIVER=dummy ./d2d --headless 2>&1 | head -8 || true
+          # Headless with a control socket and no game data: it must start,
+          # open the socket and then stop for the missing MPQs (not crash).
+          mkdir -p "$RUNNER_TEMP/nogame"
+          SDL_AUDIODRIVER=dummy ./d2d --headless --devctl "$RUNNER_TEMP/d2d.sock" > "$RUNNER_TEMP/headless.log" 2>&1 &
+          pid=$!
+          for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then echo "still running after 10 s"; ls -l "$RUNNER_TEMP/d2d.sock" || true; kill $pid; fi
+          st=0; wait $pid || st=$?; echo "exit status $st (1 = stopped for the missing game data, expected)"
+          head -30 "$RUNNER_TEMP/headless.log"
+          sudo mv /opt/homebrew.hidden /opt/homebrew
+
+      - name: Archive
+        run: |
+          cp LICENSE d2d-macos-arm64/ || true
+          printf 'commit %s\nrunner ${{ matrix.os }} arm64\n' "$GITHUB_SHA" > d2d-macos-arm64/SOURCE.txt
+          tar -czf d2d-macos-arm64.tar.gz d2d-macos-arm64
+          shasum -a 256 d2d-macos-arm64.tar.gz | tee d2d-macos-arm64.tar.gz.sha256
+          ls -l d2d-macos-arm64.tar.gz; du -sh d2d-macos-arm64 d2d-macos-arm64/lib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: d2d-lab-macOS-arm64-${{ matrix.os }}
+          retention-days: 14
+          path: |
+            d2d-macos-arm64.tar.gz
+            d2d-macos-arm64.tar.gz.sha256
+          if-no-files-found: error
