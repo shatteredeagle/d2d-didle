@@ -112,12 +112,11 @@ void DebugVerbs::add_level() {
                     const float near_y = std::max(float(other.dy) - centre_y, std::max(0.f, centre_y - float(other.dy + other.level->ds1.height())));
                     if (std::max(near_x, near_y) <= 3.f) pair += std::format("{}{}", pair.empty() ? "" : ",", other.level->id);
                 }
-                const int mode_i = mode_index(mode);
                 out += std::format("door\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1f}\t{:.1f}\t{}\t{}\t{}x{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                                    level.id, current ? "self" : "near", npc_index, unit_index, object_class, kind, cell_x, cell_y,
                                    int(std::floor(centre_x * 5)), int(std::floor(centre_y * 5)), size_x, size_y,
                                    size_x > size_y ? "h" : size_y > size_x ? "v" : "sq", mode, built ? 1 : 0, room,
-                                   room >= 0 && std::size_t(room) < up.size() && up[std::size_t(room)] ? 1 : 0, mode_i == 6 ? 1 : 0, hidden ? 1 : 0, pair.empty() ? "-" : pair);
+                                   room >= 0 && std::size_t(room) < up.size() && up[std::size_t(room)] ? 1 : 0, mode == "S4" ? 1 : 0, hidden ? 1 : 0, pair.empty() ? "-" : pair);
             };
             std::vector<bool> made(level.units.size(), false);
             for (std::size_t n = 0; n < level.npcs.size(); ++n) {
