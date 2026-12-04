@@ -64,6 +64,94 @@ void DebugVerbs::add_level() {
         }
         return "ok phase=" + std::to_string(day.phase) + " time=" + std::to_string(day.time) + " intensity=" + std::to_string(day.intensity()) + "\n";
     });
+    // `debug doors [level]` (read-only): every door of the current level AND of the levels linked past its edges (Level::nearby), one
+    // TSV row each, then `ok doors=<n> total=<n> truncated=<0|1> owners=<id>:<n>,...`. A door belongs to the level whose object list holds it
+    // (the Cathedral's door to the Inner Cloister is the Inner Cloister's), so the owner is the first column. Built doors are made objects
+    // (`npc` index into that level's object list); the others are DS1 object presets of a room not up (mode `unbuilt`). Columns:
+    //   door owner via(self|near) npc unit class kind cx cy sx sy WxH orient mode built room room_up locked hidden pair
+    // cx cy: cells in the OWNER's frame (as `presets`); sx sy: subtile in the CURRENT level's frame (owner cells * 5 + its offset), the
+    // frame `debug blocked` answers in; WxH: the footprint in subtiles (objects.txt SizeX x SizeY); orient h (wider than tall), v, sq;
+    // mode: the object mode (NU OP ON S1..S5; S4 is locked) as World::doors holds it; room_up: the room is in play; pair: the ids of the
+    // other levels (current included) whose rectangle lies within 3 cells of the door ("-" none). `level` keeps only that owner's doors.
+    // Output is capped at kMaxRows rows (a row is about 100 bytes, no line exceeds a few hundred), `truncated=1` when more existed.
+    add("doors", [this](const Args& args) -> Reply {
+        if (!session.level || !session.world.game_data) return std::nullopt;
+        namespace fn = d2d::rules::operate_fn;
+        constexpr int kMaxRows = 400;
+        const int only = args.size() >= 3 ? std::atoi(args[2].c_str()) : -1;
+        const auto& game_data = *session.world.game_data;
+        const auto builder = game_data.builder;
+        const auto is_door_fn = [](int operate) { return operate == fn::kDoor || operate == fn::kTrapDoor || operate == fn::kSecretDoor || operate == fn::kSlimeDoor || operate == fn::kGate; };
+        struct Owner { const d2d::game::Level* level; int dx, dy; };
+        std::vector<Owner> owners{ { session.level, 0, 0 } };
+        for (const auto& neighbour : session.level->nearby) owners.push_back({ neighbour.level, neighbour.dx, neighbour.dy });
+        std::string out;
+        int rows = 0, total = 0;
+        std::string counts;
+        for (const auto& owner : owners) {
+            const auto& level = *owner.level;
+            if (only >= 0 && level.id != only) continue;
+            const auto& spawning = session.world.fight.spawning;
+            const auto state = spawning.levels.find(&level);
+            std::vector<bool> up(level.rooms.size(), false);
+            if (state != spawning.levels.end())
+                for (const auto came_up : state->second.order)
+                    if (came_up < up.size()) up[came_up] = true;
+            const bool current = &level == session.level;
+            int owned = 0;
+            const auto emit = [&](int npc_index, int unit_index, int object_class, int kind_fn, float cell_x, float cell_y, int size_x, int size_y, std::string_view mode, bool built, int room, bool hidden) {
+                ++total; ++owned;
+                if (rows >= kMaxRows) return;
+                ++rows;
+                const char* kind = kind_fn == fn::kTrapDoor ? "trapdoor" : kind_fn == fn::kSecretDoor ? "secret" : kind_fn == fn::kSlimeDoor ? "slime" : kind_fn == fn::kGate ? "gate" : "door";
+                std::string pair;
+                const auto centre_x = cell_x + float(owner.dx), centre_y = cell_y + float(owner.dy);
+                for (const auto& other : owners) {
+                    if (other.level == owner.level) continue;
+                    const float near_x = std::max(float(other.dx) - centre_x, std::max(0.f, centre_x - float(other.dx + other.level->ds1.width())));
+                    const float near_y = std::max(float(other.dy) - centre_y, std::max(0.f, centre_y - float(other.dy + other.level->ds1.height())));
+                    if (std::max(near_x, near_y) <= 3.f) pair += std::format("{}{}", pair.empty() ? "" : ",", other.level->id);
+                }
+                const int mode_i = mode_index(mode);
+                out += std::format("door\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1f}\t{:.1f}\t{}\t{}\t{}x{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                                   level.id, current ? "self" : "near", npc_index, unit_index, object_class, kind, cell_x, cell_y,
+                                   int(std::floor(centre_x * 5)), int(std::floor(centre_y * 5)), size_x, size_y,
+                                   size_x > size_y ? "h" : size_y > size_x ? "v" : "sq", mode, built ? 1 : 0, room,
+                                   room >= 0 && std::size_t(room) < up.size() && up[std::size_t(room)] ? 1 : 0, mode_i == 6 ? 1 : 0, hidden ? 1 : 0, pair.empty() ? "-" : pair);
+            };
+            std::vector<bool> made(level.units.size(), false);
+            for (std::size_t n = 0; n < level.npcs.size(); ++n) {
+                const auto& npc = level.npcs[n];
+                if (npc.root != "objects" || !is_door_fn(npc.operate_fn)) continue;
+                std::string_view mode = npc.mode;
+                if (current && n < session.npc_states.size() && !session.npc_states[n].mode.empty()) mode = session.npc_states[n].mode;
+                if (const auto used = session.world.doors.find({ &level, int(n) }); used != session.world.doors.end()) mode = d2d::game::kObjectModes[std::size_t(used->second.mode)];
+                // the preset unit this object came from: the nearest object unit of its class
+                int unit_index = -1;
+                for (std::size_t i = 0; i < level.units.size(); ++i) {
+                    const auto& unit = level.units[i];
+                    if (unit.type != d2d::rules::unit_type::kObject || unit.id != npc.object_id) continue;
+                    if (std::abs((float(unit.x) + 0.5f) / 5 - npc.x) < 1.f && std::abs((float(unit.y) + 0.5f) / 5 - npc.y) < 1.f) { unit_index = int(i); made[i] = true; break; }
+                }
+                emit(int(n), unit_index, npc.object_id, npc.operate_fn, npc.x, npc.y, npc.size_x, npc.size_y, mode, true,
+                     npc.room, current && n < session.npc_states.size() && session.npc_states[n].hidden);
+            }
+            for (std::size_t i = 0; i < level.units.size() && builder; ++i) {
+                const auto& unit = level.units[i];
+                if (made[i] || unit.type != d2d::rules::unit_type::kObject || unit.id <= 0 || unit.id > 0x23d) continue;
+                if (unit.x < 0 || unit.y < 0 || unit.x >= level.ds1.width() * 5 || unit.y >= level.ds1.height() * 5) continue;
+                const auto row = builder->obj_row.find(std::to_string(unit.id));
+                if (row == builder->obj_row.end()) continue;
+                const int operate = std::atoi(std::string(builder->objects.get(row->second, "OperateFn")).c_str());
+                if (!is_door_fn(operate) && std::atoi(std::string(builder->objects.get(row->second, "IsDoor")).c_str()) == 0) continue;
+                emit(-1, int(i), unit.id, operate, (float(unit.x) + 0.5f) / 5, (float(unit.y) + 0.5f) / 5,
+                     std::atoi(std::string(builder->objects.get(row->second, "SizeX")).c_str()), std::atoi(std::string(builder->objects.get(row->second, "SizeY")).c_str()),
+                     "unbuilt", false, i < level.unit_rooms.size() ? level.unit_rooms[i] : -1, false);
+            }
+            counts += std::format("{}{}:{}", counts.empty() ? "" : ",", level.id, owned);
+        }
+        return out + std::format("ok doors={} total={} truncated={} owners={}\n", rows, total, total > rows ? 1 : 0, counts.empty() ? "-" : counts);
+    });
     add("enter", [this](const Args& args) -> Reply {   // stand by warp i as if clicked: the next frame takes it
         if (args.size() < 3 || !session.level) return std::nullopt;
         const auto npc_index = std::size_t(std::atoi(args[2].c_str()));

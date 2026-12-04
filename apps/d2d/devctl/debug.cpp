@@ -60,7 +60,7 @@ bool DebugVerbs::read_only(const Args& args) {
     static constexpr std::string_view kRead[] = {
         "players", "level", "warps", "warptriggers", "portals", "presets", "objects", "levelmap", "levelmonsters", "corpses", "layout", "nearby", "grid", "blocked",
         "attack", "passives", "itemat", "missiles", "help", "tomb", "unbuilt", "pets", "critters", "net", "roster",
-        "laid", "light", "walls", "tiles", "objectlist", "pads", "position",
+        "laid", "light", "walls", "tiles", "objectlist", "pads", "position", "doors",
     };
     const std::string& sub = args[1];
     for (const auto name : kRead) if (sub == name) return true;
