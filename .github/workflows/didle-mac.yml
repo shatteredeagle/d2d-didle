@@ -17,7 +17,7 @@ permissions:
 jobs:
   mac:
     name: macOS arm64 engine folder
-    runs-on: macos-14
+    runs-on: macos-latest   # arm64; macos-14 is no longer offered ("configuration macos-14-arm64-us-default is not supported")
     timeout-minutes: 120
     env:
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -87,7 +87,7 @@ jobs:
       - name: Archive
         run: |
           cp LICENSE d2d-macos-arm64/ || true
-          printf 'commit %s\nrunner macos-14 arm64\n' "$GITHUB_SHA" > d2d-macos-arm64/SOURCE.txt
+          printf 'commit %s\nrunner macos-latest arm64\n' "$GITHUB_SHA" > d2d-macos-arm64/SOURCE.txt
           tar -czf d2d-macos-arm64.tar.gz d2d-macos-arm64
           shasum -a 256 d2d-macos-arm64.tar.gz | tee d2d-macos-arm64.tar.gz.sha256
           ls -l d2d-macos-arm64.tar.gz; du -sh d2d-macos-arm64 d2d-macos-arm64/lib
