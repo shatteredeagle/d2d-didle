@@ -16,8 +16,16 @@ permissions:
 
 jobs:
   mac:
-    name: macOS arm64 engine folder
-    runs-on: macos-latest   # arm64; macos-14 is no longer offered ("configuration macos-14-arm64-us-default is not supported")
+    name: macOS arm64 engine folder (${{ matrix.os }})
+    # arm64 legs. macos-14 is no longer offered ("configuration
+    # macos-14-arm64-us-default is not supported"). The deployment target is the
+    # runner's own macOS (Homebrew bottles are built for it), so the older
+    # leg gives the lower minimum macOS.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
     timeout-minutes: 120
     env:
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -47,8 +55,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/ffmpeg-*
-          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ steps.ffmpeg-key.outputs.key }}
-          restore-keys: ffmpeg-${{ runner.os }}-${{ runner.arch }}-
+          key: ffmpeg-${{ matrix.os }}-${{ steps.ffmpeg-key.outputs.key }}
+          restore-keys: ffmpeg-${{ matrix.os }}-
 
       - name: Configure
         run: |
@@ -76,25 +84,36 @@ jobs:
         run: |
           set -x
           file d2d-macos-arm64/d2d; lipo -info d2d-macos-arm64/d2d
-          otool -l d2d-macos-arm64/d2d | grep -A4 LC_BUILD_VERSION
+          for f in d2d-macos-arm64/d2d d2d-macos-arm64/lib/*.dylib; do
+            echo "$f: $(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print "minos " $2; exit}')"
+          done
           mkdir -p "$RUNNER_TEMP/run" && cp -R d2d-macos-arm64 "$RUNNER_TEMP/run/"
           sudo mv /opt/homebrew /opt/homebrew.hidden
           cd "$RUNNER_TEMP/run/d2d-macos-arm64"
           ./d2d --help | head -40
-          SDL_AUDIODRIVER=dummy ./d2d --headless 2>&1 | head -5 || true
+          SDL_AUDIODRIVER=dummy ./d2d --headless 2>&1 | head -8 || true
+          # Headless with a control socket and no game data: it must start,
+          # open the socket and then stop for the missing MPQs (not crash).
+          mkdir -p "$RUNNER_TEMP/nogame"
+          SDL_AUDIODRIVER=dummy ./d2d --headless --devctl "$RUNNER_TEMP/d2d.sock" > "$RUNNER_TEMP/headless.log" 2>&1 &
+          pid=$!
+          for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then echo "still running after 10 s"; ls -l "$RUNNER_TEMP/d2d.sock" || true; kill $pid; fi
+          wait $pid; echo "exit status $?"
+          head -30 "$RUNNER_TEMP/headless.log"
           sudo mv /opt/homebrew.hidden /opt/homebrew
 
       - name: Archive
         run: |
           cp LICENSE d2d-macos-arm64/ || true
-          printf 'commit %s\nrunner macos-latest arm64\n' "$GITHUB_SHA" > d2d-macos-arm64/SOURCE.txt
+          printf 'commit %s\nrunner ${{ matrix.os }} arm64\n' "$GITHUB_SHA" > d2d-macos-arm64/SOURCE.txt
           tar -czf d2d-macos-arm64.tar.gz d2d-macos-arm64
           shasum -a 256 d2d-macos-arm64.tar.gz | tee d2d-macos-arm64.tar.gz.sha256
           ls -l d2d-macos-arm64.tar.gz; du -sh d2d-macos-arm64 d2d-macos-arm64/lib
 
       - uses: actions/upload-artifact@v4
         with:
-          name: d2d-macOS-arm64
+          name: d2d-macOS-arm64-${{ matrix.os }}
           retention-days: 14
           path: |
             d2d-macos-arm64.tar.gz
