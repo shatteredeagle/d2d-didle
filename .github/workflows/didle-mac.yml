@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-15, macos-latest]
     timeout-minutes: 120
     env:
       CCACHE_BASEDIR: ${{ github.workspace }}
