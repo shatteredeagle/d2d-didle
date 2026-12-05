@@ -153,4 +153,11 @@ bool make_runeword(const Tables& tables, d2d::d2s::Item& item);
 // gems, runes, jewels) and `target` identified, socketed, with a socket free.
 bool takes_socket(const Tables& tables, const d2d::d2s::Item& filler, const d2d::d2s::Item& target);
 
+// An item's three prefix and three suffix ids as game.exe keeps them (item data +0x38 / +0x3e): an index into
+// its one affix list, 0 for none (fork lab helper for the drop dumps; upstream's drop-dump no longer calls it).
+std::pair<std::array<int, 3>, std::array<int, 3>> game_affix_ids(const Tables& tables, const d2d::d2s::Item& item);
+// A `ladder` row only in a ladder game, which d2d's never are, unless the d.idle mode switch `--ladder-runewords` is on
+// (ADR 0024 of the bot repo; lab patch, not in the original game; default off = vanilla).
+inline bool& ladder_runewords() { static bool on = false; return on; }
+
 }  // namespace d2d::rules
