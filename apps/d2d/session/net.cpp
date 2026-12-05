@@ -13,6 +13,7 @@
 
 #include <ai/units.hpp>
 #include <client_ask.hpp>
+#include <colour_text.hpp>
 #include <combat.hpp>
 #include <cues.hpp>
 #include <d2gs/c2s.hpp>
@@ -183,6 +184,13 @@ void ClientSession::net_step_missiles() {
 // NPC talk and trade stay local (the host's gold and items don't follow);
 // belt, item moves, stat and skill points aren't sent: net-join-plan.md M9.
 auto ClientSession::send(const Command& command) -> void {
+        // A pick-up asks for the hand while the inventory's open (C->S 0x16's third word,
+        // FUN_00480930 0x480afd: FUN_004538d0(1)). game.exe's client reads it as it sends,
+        // once up to the item; d2d's host walks the player there, so it's read at the click.
+        if (const auto* pickup = std::get_if<cmd::Pickup>(&command); pickup && pickup->to_cursor != inv_open) {
+            send(cmd::Pickup{ pickup->item, inv_open });
+            return;
+        }
         if (lan_client) { if (!lan_client->send_command(d2d::game::encode(command))) lan_lost = "the host stopped answering"; return; }
         if (!net_game || !level) { net.send(command); return; }
         // No D2GS form. Applying it here would equip on this machine while the host kept the old gear.
@@ -200,6 +208,11 @@ auto ClientSession::send(const Command& command) -> void {
         } else if (const auto* merc_item = std::get_if<cmd::MercItem>(&command)) {
             net_game->merc_item(std::uint16_t(merc_item->slot));
         } else if (const auto* use = std::get_if<cmd::UseSkill>(&command)) {
+            // game.exe's client gates the click on its own copy of the mode before anything (FUN_00464600: FUN_004629a0,
+            // FUN_00462a20 drop it on false): none in a get-hit, block, swing or cast, a sequence's from its seqinput
+            // frame on. Ours is the World's swing for show (display_swing), so Fight::press_open reads it as the
+            // host's World::apply reads its own.
+            if (!world.fight.press_open(world_ms)) return;
             // game.exe's client asks first (FUN_004610c0 -> FUN_004d9fc0, Fight::skill_status: mana and startmana from
             // the host's 0x95, the weapon, the charged entry's own level and no mana for it): status 1, 2 or 4 on a skill
             // with AttackNoMana asks again for Attack (LAB_00461101), which goes in its place, silently; 0 or 5 goes,
@@ -233,6 +246,16 @@ auto ClientSession::send(const Command& command) -> void {
             const auto monster_target = use->unit >= 0 && use->unit_type == 1 ? net_monsters.find(std::uint32_t(use->unit)) : net_monsters.end();
             const auto player_target = use->unit >= 0 && use->unit_type == 0
                 ? std::ranges::find(view.others, std::uint32_t(use->unit), &View::OtherPlayer::id) : view.others.end();
+            // Our merc, by the host's id (net_overlay keeps it out of net_monsters, drawn as view.merc).
+            const bool merc_target = use->unit >= 0 && use->unit_type == 1 && view.merc && net_game->merc_id != 0
+                                     && std::uint32_t(use->unit) == net_game->merc_id;
+            // At the ground or an item nothing is cast here, so the charge is spent here (the monster
+            // path's local UseSkill spends it): the shown count drops and the picker drops the entry at 0.
+            const auto spend_charge = [&] {
+                if (use->item < 0) return;
+                for (const auto& entry : d2d::game::charged_skills(hero.character.items))
+                    if (entry.item == use->item && entry.skill == use->skill) { static_cast<void>(d2d::game::use_charge(hero.character.items, entry)); break; }
+            };
             std::uint32_t item = 0xffffffff;                // a charged entry's item, as the host knows it
             if (use->item >= 0) {
                 // No host id for it: nothing sent, or the host would cast the character's own
@@ -242,7 +265,15 @@ auto ClientSession::send(const Command& command) -> void {
                 item = net_game->host_item(*local);
                 if (item == 0) return;
             }
-            if (monster_target != net_monsters.end() || player_target != view.others.end()) {
+            // Iron Golem at a ground item: the host's id, type 4 (FUN_00467490 leaves the item the target);
+            // the host's do 57 takes it (FUN_005c32a0), nothing plays here.
+            if (use->unit >= 0 && use->unit_type == 4 && net_game->ground.contains(std::uint32_t(use->unit))) {
+                net_attack = -1;
+                net_game->skill_on(use->skill, use->left, 4, std::uint32_t(use->unit), item);
+                spend_charge();
+                return;
+            }
+            if (monster_target != net_monsters.end() || player_target != view.others.end() || merc_target) {
                 // The host drops a skill that comes mid-swing (FUN_0057edd0:
                 // modes A1 / A2 / SC / TH take one only once FUN_0057ed70 says
                 // the swing can end), so repeats are harmless; the same
@@ -253,7 +284,9 @@ auto ClientSession::send(const Command& command) -> void {
                 net_attack = use->unit;
                 net_attack_type = use->unit_type;
                 net_attack_skill = use->skill;
-                const UnitState& target_unit = monster_target != net_monsters.end() ? monster_target->second.unit : player_target->unit;
+                const UnitState& target_unit = monster_target != net_monsters.end() ? monster_target->second.unit
+                                               : merc_target                        ? view.merc->unit
+                                                                                    : player_target->unit;
                 if (melee) {
                     if (std::hypot(target_unit.x - hero.player.x, target_unit.y - hero.player.y) > 1.6f) net.send(cmd::Move{ target_unit.x, target_unit.y, use->left });
                     else world.display_swing(use->skill, target_unit.x, target_unit.y, world_ms);
@@ -264,11 +297,9 @@ auto ClientSession::send(const Command& command) -> void {
             }
             net_attack = -1;
             net_game->skill_at(use->skill, use->left, subtile_x(use->x), subtile_y(use->y), item);
-            // At the ground nothing is cast here, so the charge is spent here (the monster path's
-            // local UseSkill spends it): the shown count drops and the picker drops the entry at 0.
-            if (use->item >= 0)
-                for (const auto& entry : d2d::game::charged_skills(hero.character.items))
-                    if (entry.item == use->item && entry.skill == use->skill) { (void)d2d::game::use_charge(hero.character.items, entry); break; }
+            // No mode plays here for it, so no local do: the client's guard as its do would have set it.
+            if (const auto guard = world.fight.ground_cast_guard(use->skill, world_ms); guard > net_skill_guard) net_skill_guard = guard;
+            spend_charge();
         } else if (const auto* pickup = std::get_if<cmd::Pickup>(&command)) {
             // A host item: the host takes it only within 5 subtiles and doesn't
             // walk us up for it (FUN_00548b00 case 4), so we walk there, it
@@ -373,7 +404,8 @@ auto ClientSession::send(const Command& command) -> void {
         } else if (std::holds_alternative<cmd::UseItem>(command) || std::holds_alternative<cmd::UseBelt>(command) || std::holds_alternative<cmd::ToCursor>(command)
                    || std::holds_alternative<cmd::ToGrid>(command) || std::holds_alternative<cmd::ToBody>(command) || std::holds_alternative<cmd::ToBelt>(command)
                    || std::holds_alternative<cmd::AutoBelt>(command)
-                   || std::holds_alternative<cmd::Drop>(command) || std::holds_alternative<cmd::Socket>(command) || std::holds_alternative<cmd::ScrollToBook>(command)) {
+                   || std::holds_alternative<cmd::Drop>(command) || std::holds_alternative<cmd::Socket>(command) || std::holds_alternative<cmd::ScrollToBook>(command)
+                   || std::holds_alternative<cmd::Stack>(command) || std::holds_alternative<cmd::ToCube>(command)) {
             if (!net_items(command)) return;                  // the host can't make it: nor does the local World
         } else if (const auto* interact = std::get_if<cmd::Interact>(&command); interact && interact->npc >= 0 && std::size_t(interact->npc) < level->npcs.size()) {
             const auto& npc = level->npcs[std::size_t(interact->npc)];
@@ -577,6 +609,20 @@ auto ClientSession::net_items(const Command& command) -> bool {
             if (!target) return false;
             net_game->send_items({ c2s::insert_socket(held_id, target) });
             net_cursor = 0;
+        } else if (const auto* stack = std::get_if<cmd::Stack>(&command); stack && held_id) {
+            const auto* onto = local(stack->item);
+            const auto target = host(onto);
+            if (!target) return false;
+            net_game->send_items({ c2s::stack(held_id, target) });
+            auto trial_target = *onto;                      // past the target's most, the rest stays held
+            auto trial_held = hero.held;
+            d2d::rules::stack_onto(scene->rules, trial_target, trial_held);
+            net_cursor = trial_held ? held_id : 0;
+        } else if (const auto* to_cube = std::get_if<cmd::ToCube>(&command); to_cube && held_id) {
+            const auto target = host(local(to_cube->cube));
+            if (!target) return false;
+            net_game->send_items({ c2s::to_cube(held_id, target) });
+            net_cursor = 0;
         } else if (std::holds_alternative<cmd::Drop>(command) && held_id) {
             net_game->send_items({ c2s::item_id_packet(0x17, held_id) });
             net_cursor = 0;
@@ -594,10 +640,13 @@ auto ClientSession::net_overlay() -> void {
         if (!level || !scene) return;
         // The World's do for our player set its skilldelay (Fight::start_delay, the action frame): the client's own
         // guard runs from here min(delay, 12) frames (FUN_004c6680, 0x4c68b8..0x4c68da), any skill's status 0 an 8.
-        // ponytail: a cast at the ground plays no mode here (send: only the host casts it), so no local do starts the guard.
+        // A cast at the ground plays no mode here (only the host casts it): its send starts the guard
+        // (Fight::ground_cast_guard).
         if (hero.skill_delay != net_seen_delay) {
             net_seen_delay = hero.skill_delay;
-            if (hero.skill_delay > world_ms) net_skill_guard = d2d::game::client_skill_guard(hero.skill_delay, world_ms);
+            // The larger stays: a ground cast's guard (no mode here) isn't cut short by a local do after it.
+            if (hero.skill_delay > world_ms)
+                if (const auto guard = d2d::game::client_skill_guard(hero.skill_delay, world_ms); guard > net_skill_guard) net_skill_guard = guard;
         }
         if (net_missile_level != level) {
             net_missile_level = level;
@@ -815,9 +864,10 @@ auto ClientSession::net_overlay() -> void {
                 shown.gold = lying.gold;
                 shown.now_ms = world_ms;
                 if (lying.item.code == "gld") shown.label = std::to_string(lying.gold) + " Gold";
-                else if (const auto lines = item_lines(*scene, lying.item, int(character.stats.get(d2d::d2s::kLevel))); !lines.empty()) {
-                    shown.label = lines[0].text;
-                    shown.rgb = lines[0].rgb;
+                else {
+                    const auto label = item_label(*scene, lying.item, character.header.active_difficulty());
+                    shown.label = d2d::tbl::colour_code(label.colour) + label.text;
+                    shown.rgb = d2d::game::text_rgb(label.colour);
                 }
             }
             shown.x = cell_x(float(lying.x));

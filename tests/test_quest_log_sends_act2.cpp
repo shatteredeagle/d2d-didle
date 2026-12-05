@@ -9,6 +9,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <exception>
 #include <utility>
 
 using namespace d2d::rules;
@@ -36,12 +37,49 @@ void radament() {
     assert(radament.log == 1 && took(radament.news));
     radament.enter(bits, level_ids::kLutGholein, kPlayer);     // out of town: state 3, no send
     assert(radament.state == 3 && !radament.news);
+    assert(radament.engaged(RadamentQuest::kLair));             // Radament thinks in Sewers 3: log 2, flag 1 once
+    radament.mark(bits);
+    assert(radament.log == 2 && took(radament.news) && quest::bit(bits, RadamentQuest::kQuest, 4));
+    assert(!radament.engaged(RadamentQuest::kLair) && !radament.news);
     radament.killed(bits, game_bits, true, false);
     assert(radament.state == 4 && !radament.news);
     while (radament.log_in > 0) radament.tick();
     assert(radament.log == 3 && took(radament.news));
     radament.said(bits, game_bits, RadamentQuest::kAtma, RadamentQuest::kSuccess, kPlayer);
     assert(radament.log == 0xd && radament.state == 5 && took(radament.news));
+
+    // Differential check: every stock game.exe 1.14d row in tests/radament_think_quest_cases.inc
+    // (FUN_00599420 + 0x5989e0) matched against RadamentQuest::engaged + mark.
+    struct OracleCase {
+        int open, state, log, notified, pending, level_id, in_bits;
+        int out_state, out_log, out_notified, out_pending, news, marked, out_bits;
+    };
+    static constexpr OracleCase kOracleCases[] = {
+#include "radament_think_quest_cases.inc"
+    };
+    for (const auto& row : kOracleCases) {
+        RadamentQuest quest;
+        quest.open = row.open != 0;
+        quest.state = row.state;
+        quest.log = row.log;
+        quest.notified = row.notified != 0;
+        quest.pending = row.pending != 0;
+        QuestBits player_bits{};
+        for (int bit = 0; bit < 16; ++bit)
+            if ((row.in_bits & (1 << bit)) != 0) quest::set(player_bits, RadamentQuest::kQuest, bit);
+        const bool marked = quest.engaged(row.level_id);
+        if (marked) quest.mark(player_bits);
+        int got_bits = 0;
+        for (int bit = 0; bit < 16; ++bit)
+            if (quest::bit(player_bits, RadamentQuest::kQuest, bit)) got_bits |= 1 << bit;
+        assert(quest.state == row.out_state);
+        assert(quest.log == row.out_log);
+        assert(int(quest.notified) == row.out_notified);
+        assert(int(quest.pending) == row.out_pending);
+        assert(int(quest.news) == row.news);
+        assert(int(marked) == row.marked);
+        assert(got_bits == row.out_bits);
+    }
 }
 
 // The Tainted Sun: the darkness (0x59a364, from its timer LAB_0059ed80 and the altar's room FUN_0059a3f0),
@@ -183,7 +221,7 @@ void tombs() {
 }  // namespace
 
 // Each act 2 record's flag-1 sites raise news; its flag-0 sites and joins don't.
-int main() {
+int main() try {
     radament();
     tainted();
     arcane();
@@ -191,4 +229,7 @@ int main() {
     tombs();
     std::puts("ok");
     return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "test_quest_log_sends_act2: %s\n", error.what());
+    return 1;
 }

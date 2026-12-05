@@ -10,10 +10,12 @@
 #include "level.hpp"
 #include "spawning.hpp"
 
+#include <colour_text.hpp>
 #include <d2s_items.hpp>
 #include <drops.hpp>
 #include <log.hpp>
 #include <monster_ids.hpp>
+#include <quests.hpp>
 #include <rules.hpp>
 #include <uniques.hpp>
 #include <wear.hpp>
@@ -123,8 +125,9 @@ auto Loot::place(d2d::d2s::Item item, float x, float y, std::uint32_t now_ms) ->
     GroundItem ground_item;
     std::tie(ground_item.x, ground_item.y) = level->nearest_free(x, y);
     ground_item.now_ms = now_ms;
-    const auto lines = item_lines(*game_data, item, int(character->stats.get(d2d::d2s::kLevel)));
-    if (!lines.empty()) { ground_item.label = lines[0].text; ground_item.rgb = lines[0].rgb; }
+    const auto label = item_label(*game_data, item, character->header.active_difficulty());   // the label keeps its colour's code
+    ground_item.label = d2d::tbl::colour_code(label.colour) + label.text;
+    ground_item.rgb = text_rgb(label.colour);
     ground_item.item = std::move(item);
     ground_item.item.location = d2d::d2s::item_location::kGround;
     land(std::move(ground_item), now_ms);
@@ -170,6 +173,7 @@ auto Loot::take(std::size_t index, std::uint32_t now_ms) -> void {
         cues.cue("item_gold", 0, player->x, player->y);
         if ((ground_item.gold = int(pile - taken)) > 0) { ground_item.label = std::to_string(ground_item.gold) + " Gold"; return; }
     } else {
+        if (!may_take(ground_item.item)) { refuse(now_ms); return; }
         const auto& lay = game_data->inv_layout[std::size_t(std::max(character->character_class, 0))];
         const int boxes = game_data->belts[std::size_t(belt_index(*game_data, character->items))].boxes;
         const auto worn_by = wearer(*game_data, character->header.cls, character->items, character->stats);
@@ -186,6 +190,102 @@ auto Loot::take(std::size_t index, std::uint32_t now_ms) -> void {
         cues.cue("item_pickup", 0, player->x, player->y);
     }
     ground.erase(ground.begin() + std::ptrdiff_t(index));
+}
+
+// C->S 0x16 with its third word set (FUN_00548b00 case 4 -> FUN_0055cf50):
+// nothing while the hand holds an item (FUN_0063c1e0); gold (item type 4,
+// FUN_0062b400) to the purse (FUN_0055c850, take's); anything else to the
+// cursor (mode 4, FUN_0063c180): no stacking, tome or belt, no auto-equip.
+// The client's ground -> cursor (S->C 0x9c action 1, FUN_004c2650) plays
+// no sound.
+// Both pick-ups first ask may_take (FUN_0055cc90), which refuses with
+// message 0x13 (impossible_1), as take's FUN_00563560 does.
+void Loot::take_to_cursor(std::size_t index, std::optional<d2d::d2s::Item>& held, std::uint32_t now_ms) {
+    if (held) return;
+    if (!may_take(ground[index].item)) { refuse(now_ms); return; }
+    if (ground[index].item.code == "gld") { take(index, now_ms); return; }
+    held = std::move(ground[index].item);
+    ground.erase(ground.begin() + std::ptrdiff_t(index));
+}
+
+// FUN_0055ca40: is an item like `item` among `carried` (an inventory's
+// item list, the cursor's not on it: FUN_0063c180 doesn't link it), off
+// page 1 (item data +0x45, FUN_00628250: the save's panel 2)? A unique
+// with UniqueItems +0x2c & 4 (carry1; its record's first word is its
+// row, FUN_006342b0) and the same row; or a quest item of the same Items
+// +0x12a byte and the same code, or one of a pair that stand for each
+// other: j34 / g34, bks / bkd, d33 / g33, hst / msf, hst / vip, and qf2
+// with qf1, qhr, qey or qbr.
+static bool carries_like(const GameData& game_data, const d2d::d2s::Item& item, const std::vector<d2d::d2s::Item>& carried) {
+    const auto& rules = game_data.rules;
+    const bool carry1 = item.quality == 7 && item.unique_id >= 0 && std::size_t(item.unique_id) < rules.uniques.size() && rules.uniques[std::size_t(item.unique_id)].carry1;
+    const auto base = rules.item_base.find(item.code);
+    const int quest = base == rules.item_base.end() ? 0 : base->second.quest;
+    static constexpr std::pair<std::string_view, std::string_view> kPairs[] = {
+        { "j34", "g34" }, { "bks", "bkd" }, { "d33", "g33" }, { "hst", "msf" }, { "hst", "vip" }, { "qf2", "qf1" }, { "qf2", "qhr" }, { "qf2", "qey" }, { "qf2", "qbr" },
+    };
+    const auto paired = [](std::string_view one, std::string_view other) {
+        return one == other || std::ranges::any_of(kPairs, [&](const auto& pair) {
+            return (pair.first == one && pair.second == other) || (pair.first == other && pair.second == one); });
+    };
+    for (const auto& had : carried) {
+        if (had.panel == 2) continue;                                    // page 1
+        if (carry1 && had.quality == 7 && had.unique_id == item.unique_id) return true;
+        if (quest == 0) continue;
+        if (const auto had_base = rules.item_base.find(had.code); had_base != rules.item_base.end() && had_base->second.quest == quest && paired(item.code, had.code))
+            return true;
+    }
+    return false;
+}
+
+// FUN_0055cc90, by the item's Items +0x12a quest byte and code, on the
+// picker's quest flags for the difficulty (FUN_0065c310 on player data
+// +0x10 + difficulty x 4):
+// - any item: a carry1 unique the picker carries one of (FUN_0055ca40) no;
+// - a quest item, by code: ass (Book of Skill) wants quest 9 bit 5; j34 no
+//   with quest 20 bit 0; xyz wants quest 20 bit 5; g33 no with quest 19
+//   bit 7 or bit 8; tr2 wants quest 37 bit 8 and not its bit 7;
+// - by byte: 10 no with quest 10 bit 0 but box; 5 no with quest 4 bit 0
+//   but leg; 4, 17, 18, 25 no with quest 3, 18, 19, 27 bit 0 (the table at
+//   0x731fec: a quest, then its byte);
+// - then one like it in the inventory (FUN_0055ca40), or in one of the
+//   picker's corpses (inventory +0x34's list, FUN_0063d570), no.
+auto Loot::may_take(const d2d::d2s::Item& item) const -> bool {
+    if (!character) return true;
+    const auto& carried_items = character->items;
+    const std::vector<const std::vector<d2d::d2s::Item>*> corpses = corpse_items ? corpse_items() : std::vector<const std::vector<d2d::d2s::Item>*>{};
+    const auto& rules = game_data->rules;
+    if (item.quality == 7 && item.unique_id >= 0 && std::size_t(item.unique_id) < rules.uniques.size() && rules.uniques[std::size_t(item.unique_id)].carry1
+        && carries_like(*game_data, item, carried_items))
+        return false;
+    const auto base = rules.item_base.find(item.code);
+    const int quest = base == rules.item_base.end() ? 0 : base->second.quest;
+    if (quest == 0) return true;
+    const auto& bits = character->header.quests[std::size_t(std::clamp(character->header.active_difficulty(), 0, 2))];
+    const auto bit = [&](int quest_id, int which) { return d2d::rules::quest::bit(bits, quest_id, which); };
+    if (item.code == "ass" && !bit(9, 5)) return false;
+    if (item.code == "j34" && bit(20, 0)) return false;
+    if (item.code == "xyz" && !bit(20, 5)) return false;
+    if (item.code == "g33" && (bit(19, 7) || bit(19, 8))) return false;
+    if (item.code == "tr2" && (!bit(37, 8) || bit(37, 7))) return false;
+    if (quest == 10) {
+        if (bit(10, 0) && item.code != "box") return false;
+    } else if (quest == 5) {
+        if (bit(4, 0) && item.code != "leg") return false;
+    } else {
+        static constexpr std::pair<int, int> kDone[] = { { 3, 4 }, { 18, 17 }, { 19, 18 }, { 27, 25 } };   // 0x731fec: quest, byte
+        for (const auto& [quest_id, byte] : kDone)
+            if (quest == byte && bit(quest_id, 0)) return false;
+    }
+    if (carries_like(*game_data, item, carried_items)) return false;
+    return std::ranges::none_of(corpses, [&](const std::vector<d2d::d2s::Item>* held) { return !held->empty() && carries_like(*game_data, item, *held); });
+}
+
+// Message 0x13 (FUN_00553380): the class's impossible_1.
+auto Loot::refuse(std::uint32_t now_ms) const -> void {
+    static constexpr std::array<const char*, 7> kImpossible{ "amazon_impossible_1", "sorceress_impossible_1", "necromancer_impossible_1",
+        "paladin_impossible_1", "barbarian_impossible_1", "druid_impossible_1", "assassin_impossible_1" };
+    if (class_voice) class_voice(kImpossible[std::size_t(std::clamp(character->character_class, 0, 6))], now_ms);
 }
 
 }  // namespace d2d::game

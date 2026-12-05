@@ -19,7 +19,6 @@
 #include <object_ids.hpp>
 #include <quests.hpp>
 #include <quests_act5.hpp>
-#include <rules.hpp>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -33,7 +32,7 @@ namespace d2d::game {
 auto World::act1_log(d2d::rules::QuestLogStates& log, const d2d::rules::QuestBits& bits) const -> void {
         const int clvl = int(actor->character.stats.get(d2d::d2s::kLevel));
         log = { 0, std::uint8_t(den.log_state(bits)), std::uint8_t(burial.log_state(bits)),
-                std::uint8_t(tools.log_state(bits, holding_malus(), clvl)), std::uint8_t(cain.log_state(bits)),
+                std::uint8_t(tools.log_state(bits, malus_party(), clvl)), std::uint8_t(cain.log_state(bits)),
                 std::uint8_t(tower.log_state(bits)), std::uint8_t(andy.log_state(bits)) };
     }
 
@@ -79,6 +78,9 @@ auto World::act1_enter(const Level& from) -> void {
 // FUN_005b5840), Baal's portals (75, FUN_0058e670) and the last portal (77,
 // FUN_0058e710) take their record's mode: the game's first mode 1, later ones 2
 // (both Selectable; mode 0 isn't); the client's OP counter takes mode 1 to 2 (slime_doors_on).
+// The Gidbinn stand's InitFn 39 (FUN_005b9d40) takes a3q3's data +0x2c: 2 once
+// Ormus has it (BladeQuest::stand_done), else 0; the Gidbinn's altar's InitFn 25
+// (0x5b9af7) mode 2 with a3q3 shut (+9 clear: closed_at_join).
 auto World::init_new_objects() -> void {
         auto& seen = objects_inited[level];
         for (; seen < level->npcs.size(); ++seen) {
@@ -100,6 +102,8 @@ auto World::init_new_objects() -> void {
                 doors.try_emplace({ level, int(seen) }, Door{ 2, now });
             if (made.object_id == d2d::rules::object_ids::kLastPortal)
                 doors.try_emplace({ level, int(seen) }, Door{ std::exchange(last_portal_made, true) ? 2 : 1, now });
+            if (made.object_id == d2d::rules::object_ids::kGidbinnStand && blade.stand_done) doors.try_emplace({ level, int(seen) }, Door{ 2, now });
+            if (operate_fn == d2d::rules::operate_fn::kGidbinnAltar && !blade.open) doors.try_emplace({ level, int(seen) }, Door{ 2, now });
             if (made.object_id == d2d::rules::EveQuest::kChamberPortal || made.object_id == d2d::rules::EveQuest::kThronePortal)
                 doors.try_emplace({ level, int(seen) }, Door{ std::exchange(eve.chamber_portal_mode, 2), now });
             if (made.object_id == d2d::rules::EveQuest::kLastPortal)
@@ -109,15 +113,18 @@ auto World::init_new_objects() -> void {
 
 auto World::act1_talk(std::vector<d2d::rules::QuestMsg>& out, int hc_idx, bool fresh) -> void {
         if (hc_idx == d2d::rules::monster_ids::kFlavie) {
-            // Flavie's chat (quest record 0x1d's hook, FUN_00596a90): with the
-            // Den not cleared in this game and the player's not done (bits 0,
-            // 13, 1), "Turn back" / "Halt" (rand 2), else a "Beware" (rand 3 + 2).
+            // Flavie's chat (FUN_00596a90: the talk hook FUN_00596c40 puts on
+            // quest records 7 and 25, so a talk runs it twice, each a roll on the
+            // player's seed; the second's line is the one left): with the Den not
+            // cleared in this game and the player's not done (bits 0, 13, 1),
+            // "Turn back" / "Halt" (rand 2), else a "Beware" (rand 3 + 2).
             // Block n of the record's table (0x738778) is message 59 + n for
             // Flavie, and the client's speech box (FUN_004a10e0) shows message m
             // as string m: RogueSignpostGossip1..5.
             namespace quest = d2d::rules::quest;
             const bool warn = !quest::bit(game_bits, 1, 13) && den.active && !quest::bit(quests(), 1, 0) && !quest::bit(quests(), 1, 13) && !quest::bit(quests(), 1, 1);
-            if (fresh) flavie_line = 59 + (warn ? int(fight.spawning.quests.next() % 2) : 2 + int(fight.spawning.quests.next() % 3));
+            if (fresh)
+                for (int run = 0; run < 2; ++run) flavie_line = 59 + d2d::rules::flavie_block(warn, actor->seed);
             out.push_back({ flavie_line, true });
         }
         std::ranges::copy(den.talk(quests(), hc_idx), std::back_inserter(out));

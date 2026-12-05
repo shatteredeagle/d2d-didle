@@ -7,6 +7,7 @@
 #include "scene.hpp"
 
 #include <ai/units.hpp>
+#include <ammo_alert.hpp>
 #include <automap_cells.hpp>
 #include <d2s.hpp>
 #include <d2s_items.hpp>
@@ -15,6 +16,7 @@
 #include <item_text.hpp>
 #include <quests.hpp>
 #include <rules.hpp>
+#include <use_marks.hpp>
 #include <wear.hpp>
 
 #include <algorithm>
@@ -53,7 +55,9 @@ void draw_inventory(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
                     const std::function<std::string(const d2d::d2s::Item&)>* price = nullptr, bool weapon_set_two = false,
                     const d2d::d2s::Header* header = nullptr,    // the player's quest words (tint_cells)
                     bool player_state_36 = false,                // the player in state 0x36 (View::uninterruptable): every grid item red
-                    KeptHover* tip = nullptr);                   // set: the hover text goes here (draw_kept_hover); null: drawn at once
+                    KeptHover* tip = nullptr,                    // set: the hover text goes here (draw_kept_hover); null: drawn at once
+                    const std::vector<d2d::rules::UseMark>* use_marks = nullptr,    // items with the client's use mark: red (use_marks.hpp)
+                    bool repairing = false);                     // a store's repair button on: an empty hand's box picks its two-hander (arm_box_item)
 
 // The grid's items sit on a colour (FUN_00483ff0 -> FUN_004839d0): each cell
 // filled at 25 % over what's there (draw mode 0). Red (kind 0) when the wearer
@@ -73,9 +77,9 @@ void draw_inventory(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
 // moves it puts one (state 0x36's, expiry 0xc) on that item until the client's
 // stat-list sweep drops it (char-panel.md "Grid colours"). A cursor-held item is
 // never in the walk (FUN_0063e020 == 1 is the grid node), and the caller passes
-// no mouse while one is held. ponytail: draw_inventory has no way to be told an
-// item is in that window, as World applies a move at once; the arguments below
-// carry it (stat_list_flag_2) for a caller that does.
+// no mouse while one is held. The right-click use's list (FUN_00487740) is the
+// session's use_marks, which draw_inventory passes as stat_list_flag_2; the
+// other callers of FUN_004c21f0 aren't read (char-panel.md "Grid colours").
 inline void tint_cells(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const d2d::d2s::Item& item, const d2d::rules::Wearer& wearer,
                        const std::array<int, 4>& rect, const d2d::d2s::Header* header = nullptr, bool under_cursor = false,
                        bool stat_list_flag_2 = false, bool player_state_36 = false) {
@@ -198,12 +202,16 @@ struct Hud { bool poisoned = false, running = false, run_down = false, weapon_se
              bool touch_inv_anchor = false, touch_store_right = false, touch_compact = false;     // touch: classic panel X (flags stay off)
              bool uninterruptable = false;               // View::uninterruptable: the player in state 0x36 (the grid's tint)
              KeptHover* item_tip = nullptr;              // set: the inventory's and storage's item hover text goes here, for the frame's late draw
-             int tohit_class = 0x13, behit_class = 0x13;
-             const std::vector<d2d::rules::DurabilityIcon>* durability_icons = nullptr; };   // this frame's durability alerts (draw_durability_icons)   // the char panel's hover monsters (0x711f90 / 0x711f94, FUN_00466de0)
+             int tohit_class = 0x13, behit_class = 0x13;   // the char panel's hover monsters (0x711f90 / 0x711f94, FUN_00466de0)
+             const std::vector<d2d::rules::DurabilityIcon>* durability_icons = nullptr;    // this frame's durability alerts (draw_durability_icons)
+             const std::vector<d2d::rules::AmmoIcon>* ammo_icons = nullptr;                // and its ammunition alerts (draw_ammo_icons)
+             const std::vector<d2d::rules::UseMark>* use_marks = nullptr; };               // the items just asked to be used (the grid's tint)
 void draw_hud_hovers(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<HudHover>& hovers);
 // The worn items' durability alerts (rules::durability_icons), each a
 // PANEL\DuroIcon frame by its bottom-left.
 void draw_durability_icons(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<d2d::rules::DurabilityIcon>& icons);
+// The hands' ammunition alerts (rules::ammo_icons), PANEL\Invwarn frames the same way.
+void draw_ammo_icons(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<d2d::rules::AmmoIcon>& icons);
 // The char panel's hover percentages under the mouse (FUN_004a7ae0: the chance to hit by attack line;
 // FUN_004a7180: to block and to be hit, on the defence), against the client's hover monsters (Hud).
 void draw_char_tooltips(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const d2d::d2s::Stats& stats,
@@ -251,7 +259,7 @@ std::array<int, 4> grid_rect(const Scene& scene, const Scene::InvLayout& layout,
 void draw_storage(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<d2d::d2s::Item>& items,
                   const d2d::dc6::Sprite& art, const Scene::InvLayout& layout, int panel,
                   int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer, bool transmute_down = false,
-                  KeptHover* tip = nullptr);    // as draw_inventory's
+                  KeptHover* tip = nullptr, const d2d::game::HoverPlace& place = {});    // as draw_inventory's
 // Over the Cube's Transmute button (FUN_0048a000)?
 bool transmute_at(const Scene& scene, int mouse_x, int mouse_y);
 
@@ -265,7 +273,8 @@ bool transmute_at(const Scene& scene, int mouse_x, int mouse_y);
 enum class TradeClick { kNone, kAccept, kDecline, kOurGrid, kGold };
 void draw_trade(std::vector<std::uint8_t>& framebuffer, const Scene& scene, int state, const std::string& with, const std::string& our_name,
                 const std::vector<d2d::d2s::Item>& theirs, const std::vector<d2d::d2s::Item>& ours, std::uint32_t their_gold,
-                std::uint32_t our_gold, const std::string* typing, int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer);
+                std::uint32_t our_gold, const std::string* typing, int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer,
+                int difficulty = 0);   // the game's: a quest item from an easier one is red
 TradeClick trade_click(const Scene& scene, int state, int mouse_x, int mouse_y);
 // What trade_click takes, as {x0, y0, x1, y1} boxes: the buttons, the gold
 // box and each cell of our offer's grid (a pad's hops).

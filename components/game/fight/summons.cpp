@@ -68,18 +68,19 @@ auto Fight::trap_shot(const d2d::rules::Skill& skill) const -> int {
         return -1;
     }
 
-auto Fight::cast_summon(int skill, float target_x, float target_y, std::uint32_t now_ms) -> bool {
+auto Fight::cast_summon(int skill, float target_x, float target_y, std::uint32_t now_ms, int item) -> bool {
         const auto* skill_row = game_data->skills.get(skill);
         if (!skill_row || dead() || actor->pmode >= 0 || !summon_skill(*skill_row)) return false;
         if (skill_row->target_corpse && corpse_near(target_x, target_y, skill_row->srvstfunc) < 0) return false;
-        if (skill_row->srvdofunc == ServerDoFunction::kIronGolem && golem_item_at(target_x, target_y) < 0) return false;   // start 20 (FUN_005c32a0)
+        if (skill_row->srvdofunc == ServerDoFunction::kIronGolem && golem_ground_item(item) < 0) return false;   // start 20 (FUN_005c32a0)
         if (ask(skill, now_ms) != skill) return false;
         const int lvl = cast_level(skill);
         pay(*skill_row, lvl);
         actor->swing_skill = skill;
         actor->cast_x = target_x; actor->cast_y = target_y;
-        actor->attack_mon = -1;
-        actor->player.dir = direction16(target_x - actor->player.x, target_y - actor->player.y);
+        actor->cast_item = item;
+        actor->attack_mon = actor->attack_player = -1;
+        turn_toward(target_x, target_y);
         set_pmode(kModeSC, now_ms);
         actor->pstruck = false;
         return true;
@@ -108,24 +109,18 @@ auto Fight::corpse_near(float x, float y, d2d::rules::ServerStartFunction start)
         return best;
     }
 
-// Iron Golem's item (FUN_005c32a0, start 20 and do 57's check): a ground
-// item (type 4, mode 3) of a metal base (FUN_00629cc0: Items bitfield1 & 2),
-// identified (flag 0x10), at the cast's subtile, else the nearest within a
-// cell: its index in loot.ground, or -1.
-auto Fight::golem_item_at(float x, float y) const -> int {
-        if (loot.ground_level != level) return -1;
-        const auto subtile = [](float cells) { return int(std::floor(cells * 5)); };
-        int best = -1;
-        float best_distance = 1.f;
-        for (std::size_t i = 0; i < loot.ground.size(); ++i) {
-            const auto& lying = loot.ground[i];
-            const auto base = game_data->rules.item_base.find(lying.item.code);
-            // A ground item, held by none (rules::iron_golem_takes, FUN_005c32a0).
-            if (base == game_data->rules.item_base.end() || !d2d::rules::iron_golem_takes(4, 3, base->second.bitfield1, lying.item.identified ? 0x10 : 0, false)) continue;
-            if (subtile(lying.x) == subtile(x) && subtile(lying.y) == subtile(y)) return int(i);
-            if (const float distance = std::hypot(lying.x - x, lying.y - y); distance < best_distance) { best_distance = distance; best = int(i); }
-        }
-        return best;
+// Iron Golem's item (FUN_005c32a0, start 20 and do 57's check): the cast's
+// target unit (FUN_00553540, the command's type-4 id) is a ground item (type
+// 4, mode 3) of a metal base (FUN_00629cc0: Items bitfield1 & 2), identified
+// (flag 0x10), its stats owned by none (FUN_00625820): its index in
+// loot.ground, or -1. A cast at the ground names no unit, so none.
+auto Fight::golem_ground_item(int item) const -> int {
+        if (item < 0 || loot.ground_level != level) return -1;
+        const auto lying = std::ranges::find(loot.ground, item, &Loot::GroundItem::id);
+        if (lying == loot.ground.end()) return -1;
+        const auto base = game_data->rules.item_base.find(lying->item.code);
+        if (base == game_data->rules.item_base.end() || !d2d::rules::iron_golem_takes(4, 3, base->second.bitfield1, lying->item.identified ? 0x10 : 0, false)) return -1;
+        return int(lying - loot.ground.begin());
     }
 
 // The pet arrives (FUN_0056d940, FUN_005c49e0, FUN_005c4470): spawned
@@ -135,7 +130,7 @@ auto Fight::golem_item_at(float x, float y) const -> int {
 // the golems, the Decoy, the Valkyrie and the traps), with MonLvl's
 // defense and attack rating at it added (stats 31 / 19), life + calc1
 // %. Past petmax of its pettype the oldest goes. Iron Golem wears the
-// metal item it's cast at (golem_item_at). A skill by its name as the
+// metal item it's cast at (golem_ground_item). A skill by its name as the
 // tables write it (Fire Golem's sumskill says 'holy fire').
 
 // The skill's passive stats, aurastats and sumskills land on it as
@@ -175,13 +170,21 @@ auto Fight::summon(const d2d::rules::Skill& skill, int lvl, float x, float y, st
             monsters[std::size_t(corpse)].corpse_used = true;
             x = monsters[std::size_t(corpse)].unit.x; y = monsters[std::size_t(corpse)].unit.y;
             if (skill.srvdofunc == ServerDoFunction::kRevive) type = monsters[std::size_t(corpse)].type;
+            // A Paladin raising or reviving (charges) hits himself once the corpse passes (rules::raise_self_hit_fine): no
+            // reduction, nothing in a town. Its record's +4 | 4 rolls his get-hit (FUN_0057cee0 -> FUN_0057cb00, hit
+            // class 0): hurt_side, with the frame's other records.
+            if ((skill.srvdofunc == ServerDoFunction::kRaiseSkeleton || skill.srvdofunc == ServerDoFunction::kRevive) && !in_town(level))
+                if (const auto hit = d2d::rules::raise_self_hit_fine(true, actor->character.character_class, int(actor->character.stats.values[d2d::d2s::kMaxLife]))) {
+                    actor->self_hurt += std::max(*hit, 0);
+                    actor->self_struck.push_back(std::max(*hit, 0));
+                }
         }
         if (type < 0) return;
         // Iron Golem (do 57, FUN_005c5250): its check again (FUN_005c32a0), then the
         // golem, the item off the floor (FUN_0061a270) and on it (FUN_005606b0 at its
         // type's body location), then its stats (FUN_005c50c0): summon_one.
         if (skill.srvdofunc == ServerDoFunction::kIronGolem) {
-            const int taken = golem_item_at(x, y);
+            const int taken = golem_ground_item(actor->cast_item);
             if (taken < 0) return;
             golem_item = loot.ground[std::size_t(taken)].item;
             x = loot.ground[std::size_t(taken)].x; y = loot.ground[std::size_t(taken)].y;   // on the item: FUN_0045adf0 / FUN_0045ae20 of it (0x5c535e..0x5c536f)
@@ -283,8 +286,27 @@ auto Fight::blade_sentinel(const d2d::rules::Skill& skill, int lvl, float from_x
 // starts as the AI's init does (the traced inits in the body), returns its id.
 auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const d2d::rules::CalcEnv& env, float x, float y, std::uint32_t now_ms, int corpse) -> int {
         const int max = std::max(d2d::rules::eval_calc(game_data->skills, skill.petmax, env, skill.id, lvl), 1);
-        auto same = [&](const Pet& pet) { return game_data->skills.get(pet.skill) && game_data->skills.get(pet.skill)->pettype == skill.pettype; };
-        while (skill.pettype != "none" && std::ranges::count_if(actor->pets, same) >= max) actor->pets.erase(std::ranges::find_if(actor->pets, same));
+        // FUN_00575d90 skips row 0 ("none") and out-of-range rows; otherwise it
+        // releases every other PetType row sharing a positive group (FUN_00575720)
+        // before capping this row to max (FUN_00575850 / FUN_00575c70, oldest first).
+        const auto* new_pet_type = skill.pettype.empty() ? nullptr : game_data->pet_type(skill.pettype);
+        const bool tracked = !skill.pettype.empty() && skill.pettype != "none"
+                          && (game_data->pet_types.empty() || (new_pet_type && new_pet_type != game_data->pet_types.data()));
+        if (tracked) {
+            if (new_pet_type && new_pet_type->group > 0) {
+                std::erase_if(actor->pets, [&](const Pet& pet) {
+                    if (pet.unlisted) return false;
+                    const auto* pet_skill = game_data->skills.get(pet.skill);
+                    if (!pet_skill || pet_skill->pettype == skill.pettype) return false;
+                    const auto* pet_type = game_data->pet_type(pet_skill->pettype);
+                    return pet_type && pet_type != game_data->pet_types.data() && pet_type->group == new_pet_type->group;
+                });
+            }
+            auto same = [&](const Pet& pet) {
+                return !pet.unlisted && game_data->skills.get(pet.skill) && game_data->skills.get(pet.skill)->pettype == skill.pettype;
+            };
+            while (std::ranges::count_if(actor->pets, same) >= max) actor->pets.erase(std::ranges::find_if(actor->pets, same));
+        }
         const int clvl = int(actor->character.stats.get(d2d::d2s::kLevel));
         // FUN_005c49e0 (the level, then MonLvl's defense and attack rating added): Raise (0x5c4c5e), the golems
         // (FUN_005c50c0), the Decoy (0x5dc149), the Valkyrie (0x5dc2c9) and the traps (FUN_005d5e10 0x5d5fc1) pass
@@ -515,10 +537,15 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
         pet.level = lvl;
         pet.where = level;
         switch (skill.srvdofunc) {
-            case ServerDoFunction::kRevive:                                 // Revive: calc2 frames; its think (event 2) 15 frames on
-                pet.until = now_ms + std::uint32_t(std::max(calc(skill, skill.calc[1], lvl), 1)) * 40;
+            case ServerDoFunction::kRevive: {                               // Revive: calc2 frames; its think (event 2) 15 frames on
+                // FUN_005c55c0 (0x5c569b..0x5c56ae): calc2 (record +0x13c) above 0 gives it MonUMod 21 (killself) and
+                // event 7 that many frames on (pets_turn); none at 0 or under, and it stays.
+                const int frames = calc(skill, skill.calc[1], lvl);
+                pet.until = frames > 0 ? now_ms + std::uint32_t(frames) * 40 : 0;
+                pet.killself = true;
                 monster.next_act = now_ms + 0xf * 40;                       // FUN_005c55c0: FUN_005417d0(2, frame + 0xf), 0x5c562d..0x5c5641
                 break;
+            }
             case ServerDoFunction::kHydra:   // Hydra: FUN_004e6ca0's Param1 + (lvl - 1) x Param2 frames (Param2 0), it stands
                 pet.until = now_ms + std::uint32_t(std::max(skill.par[0], 1)) * 40;
                 if (const auto* hydra = skill_named("HydraMissile")) { pet.ranged = hydra->id; pet.ranged_level = lvl; }
@@ -528,7 +555,11 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
                 pet.idle = true;
                 break;
             case ServerDoFunction::kMirrorImage: pet.mirror = true; break;          // Shadow Warrior / Master (FUN_005d6e70): the owner's level and gear
-            case ServerDoFunction::kRaven: pet.hits = std::max(skill.par[4], 1); break;   // Raven: its attacks
+            case ServerDoFunction::kRaven:
+                // FUN_005c6910: clears +0xc4 bit 2 (0x5c6a06, untargetable) and zeroes stat 0x4a hpregen (0x5c6a0d..0x5c6a14).
+                pet.untargetable = true;
+                monster.stats.regen = 0;
+                break;
             case ServerDoFunction::kBoneWall: case ServerDoFunction::kBonePrison: {
                 // It stands. BoneWall's init (FUN_005e0390) keeps the frame + its Skill1's Param2 (Bone Wall's 600; both
                 // skills' Param2 is 600); its first think past that (25 frames after it's made, then every 15: FUN_005e0400)
@@ -550,13 +581,10 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
             pet.shots = calc4 > 0 ? calc4 : std::max(skill.par[0], 1);
         }
         // The AI control a traced think starts from (the AIs' inits, the
-        // MonAI rows' second word at 0x73ca18; the Hydra's last frame, the
-        // Raven's hits, a trap's shots as d2d counts them).
+        // MonAI rows' second word at 0x73ca18; the Hydra's last frame, a trap's
+        // shots as d2d counts them).
         if (const auto& ai_name = game_data->monsters.types[std::size_t(monster.type)].ai_name; ai_name == "Hydra") pet.ctrl[0] = int(pet.until / 40);
-        else if (ai_name == "Raven") {
-            pet.ctrl = d2d::rules::raven_init(type_info.diff[std::size_t(monster.difficulty)].aip[2], monster.seed);
-            pet.ctrl[0] = pet.hits;                                        // its first think's hits, here at once
-        }
+        else if (ai_name == "Raven") pet.ctrl = d2d::rules::raven_init(type_info.diff[std::size_t(monster.difficulty)].aip[2], monster.seed);
         // The sentries' init (FUN_005ea290, MonAI 101 / 104, run as the pet
         // is made: FUN_0056d940 -> FUN_005b0e00): +0x14 the game frame (the
         // DeathSentry's last corpse, so a corpse whose id is that frame is
@@ -591,7 +619,7 @@ auto Fight::summon_one(const d2d::rules::Skill& skill, int type, int lvl, const 
         // FUN_005a4850(sumumod, 1): a trap's 32, a Shadow's 42.
         if (skill.sumumod > 0 && skill.sumumod < 0x2b) monster.mods.push_back(skill.sumumod);
         set_mode(*game_data, monster, "NU", now_ms);
-        pet.monster.id = next_id++;                              // a unit id as a monster's (a guided missile's hold on it)
+        pet.monster.id = spawning.next_monster_id++;                              // a unit id as a monster's (a guided missile's hold on it)
         if (skill.srvdofunc == ServerDoFunction::kRevive) revived_ids.emplace_back(pet.monster.id, actor->id);
         pet.listed = ++actor->list_serial;
         actor->pets.push_back(std::move(pet));
@@ -611,13 +639,14 @@ auto Fight::pet_breath(Pet& pet, std::uint32_t now_ms) -> void {
         if (!skill || found == game_data->missiles.end()) { monster.breath = -1; return; }
         const int lvl = pet.shot_level;
         monster.breath_next = now_ms + std::uint32_t(std::max(d2d::rules::eval_calc(game_data->skills, skill->calc[2], calc_env(), skill->id, lvl), 1)) * 40;
-        if (pet.target < 0 || std::size_t(pet.target) >= monsters.size() || !monsters[std::size_t(pet.target)].alive()) return;
+        int foe_size = 0;
+        const UnitState* foe_at = pet_foe_unit(pet, foe_size);           // its monster, or its hostile player (Pet::target_hero)
+        if (!foe_at || (pet.target >= 0 && !monsters[std::size_t(pet.target)].alive())) return;
         const auto& missile_info = found->second;
         int range = d2d::rules::eval_calc(game_data->skills, skill->calc[0], calc_env(), skill->id, lvl);
         if (range < 1) range = missile_info.param2 - 1 + lvl;
         range = std::clamp(range, 1, 255);
-        const auto& foe = monsters[std::size_t(pet.target)];
-        const float dx = foe.unit.x - monster.unit.x, dy = foe.unit.y - monster.unit.y, dist = std::max(std::hypot(dx, dy), 0.01f);
+        const float dx = foe_at->x - monster.unit.x, dy = foe_at->y - monster.unit.y, dist = std::max(std::hypot(dx, dy), 0.01f);
         const float speed = missile_speed(missile_info, lvl);
         Missile flame{ &missile_info, monster.unit.x, monster.unit.y, dx / dist * speed, dy / dist * speed, missile_facing(monster.unit.x, monster.unit.y, dx, dy), now_ms,
                        now_ms + std::uint32_t(range) * 40, {} };
@@ -631,6 +660,13 @@ auto Fight::pet_breath(Pet& pet, std::uint32_t now_ms) -> void {
 
 // A trap's shot (its shot skill's missile) at monster `target`.
 auto Fight::trap_fire(Pet& pet, std::size_t target, std::uint32_t now_ms) -> void {
+        pet.target = int(target);
+        pet.target_hero = -1;
+        trap_fire_at(pet, monsters[target].unit.x, monsters[target].unit.y, now_ms);
+    }
+
+// At a spot (cells): its target monster's, or the hostile player's it's at (Pet::target_hero).
+auto Fight::trap_fire_at(Pet& pet, float at_x, float at_y, std::uint32_t now_ms) -> void {
         auto& monster = pet.monster;
         const auto* skill = game_data->skills.get(pet.shot_skill);
         if (!skill) return;
@@ -642,7 +678,6 @@ auto Fight::trap_fire(Pet& pet, std::size_t target, std::uint32_t now_ms) -> voi
             monster.breath_until = now_ms + std::uint32_t(std::max(d2d::rules::eval_calc(game_data->skills, skill->calc[1], calc_env(), skill->id, pet.shot_level), 1)) * 40;
             monster.breath_state = true;
             monster.breath_next = now_ms;
-            pet.target = int(target);
             pet_breath(pet, now_ms);
             return;
         }
@@ -650,7 +685,7 @@ auto Fight::trap_fire(Pet& pet, std::size_t target, std::uint32_t now_ms) -> voi
         if (!shot_info) return;
         const auto& missile_info = *shot_info;
         const auto owner = game_data->skills.by_name.find(missile_info.skill);
-        const float dx = monsters[target].unit.x - monster.unit.x, dy = monsters[target].unit.y - monster.unit.y, dist = std::max(std::hypot(dx, dy), 0.01f);
+        const float dx = at_x - monster.unit.x, dy = at_y - monster.unit.y, dist = std::max(std::hypot(dx, dy), 0.01f);
         const float speed = missile_speed(missile_info, pet.shot_level);
         const int count = skill->srvdofunc == ServerDoFunction::kScatteredBolts ? std::max(d2d::rules::eval_calc(game_data->skills, skill->calc[0], calc_env(), skill->id, pet.shot_level), 1) : 1;
         // A bolt sentry's do 17 is Charged Bolt's (FUN_005c9300): calc1 bolts all at the target, each wandering on
@@ -660,9 +695,9 @@ auto Fight::trap_fire(Pet& pet, std::size_t target, std::uint32_t now_ms) -> voi
             const float aim_x = dx, aim_y = dy;
             Missile x{ &missile_info, monster.unit.x, monster.unit.y, aim_x / dist * speed, aim_y / dist * speed, missile_facing(monster.unit.x, monster.unit.y, aim_x, aim_y), now_ms,
                        now_ms + std::uint32_t(std::max(missile_info.range, 1)) * 40, {} };
-            x.friendly = true; x.caster = actor->id; x.level = pet.shot_level;
+            x.friendly = true; x.caster = actor->id; x.level = pet.shot_level; x.pet = monster.id;
             x.skill = owner != game_data->skills.by_name.end() ? owner->second : skill->id;
-            if (bolts) { x.bolt = j; x.aim_at = std::pair{ monsters[target].unit.x, monsters[target].unit.y }; }
+            if (bolts) { x.bolt = j; x.aim_at = std::pair{ at_x, at_y }; }
             seed_made(x);
             missiles.push_back(std::move(x));
         }

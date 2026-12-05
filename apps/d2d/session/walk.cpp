@@ -17,6 +17,7 @@
 #include "render/unit_slide.hpp"
 #include "render/world_view.hpp"
 #include "scene.hpp"
+#include "session/item_reconcile.hpp"
 #include "ui.hpp"
 
 #include <ambient_dip.hpp>
@@ -25,6 +26,7 @@
 #include <cues.hpp>
 #include <d2gs/c2s.hpp>
 #include <d2s_items.hpp>
+#include <inventory.hpp>
 #include <level.hpp>
 #include <level_ids.hpp>
 #include <log.hpp>
@@ -32,6 +34,7 @@
 #include <quests.hpp>
 #include <shake.hpp>
 #include <skills.hpp>
+#include <wear.hpp>
 #include <weather.hpp>
 
 #include <algorithm>
@@ -201,6 +204,52 @@ auto ClientSession::walk(const Mouse& mouse, bool over_ui, Audio& audio, std::ui
                 world.cues.cue("item_pickup", 0, hero.player.x, hero.player.y);
             }
             net_game->picked.clear();
+            // ...or onto our cursor (asked with the inventory open; FUN_004c2650 plays no sound). The
+            // host's answer wins (rules::put_back_held). game.exe's client can't hold an item then: its
+            // cursor moves only on the host's word, but d2d moves items locally first. An item taken into
+            // the hand and put down again (0x19 then 0x18) before this answer was refused twice by the host
+            // (0x18's FUN_00560200 places only a cursor item, mode 4): the reconcile below puts it back.
+            if (auto to_hand = std::exchange(net_game->picked_to_hand, std::nullopt); to_hand) {
+                if (hero.held) {
+                    const std::uint32_t was = net_cursor ? net_cursor : net_game->host_item(*hero.held);
+                    const auto host_copy = net_game->own_items.find(was);
+                    d2d::rules::put_back_held(hero.character.items, hero.held, host_copy != net_game->own_items.end() ? &host_copy->second : nullptr);
+                }
+                to_hand->second.id = world.loot.next_id++;
+                hero.held = std::move(to_hand->second);
+                net_cursor = to_hand->first;
+            }
+            // Any local-first move the host refused: once no item traffic is in flight, each item d2d has
+            // where the host has none of its code goes to a host place of its code no item of ours holds.
+            if (net_game->items_quiet()) {
+                const bool was_held = hero.held.has_value();
+                auto& items = hero.character.items;
+                const auto in_hand = [](const d2d::d2s::Item& item) {
+                    return item.location == d2d::d2s::item_location::kEquipped
+                        && (item.slot == d2d::d2s::body_location::kRightArm || item.slot == d2d::d2s::body_location::kLeftArm);
+                };
+                std::vector<int> hands_before;
+                for (const auto& item : items)
+                    if (in_hand(item)) hands_before.push_back(item.id);
+                const auto size_of = [&](const d2d::d2s::Item& item) { return d2d::rules::item_size(scene->rules, item.code); };
+                if (const int moved = d2d::client::reconcile_items(items, hero.held, net_game->own_items, size_of); moved > 0) {
+                    d2d::log::info("net: {} item(s) back where the host has them", moved);
+                    // The requirements pass a host move ends with (FUN_0055dbc0): gear a refused move left short of
+                    // them (a strength item out) comes on again with it back.
+                    d2d::game::settle_requirements(*world.game_data, hero.character);
+                    // The hands as a move into them leaves them (FUN_0063d1d0, wield_enters): one out of a hand is
+                    // wielded no more (wield_leaves cleared it as it left), one back in one enters it, and with
+                    // none wielded then, a hand's item that may be takes it.
+                    for (auto& item : items)
+                        if (!in_hand(item)) item.wielded = false;
+                    for (auto& item : items)
+                        if (in_hand(item) && !std::ranges::contains(hands_before, item.id)) d2d::rules::wield_enters(scene->rules, items, item);
+                    if (std::ranges::none_of(items, &d2d::d2s::Item::wielded))
+                        for (auto& item : items)
+                            if (in_hand(item)) d2d::rules::wield_enters(scene->rules, items, item);
+                }
+                if (was_held && !hero.held) net_cursor = 0;            // the hand's item went back: none on the host's cursor
+            }
             // A trade's end: the host sends our items again (a cancel, all
             // of them, new ids; live 2026-10-05): one item a spot, the last.
             if (net_game->trade_settling()) {
@@ -366,7 +415,7 @@ auto ClientSession::walk(const Mouse& mouse, bool over_ui, Audio& audio, std::ui
                 } else if (std::hypot(net_game->host_x - float(found->second.x), net_game->host_y - float(found->second.y)) < 4.f
                            || (!hero.player.walking && std::hypot((hero.player.x + float(level->world_x)) * 5.f - float(found->second.x),
                                                                    (hero.player.y + float(level->world_y)) * 5.f - float(found->second.y)) < 4.f)) {
-                    net_game->pick_up(found->first);
+                    net_game->pick_up(found->first, inv_open);   // as game.exe's client: the inventory as it sends (FUN_00480930)
                     net_pick = -1;
                 }
             }
@@ -420,32 +469,36 @@ auto ClientSession::walk(const Mouse& mouse, bool over_ui, Audio& audio, std::ui
         }
         if (mouse.press_this_frame || !mouse.down) hold_interact = false;
         if (lan_client) for (const auto& command : net.receive()) send(command);   // the UI's (belt, items, points, waypoints) go to the host, in order
-        for (auto& command : input(mouse, over_ui)) {
-            if (auto* move = std::get_if<cmd::Move>(&command); move && !click_goes(*move, frame_ms)) continue;
-            if (mouse.press_this_frame && std::holds_alternative<cmd::Interact>(command)) hold_interact = true;   // set before the tick applies it
-            send(command);
-        }
-        // The screen's pad plays the screen's player (local co-op: a partner's while they have it).
-        const Send to_world = [this](const Command& command) { send(command); };
-        const bool field = !loot_chooser.open && pad_field() && !game_menu.open && !chat_typing && !gold_box;
-        const bool touch_field_walk = touch_enabled && last_device == touch::LastDevice::Touch && touch_shows_field_controls();
-        if (!touch_field_walk)
-            pad_walk(pad, focused().player, view.dead && !view.ghost, field, to_world);   // a ghost walks
-        else if (pad.walking) {
-            to_world(cmd::Move{ focused().player.x, focused().player.y, true });
-            pad.walking = false;
-        }
-        if (pad_config.skill_buttons) {
-            apply_skill_pad(pad, focused().player, view.dead, !loot_chooser.open && pad_field(), focused().character.name, int(focused().character.header.right_skill),
-                            focused().character.header.expansion(), skill_actions, to_world);
-            if (const int panel = std::exchange(pad.wants_panel, -1); panel >= 0) {
-                skill_strip = panel;
-                pad::Actions open;
-                open.confirm = true;
-                drive_strip(open);
+        // An act's load runs no game frame (FUN_0044efa0 skips FUN_00481600 till 0x04): no input from the mouse,
+        // pad or touch the frame after the change, whichever order the event and this stage came in.
+        if (!act_load.take_input()) {
+            for (auto& command : input(mouse, over_ui)) {
+                if (auto* move = std::get_if<cmd::Move>(&command); move && !click_goes(*move, frame_ms)) continue;
+                if (mouse.press_this_frame && std::holds_alternative<cmd::Interact>(command)) hold_interact = true;   // set before the tick applies it
+                send(command);
             }
-        } else pad_act(pad, focused().player, view.dead, !loot_chooser.open && pad_field(), skillbar.left, skillbar.right, to_world, skillbar.left_item, skillbar.right_item);
-        drive_touch();
+            // The screen's pad plays the screen's player (local co-op: a partner's while they have it).
+            const Send to_world = [this](const Command& command) { send(command); };
+            const bool field = !loot_chooser.open && pad_field() && !game_menu.open && !chat_typing && !gold_box;
+            const bool touch_field_walk = touch_enabled && last_device == touch::LastDevice::Touch && touch_shows_field_controls();
+            if (!touch_field_walk)
+                pad_walk(pad, focused().player, view.dead && !view.ghost, field, to_world);   // a ghost walks
+            else if (pad.walking) {
+                to_world(cmd::Move{ focused().player.x, focused().player.y, true });
+                pad.walking = false;
+            }
+            if (pad_config.skill_buttons) {
+                apply_skill_pad(pad, focused().player, view.dead, !loot_chooser.open && pad_field(), focused().character.name, int(focused().character.header.right_skill),
+                                focused().character.header.expansion(), skill_actions, to_world);
+                if (const int panel = std::exchange(pad.wants_panel, -1); panel >= 0) {
+                    skill_strip = panel;
+                    pad::Actions open;
+                    open.confirm = true;
+                    drive_strip(open);
+                }
+            } else pad_act(pad, focused().player, view.dead, !loot_chooser.open && pad_field(), skillbar.left, skillbar.right, to_world, skillbar.left_item, skillbar.right_item);
+            drive_touch();
+        }
         // Fixed ticks of kTickMs; after a stall, a few to catch up, then the
         // clock skips ahead (game.exe catches up one frame at most).
         if (world_ms == 0 || frame_ms - world_ms > 1000) world_ms = frame_ms - std::min<std::uint32_t>(frame_ms - last_ms, kTickMs);
@@ -528,11 +581,14 @@ auto ClientSession::handle(const Event& event, Audio& audio, std::uint32_t frame
                 if (auto line = party_text(sub, message->name); !line.empty()) add_chat(line, colour);
                 break;
             }
+            case ev::Message::hostile_cooldown: add_chat(text(0x2a38), 0); break;                                          // 0x5a event 0x10 (FUN_00566d90 colour 0, FUN_0049eb10)
             }
             return;
         }
         if (const auto* level_changed = std::get_if<ev::LevelChanged>(&event)) {
             net_interact_pending = -1;                    // its index was the old level's
+            // Another act: the server's 0x05 and 0x03 (FUN_0053acc0), the loading screen till 0x04.
+            if (d2d::rules::level_ids::act_of(level_changed->from->id) != d2d::rules::level_ids::act_of(level->id)) act_load.changed();
             if (level_changed->from->layer != level->layer) {
                 // A layer change saves the old layer's map and loads the
                 // new one's (FUN_00458d40).

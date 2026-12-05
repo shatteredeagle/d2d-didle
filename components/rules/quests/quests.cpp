@@ -5,6 +5,7 @@
 #include "level_ids.hpp"
 #include "monster_ids.hpp"
 #include "quest_clock.hpp"
+#include "rules.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,25 @@
 #include <vector>
 
 namespace d2d::rules {
+
+// FUN_00596a90 (the talk hook +0xa0 FUN_00596c40 puts on quest records 7
+// and 25): with the Den's game bit 13 clear, its record open and none of
+// the player's quest 1 bits 0, 13, 1, block Range(2) (FUN_0045c390 on the
+// player's seed +0x20, 0x596b23); otherwise block Step % 3 + 2, inline on
+// the same seed (0x596b48). tools/emu/flavie_talk.py.
+int flavie_block(bool warn, Rng& player_seed) { return warn ? player_seed(2) : 2 + int(player_seed.next() % 3); }
+
+// The save loader (FUN_00532be0, after "Woo!" version 6) copies each
+// difficulty's 96 bytes with FUN_0065c4d0(dst, src, 0x60, 1): for bit k =
+// 14, 30, .. while k < 0x2ae (quest words 0..41) it clears bits k - 1 and k
+// (13, 14) and sets k + 1 (15) when bit k - 13 (1) is set. tools/emu/quest_load.py.
+void quest_bits_loaded(QuestBits& quest_bits) {
+    for (int word = 0; 14 + 16 * word < 0x2ae; ++word) {
+        quest::set(quest_bits, word, 13, false);
+        quest::set(quest_bits, word, 14, false);
+        if (quest::bit(quest_bits, word, 1)) quest::set(quest_bits, word, 15);
+    }
+}
 namespace quest {
 
 bool bit(const QuestBits& quest_bits, int quest, int bit) {
@@ -191,6 +211,27 @@ bool quest_log_goes_to(const QuestBits& quest_bits, int quest) {
     return !shut || quest::bit(quest_bits, quest, 13) || quest::bit(quest_bits, quest, 14);
 }
 
+// Of the first player's +0xd4 joins (FUN_00546270, quests.md "Joins") two send a log (FUN_00544300 flag 1, so
+// FUN_005537d0 runs the record's per-player callback): a2q3's FUN_0059a5d0 with quest 11 bit 2 and neither bit 0
+// nor 1 calls FUN_0059a570, whose FUN_0059a350 sends log 1 (0x59a364) before the join sets the record's own log
+// (2 with bit 3 or 4); a5q4's FUN_0058b990 with its record open (+9) and quest 38 bit 1 clear sends log 2 with
+// bit 3 (0x58ba3a), else log 1 with bit 2 (0x58ba86). Every other +0xd4 only writes its record's log (+0xb:
+// LAB_00590690's 0x5906dd) or none, and the +0xd8s that send (a3q1's 0x5b7c05, a3q4's 0x5baa5a) go to every
+// player as the World's own sends.
+auto join_log_sends(const QuestBits& quest_bits, bool betrayal_open) -> QuestLogStates {
+    QuestLogStates sent{};
+    constexpr int kTaintedSun = TaintedSunQuest::kQuest, kBetrayal = 0x26;   // BetrayalQuest::kQuest (quests_act5.hpp)
+    if (!quest::bit(quest_bits, kTaintedSun, 0) && !quest::bit(quest_bits, kTaintedSun, 1) && quest::bit(quest_bits, kTaintedSun, 2))
+        sent[kTaintedSun] = 1;
+    if (betrayal_open && !quest::bit(quest_bits, kBetrayal, 1)) {
+        if (quest::bit(quest_bits, kBetrayal, 3)) sent[kBetrayal] = 2;
+        else if (quest::bit(quest_bits, kBetrayal, 2)) sent[kBetrayal] = 1;
+    }
+    for (int quest = 1; quest < int(sent.size()); ++quest)
+        if (sent[std::size_t(quest)] != 0 && !quest_log_goes_to(quest_bits, quest)) sent[std::size_t(quest)] = 0;
+    return sent;
+}
+
 // The player joins: the state from their flags (LAB_00590690).
 auto DenQuest::join(const QuestBits& quest_bits) -> void {
     if (quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 15)) { active = false; return; }
@@ -202,7 +243,7 @@ auto DenQuest::join(const QuestBits& quest_bits) -> void {
 // Into the Den (FUN_00590470, level 8).
 auto DenQuest::enter_den(QuestBits& quest_bits) -> void {
     const bool bumped = state == 1 || state == 2;
-    if (bumped) state = 3;
+    if (bumped) quest::state_to(state, 3);
     if (log < 2) { log = 2; news = true; closing = false; }   // flag 1 (0x5904d3), +0xa8 cleared
     else if (!bumped) return;
     mark(quest_bits);
@@ -232,7 +273,7 @@ auto DenQuest::alert(const QuestBits& quest_bits, int npc) const -> bool {
 auto DenQuest::killed(int remaining, bool all_up) -> Kill {
     if (state >= 4) return Kill::none;                   // its callback's gone once cleared
     if (all_up && remaining == 0) {
-        state = 4;
+        quest::state_to(state, 4);
         closing = false;                                 // +0xa8 cleared
         return Kill::cleared;
     }
@@ -263,10 +304,10 @@ auto DenQuest::credit(QuestBits& quest_bits, bool listed) -> bool {
 // going to 5 runs the chain (+0xf0), then log 13 (FUN_0058fbe0).
 auto DenQuest::said(QuestBits& quest_bits, int npc, int string) -> bool {
     if (npc != kAkara) return false;
-    if (string == 64) { told = true; state = 2; mark(quest_bits); return false; }   // data +0x86
+    if (string == 64) { told = true; quest::state_to(state, 2); mark(quest_bits); return false; }   // data +0x86
     if (string != 76 || !quest::bit(quest_bits, kQuest, 1)) return false;
     if (quest::bit(quest_bits, kQuest, 13)) {
-        if (state != 5) { state = 5; log = 0xd; }
+        if (state != 5) { quest::state_to(state, 5); log = 0xd; }
         closing = false;                                 // +0xa8 cleared
     }
     quest::set(quest_bits, kQuest, 0);
@@ -290,7 +331,7 @@ auto DenQuest::talk_closed(int npc) -> void {
 // log 1 unless it is (flag 1, 0x590595; +0xa8 cleared).
 auto DenQuest::left_town(QuestBits& quest_bits) -> void {
     if (state != 2 || quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 1)) return;
-    state = 3;
+    quest::state_to(state, 3);
     mark(quest_bits);
     if (log == 1) return;
     log = 1; news = true;
@@ -309,7 +350,7 @@ auto BurialQuest::join(const QuestBits& quest_bits) -> void {
 // The chain reaches it (FUN_005910f0): the Den's done or closed. True:
 // it passes on to quest 4's (+0x10).
 auto BurialQuest::chain() -> bool {
-    if (state == 0 && open) state = 1;
+    if (state == 0 && open) quest::state_to(state, 1);
     return state == 5 || !open;
 }
 
@@ -335,9 +376,9 @@ auto BurialQuest::alert(const QuestBits& quest_bits, int npc) const -> bool {
 // to 5 runs the chain (+0xf0).
 auto BurialQuest::said(QuestBits& quest_bits, int npc, int string, int player) -> bool {
     if (npc != kKashya) return false;
-    if (string == 81) { pending = true; state = 2; mark(quest_bits); return false; }
+    if (string == 81) { pending = true; quest::state_to(state, 2); mark(quest_bits); return false; }
     if (string != 92 || !quest::bit(quest_bits, kQuest, 1)) return false;
-    if (quest::bit(quest_bits, kQuest, 13) && state != 5) { log = 0xd; state = 5; }
+    if (quest::bit(quest_bits, kQuest, 13) && state != 5) { log = 0xd; quest::state_to(state, 5); }
     quest::set(quest_bits, kQuest, 0);
     quest::set(quest_bits, kQuest, 1, false);
     rewarded.add(player);
@@ -355,13 +396,13 @@ auto BurialQuest::talk_closed(QuestBits& quest_bits, int npc) -> void {
 auto BurialQuest::enter(QuestBits& quest_bits, int from, int dest, int player) -> void {
     if (dest == kBurial && open) {
         const bool bumped = state < 3;
-        if (bumped) state = 3;
+        if (bumped) quest::state_to(state, 3);
         if (log <= 1) { log = 2; news = true; mark(quest_bits); return; }   // flag 1 (0x590ff4)
         if (bumped) { mark(quest_bits); return; }
     }
     if (from != 1) return;
     rewarded.remove(player);                         // FUN_00545310
-    if (state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1)) { state = 3; mark(quest_bits); }
+    if (state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1)) { quest::state_to(state, 3); mark(quest_bits); }
 }
 
 // Blood Raven died (FUN_00590ec0). True: the player's kill for it
@@ -369,7 +410,7 @@ auto BurialQuest::enter(QuestBits& quest_bits, int from, int dest, int player) -
 // (event 0x22). `near`: the player's room is the killer's or next to it.
 auto BurialQuest::killed(QuestBits& quest_bits, bool nearby) -> bool {
     if (!open) return false;
-    state = 4;
+    quest::state_to(state, 4);
     const bool first = !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1);
     if (first && nearby) { quest::set(quest_bits, kQuest, 13); quest::set(quest_bits, kQuest, 1); }
     else if (first) quest::set(quest_bits, kQuest, 14);             // LAB_00590dd0
@@ -389,7 +430,7 @@ auto AndyQuest::join(const QuestBits& quest_bits) -> void {
 // A quest-clock step (QuestClock). 1: the kill's town portal is due at
 // the player, if they're in Andariel's lair (her timer's 10, FUN_00596490).
 auto AndyQuest::tick() -> int {
-    if (start_in > 0 && --start_in == 0 && state == 0) state = 1;
+    if (start_in > 0 && --start_in == 0 && state == 0) quest::state_to(state, 1);
     if (after_kill == 0) { after_kill_steps = 0; return 0; }
     if (++after_kill_steps < quest_timer_steps(1)) return 0;
     after_kill_steps = 0;
@@ -428,12 +469,12 @@ auto AndyQuest::alert(const QuestBits& quest_bits, int npc, int player) const ->
 // The player heard `string` from `npc` (FUN_00595c60). True: Warriv's
 // reward — done (bit 0), and the quest's complete message.
 auto AndyQuest::said(QuestBits& quest_bits, int npc, int string, int player) -> bool {
-    if (npc == kCain && string == 166) { state = 2; cain_pending = true; mark(quest_bits); }
+    if (npc == kCain && string == 166) { quest::state_to(state, 2); cain_pending = true; mark(quest_bits); }
     if (npc == kCain && string == 184) cain.remove(player);
     if (npc == kAkara && string == 179) akara.remove(player);
     if (npc == kKashya && string == 181) kashya.remove(player);
     if (npc != kWarriv || string != 183 || !quest::bit(quest_bits, kQuest, 1)) return false;
-    if (quest::bit(quest_bits, kQuest, 13)) { log = 0xd; state = 5; }
+    if (quest::bit(quest_bits, kQuest, 13)) { log = 0xd; quest::state_to(state, 5); }
     quest::set(quest_bits, kQuest, 1, false);
     quest::set(quest_bits, kQuest, 0);
     rewarded.add(player);
@@ -450,11 +491,11 @@ auto AndyQuest::talk_closed(int npc) -> void {
 // Catacombs level (0x22..0x24) with log 0: log 1 (0x596087, flag 0).
 auto AndyQuest::enter(QuestBits& quest_bits, int from, int dest) -> void {
     if (dest < 34 || dest > 37) {
-        if (state == 4 && dest == level_ids::kLutGholein) state = 5;
-        else if (from == 1 && state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1)) { state = 3; mark(quest_bits); }
+        if (state == 4 && dest == level_ids::kLutGholein) quest::state_to(state, 5);
+        else if (from == 1 && state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1)) { quest::state_to(state, 3); mark(quest_bits); }
         return;
     }
-    if (state <= 2) state = 3;
+    if (state <= 2) quest::state_to(state, 3);
     if (dest == level_ids::kCatacombsLevel4) { if (log < 2) { log = 2; news = true; } }
     else if (log == 0) log = 1;
     mark(quest_bits);
@@ -468,7 +509,7 @@ auto AndyQuest::killed(QuestBits& quest_bits) -> bool {
     const bool first = !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1);
     if (first) { quest::set(quest_bits, kQuest, 13); quest::set(quest_bits, kQuest, 1); }
     after_kill = 1;
-    state = 4;
+    quest::state_to(state, 4);
     return first;
 }
 
@@ -532,10 +573,10 @@ auto RadamentQuest::alert(const QuestBits& quest_bits, int npc) const -> bool {
 // the reward due: done (the book was the reward).
 auto RadamentQuest::said(QuestBits& quest_bits, QuestBits& game_bits, int npc, int string, int player) -> void {
     if (npc != kAtma) return;
-    if (string == kInit) { pending = true; state = 2; mark(quest_bits); return; }
+    if (string == kInit) { pending = true; quest::state_to(state, 2); mark(quest_bits); return; }
     if (string != kSuccess || !quest::bit(quest_bits, kQuest, 1)) return;
     if (quest::bit(quest_bits, kQuest, 13)) {
-        if (state != 5) { log = 0xd; pending = false; state = 5; news = true; }   // flag 1 (0x598b42)
+        if (state != 5) { log = 0xd; pending = false; quest::state_to(state, 5); news = true; }   // flag 1 (0x598b42)
         if (!open) quest::set(game_bits, kQuest, 13);
     }
     quest::set(quest_bits, kQuest, 0);
@@ -554,12 +595,30 @@ auto RadamentQuest::talk_closed(QuestBits& quest_bits, int npc) -> void {
 auto RadamentQuest::enter(QuestBits& quest_bits, int from, int player) -> void {
     if (from != level_ids::kLutGholein) return;
     rewarded.remove(player);                         // FUN_00545310
-    if (state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1)) { state = 3; mark(quest_bits); }
+    if (state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1)) { quest::state_to(state, 3); mark(quest_bits); }
+}
+
+// Radament's GreaterMummy think (FUN_005f2b10 at 0x5f2c47 -> FUN_00599420):
+// in Sewers Level 3 (0x31), while open and state < 3 or log < 2, clears the
+// pending talk-closed callback (+0xa8 = 0), raises state to 3, sets log 2
+// (news flag 1 the first time via data+9, then 0), and requests 0x5989e0
+// (`mark`) whenever log moved to 2 or state moved to 3.
+auto RadamentQuest::engaged(int level_id) -> bool {
+    if (!open || (state >= 3 && log >= 2) || level_id != kLair) return false;
+    pending = false;
+    bool changed = false;
+    if (state < 3) { quest::state_to(state, 3); changed = true; }
+    if (log < 2) {
+        log = 2;
+        if (!notified) { notified = true; news = true; }
+        return true;
+    }
+    return changed;
 }
 
 auto RadamentQuest::killed(QuestBits& quest_bits, QuestBits& game_bits, bool nearby, bool has_book) -> Kill {
     if (!open) return {};
-    state = 4;
+    quest::state_to(state, 4);
     quest::set(game_bits, kQuest, 13);
     pending = false;                          // +0xa8 = 0
     const bool first = !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1);
@@ -675,7 +734,7 @@ auto ArcaneQuest::guard_halts(bool talk_open, const QuestBits& quest_bits, bool 
 // The Horadric Staff made (FUN_0059b660): open, log 0 -> 1 (flag 1, 0x59b6b0).
 auto ArcaneQuest::staff_made(QuestBits& quest_bits) -> void {
     if (!open) { let_in(quest_bits); return; }
-    if (state == 0) state = 1;
+    if (state == 0) quest::state_to(state, 1);
     if (log == 0) { log = 1; news = true; }
 }
 
@@ -730,8 +789,8 @@ auto ArcaneQuest::said(QuestBits& quest_bits, QuestBits& game_bits, int npc, int
         }
         return false;
     }
-    if (npc == kDrognan && string == kToJerhyn) { state = 2; pending = true; let_in(quest_bits); }
-    if (npc == kJerhyn && string == kToPalace) { state = 3; log = 3; news = true; mark(quest_bits); }
+    if (npc == kDrognan && string == kToJerhyn) { quest::state_to(state, 2); pending = true; let_in(quest_bits); }
+    if (npc == kJerhyn && string == kToPalace) { quest::state_to(state, 3); log = 3; news = true; mark(quest_bits); }
     return false;
 }
 
@@ -746,7 +805,7 @@ auto ArcaneQuest::talk_closed(QuestBits& quest_bits, int npc) -> void {
 auto ArcaneQuest::enter(QuestBits& quest_bits, int from, int dest, int player) -> void {
     if (dest == kSanctuary) {
         const bool before = state <= 3;
-        if (before) state = 4;
+        if (before) quest::state_to(state, 4);
         if (log < 4) { log = 4; news = true; }
         else if (!before) return;
         mark(quest_bits);
@@ -755,7 +814,7 @@ auto ArcaneQuest::enter(QuestBits& quest_bits, int from, int dest, int player) -
     if (dest == kHarem) { quest::set(quest_bits, kQuest, 8); quest::set(quest_bits, kQuest, 7); }
     if (from == level_ids::kLutGholein) {
         rewarded.remove(player);                     // FUN_00545310
-        if (!quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1) && state == 3) { state = 4; mark(quest_bits); }
+        if (!quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1) && state == 3) { quest::state_to(state, 4); mark(quest_bits); }
     }
 }
 
@@ -765,7 +824,7 @@ auto ArcaneQuest::enter(QuestBits& quest_bits, int from, int dest, int player) -
 auto ArcaneQuest::journal(int room) -> bool {
     journal_room = room;
     if (!open || state == 5) return false;
-    state = 5;
+    quest::state_to(state, 5);
     return true;
 }
 
@@ -786,7 +845,7 @@ auto ArcaneQuest::journal_credit(QuestBits& quest_bits, bool in_sanctuary) -> vo
 auto SummonerQuest::engaged(QuestBits& quest_bits) -> void {
     if (!open) return;
     started = true;
-    if (state == 0) state = 1;
+    if (state == 0) quest::state_to(state, 1);
     if (log < 2) { log = 2; news = true; mark(quest_bits); }
 }
 
@@ -795,7 +854,7 @@ auto SummonerQuest::engaged(QuestBits& quest_bits) -> void {
 // (LAB_0059c0f0).
 auto SummonerQuest::killed(QuestBits& quest_bits, bool nearby) -> bool {
     if (!open) return false;
-    state = 2;
+    quest::state_to(state, 2);
     if (log_in == 0) log_in = quest_timer_steps(3);
     const bool first = !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1);
     if (first && nearby) { quest::set(quest_bits, kQuest, 13); quest::set(quest_bits, kQuest, 1); return true; }
@@ -832,7 +891,7 @@ auto SummonerQuest::talk(const QuestBits& quest_bits, int npc, int player) const
 // The town's thanks heard (FUN_0059bd70): with bit 1 and 13, log 0xd (flag 1, 0x59be04).
 auto SummonerQuest::said(QuestBits& quest_bits, QuestBits& game_bits, int string, int player) -> void {
     if (string < kThanksFirst || string > kThanksLast || !quest::bit(quest_bits, kQuest, 1)) return;
-    if (quest::bit(quest_bits, kQuest, 13)) { log = 0xd; news = true; quest::set(game_bits, kQuest, 13); state = 3; }
+    if (quest::bit(quest_bits, kQuest, 13)) { log = 0xd; news = true; quest::set(game_bits, kQuest, 13); quest::state_to(state, 3); }
     rewarded.add(player);
     quest::set(quest_bits, kQuest, 0);
     quest::set(quest_bits, kQuest, 1, false);
@@ -866,19 +925,19 @@ auto SevenTombsQuest::enter(QuestBits& quest_bits, int from, int dest, int playe
     if (!duriel_dead && true_tomb) {
         if (dest == true_tomb) {
             if (state == 2) return;
-            state = 2;
+            quest::state_to(state, 2);
             if (log <= 1) log = 2;
             mark(quest_bits);
             return;
         }
         if (dest == kCanyon) {
-            if (state == 0) { state = 2; mark(quest_bits); }
+            if (state == 0) { quest::state_to(state, 2); mark(quest_bits); }
             if (log == 0) { log = 1; news = true; }
             return;
         }
     }
     if (dest != kLair || state > 1) return;
-    state = 2;
+    quest::state_to(state, 2);
     if (log <= 1) log = 2;
     mark(quest_bits);
 }
@@ -923,8 +982,9 @@ auto SevenTombsQuest::said(QuestBits& quest_bits, QuestBits& game_bits, int npc,
     if (npc == kTyrael) {
         if (!open || string != kTyraelLine || tyrael_portal) return out;
         out.town_portal = true;
-        state = 4;
-        if (!quest::bit(quest_bits, kQuest, 13) && !quest::bit(quest_bits, kQuest, 3) && !quest::bit(quest_bits, kQuest, 4) && in_lair) {   // FUN_0059c860
+        quest::state_to(state, 4);
+        // FUN_0059c860, in the Lair (0x49) -> FUN_0059c810: bits 13 and 3, Act 3 opened (FUN_00538680 EDX 2).
+        if (!quest::bit(quest_bits, kQuest, 13) && !quest::bit(quest_bits, kQuest, 3) && !quest::bit(quest_bits, kQuest, 4) && in_lair) {
             quest::set(quest_bits, kQuest, 13);
             quest::set(quest_bits, kQuest, 3);
             out.act3 = true;
@@ -934,10 +994,10 @@ auto SevenTombsQuest::said(QuestBits& quest_bits, QuestBits& game_bits, int npc,
         tyrael_pending = true;
         return out;
     }
-    if (npc == kJerhyn && string == kStart) { state = 2; jerhyn_pending = true; return out; }
+    if (npc == kJerhyn && string == kStart) { quest::state_to(state, 2); jerhyn_pending = true; return out; }
     if (npc == kJerhyn && string == kReward) {
         if (!quest::bit(quest_bits, kQuest, 3)) return out;
-        if (quest::bit(quest_bits, kQuest, 13)) state = 5;
+        if (quest::bit(quest_bits, kQuest, 13)) quest::state_to(state, 5);
         reward_pending = true;
         quest::set(quest_bits, kQuest, 4);
         quest::set(quest_bits, kQuest, 3, false);
@@ -946,7 +1006,7 @@ auto SevenTombsQuest::said(QuestBits& quest_bits, QuestBits& game_bits, int npc,
     if (npc == kMeshif && string == kMeshifLine) {
         if (!quest::bit(quest_bits, kQuest, 4)) return out;
         out.take_staff = quest::bit(quest_bits, 10, 0);
-        if (quest::bit(quest_bits, kQuest, 13)) { quest::set(game_bits, kQuest, 13); state = 5; log = 0xd; news = true; }   // flag 1 (0x59cdfc)
+        if (quest::bit(quest_bits, kQuest, 13)) { quest::set(game_bits, kQuest, 13); quest::state_to(state, 5); log = 0xd; news = true; }   // flag 1 (0x59cdfc)
         quest::set(quest_bits, kQuest, 0);
         quest::set(quest_bits, kQuest, 4, false);
         rewarded.add(player);
@@ -972,7 +1032,7 @@ auto SevenTombsQuest::talk_closed(QuestBits& quest_bits, int npc) -> void {
 // Duriel died (FUN_0059d050). `by_him`: the player at his death without
 // bit 0 / 3 / 4 / 5 gets bit 5 (FUN_0059cfb0: in the Lair).
 auto SevenTombsQuest::duriel_died(QuestBits& quest_bits, bool by_him) -> void {
-    if (open) { state = 3; if (log_in == 0) log_in = quest_timer_steps(8); }
+    if (open) { quest::state_to(state, 3); if (log_in == 0) log_in = quest_timer_steps(8); }
     if (by_him && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 3) && !quest::bit(quest_bits, kQuest, 4)) quest::set(quest_bits, kQuest, 5);
     duriel_dead = true;
     tyrael_talks = true;
@@ -1018,13 +1078,13 @@ auto TaintedSunQuest::join(const QuestBits& quest_bits, QuestBits& game_bits) ->
 }
 
 // The player went from level `from` to `dest` (FUN_0059ee00). True:
-// the desert's far end starts the darkness's timer, rand(17) ticks on
-// the quest seed (FUN_0059edc0), which the caller rolls into dark_in.
+// the desert's far end starts the darkness's timer, kDarkLow..kDarkHigh - 1
+// ticks on the quest seed (FUN_0059edc0), which the caller rolls into dark_in.
 auto TaintedSunQuest::enter(int from, int dest, int player) -> bool {
     const bool starts = (dest == kLostCity || dest == kValley) && state == 0 && open && dark_in < 0 && !dark;
     if (from == level_ids::kLutGholein) {
         rewarded.remove(player);                     // FUN_00545310
-        if (state == 2) state = 3;
+        if (state == 2) quest::state_to(state, 3);
     }
     return starts;
 }
@@ -1072,11 +1132,11 @@ auto TaintedSunQuest::said(QuestBits& quest_bits, QuestBits& game_bits, int npc,
     if (string == kTold) {
         if (!open || npc != kDrognan) return;
         if (log == 1) log = 2;
-        if (state == 1) { state = 2; mark(quest_bits); }
+        if (state == 1) { quest::state_to(state, 2); mark(quest_bits); }
         return;
     }
     if (string < kThanksFirst || string > kThanksLast) return;
-    if (state != 5 && open && quest::bit(quest_bits, kQuest, 13)) { log = 0xd; state = 5; }
+    if (state != 5 && open && quest::bit(quest_bits, kQuest, 13)) { log = 0xd; quest::state_to(state, 5); }
     if (!quest::bit(quest_bits, kQuest, 1)) return;
     quest::set(quest_bits, kQuest, 0);
     quest::set(quest_bits, kQuest, 1, false);
@@ -1093,7 +1153,7 @@ auto TaintedSunQuest::use_altar(QuestBits& quest_bits, QuestBits& game_bits, boo
     out.amulets = wants_amulet(quest_bits, has_amulet, has_staff) ? 1 : 0;
     if (!open) return out;
     dark = false;
-    state = 4;
+    quest::state_to(state, 4);
     out.took_part = credit(quest_bits);       // LAB_0059a730: voice 0x34
     quest::set(game_bits, kQuest, 13);
     log_in = quest_timer_steps(10);
@@ -1103,7 +1163,7 @@ auto TaintedSunQuest::use_altar(QuestBits& quest_bits, QuestBits& game_bits, boo
 // The chain reached it (+0xf0, FUN_00593d70, from quest 2's): state
 // 0 → 1. True: it passes on to quest 3's (+0x10).
 auto CainQuest::open() -> bool {
-    if (state == 0 && active) { state = 1; return false; }
+    if (state == 0 && active) { quest::state_to(state, 1); return false; }
     return state == 6 || !active;
 }
 
@@ -1155,10 +1215,10 @@ auto CainQuest::said(QuestBits& quest_bits, int npc, int string, bool bks, int p
         return Said::none;
     }
     if (npc != kAkara) return Said::none;
-    if (string == 97) { akara_log = true; state = 2; return Said::none; }
+    if (string == 97) { akara_log = true; quest::state_to(state, 2); return Said::none; }
     if (string == 112 && bks) {
         decipher_log = deciphered = true;
-        state = 5; log = 3;
+        quest::state_to(state, 5); log = 3;
         return Said::decipher;
     }
     if (string != 118 || !quest::bit(quest_bits, kQuest, 1)) return Said::none;
@@ -1166,7 +1226,7 @@ auto CainQuest::said(QuestBits& quest_bits, int npc, int string, bool bks, int p
     quest::set(quest_bits, kQuest, 1, false);
     rewarded.add(player);
     if (quest::bit(quest_bits, kQuest, 13)) {
-        log = 0xd; state = 6;
+        log = 0xd; quest::state_to(state, 6);
         rescued_flag = true;
     }
     if (closed_join) rescued_flag = true;
@@ -1183,11 +1243,11 @@ auto CainQuest::talk_closed(QuestBits& quest_bits, int npc) -> void {
 // The player went from level `from` to `dest` (FUN_00596de0). True:
 // camp Cain's due in the camp (FUN_00592960).
 auto CainQuest::enter(QuestBits& quest_bits, int from, int dest, int player) -> bool {
-    if (dest == kTristram && !camp_cain && !resolved && state > 5) { state = 5; log = 4; mark(quest_bits); }
+    if (dest == kTristram && !camp_cain && !resolved && state > 5) { quest::state_to(state, 5); log = 4; mark(quest_bits); }
     const bool fresh = !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 1);
     if (from == level_ids::kRogueEncampment) {
         rewarded.remove(player); missed.remove(player);
-        if (fresh && state == 2) state = 3;          // the player's bit waits for item_event (0x596eef)
+        if (fresh && state == 2) quest::state_to(state, 3);          // the player's bit waits for item_event (0x596eef)
     }
     if (dest == level_ids::kRogueEncampment) return camp_spawn();
     if (dest == level_ids::kLutGholein && fresh && !resolved && state < 6) { rogues(quest_bits, player); tree_used = true; }
@@ -1198,7 +1258,7 @@ auto CainQuest::enter(QuestBits& quest_bits, int from, int dest, int player) -> 
 // (bks) drops at the tree.
 auto CainQuest::tree(const QuestBits& quest_bits, bool has_scroll) -> bool {
     if (!active || state >= 6 || tree_used || quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 1) || has_scroll) return false;
-    state = 4; log = 2; news = true;                     // flag 1 (0x593c3d)
+    quest::state_to(state, 4); log = 2; news = true;                     // flag 1 (0x593c3d)
     tree_used = true;
     return true;
 }
@@ -1303,7 +1363,7 @@ auto TowerQuest::join(const QuestBits& quest_bits) -> void {
 // The Moldy Tome read (OperateFn 6, FUN_00594e70), then its message
 // 127 heard.
 auto TowerQuest::read_tome(QuestBits& quest_bits, int player) -> void {
-    if (state < 2) { state = 2; if (log == 0) tome_early = true; }
+    if (state < 2) { quest::state_to(state, 2); if (log == 0) tome_early = true; }
     said(quest_bits, -1, kTome, player);
 }
 
@@ -1331,7 +1391,7 @@ auto TowerQuest::alert(const QuestBits&, int npc, int player) const -> bool {
 // state moved, every player's bits to mark ("mark all").
 auto TowerQuest::enter(const QuestBits& quest_bits, int from, int dest, int player) -> bool {
     if (dest == kTower) {
-        if (state == 0) { state = 2; log = 3; }                  // FUN_00595010: each sets the log with flag 1
+        if (state == 0) { quest::state_to(state, 2); log = 3; }                  // FUN_00595010: each sets the log with flag 1
         else if (state <= 3 && log == 1) log = 4;
         else return false;
         news = true;
@@ -1339,12 +1399,12 @@ auto TowerQuest::enter(const QuestBits& quest_bits, int from, int dest, int play
     }
     if (dest == kCellar) {
         if (state > 3 || log == 2) return false;
-        state = 3; log = 2;
+        quest::state_to(state, 3); log = 2;
         news = true;
         return true;
     }
     if (from == 1) {                               // out of town
-        if (state == 2) { if (!quest::bit(quest_bits, kQuest, 0)) state = 3; }
+        if (state == 2) { if (!quest::bit(quest_bits, kQuest, 0)) quest::state_to(state, 3); }
         else if (state == 5) told.remove(player);        // FUN_00594740 (then rec+0xa = 0 once both lists are empty)
     }
     return false;
@@ -1358,7 +1418,7 @@ auto TowerQuest::enter(const QuestBits& quest_bits, int from, int dest, int play
 auto TowerQuest::killed(QuestBits& quest_bits, bool in_cellar, int player) -> bool {
     if (!dead) {
         dead = true;
-        state = 5;
+        quest::state_to(state, 5);
         first_talk = true;
         log_in = quest_timer_steps(7);
     }
@@ -1380,7 +1440,7 @@ auto ToolsQuest::join_more(bool holding) -> void {
 // The chain reached it (+0xf0, FUN_00591e40): open (Charsi's "!").
 // True: it passes on to the next (+0x10 = 6).
 auto ToolsQuest::open() -> bool {
-    if (state == 0 && active) { state = 1; return false; }
+    if (state == 0 && active) { quest::state_to(state, 1); return false; }
     return state == 5 || !active;
 }
 
@@ -1411,11 +1471,11 @@ auto ToolsQuest::alert(const QuestBits& quest_bits, int npc, bool holding, int c
 // game, quest 6's (+0x10) runs directly.
 auto ToolsQuest::said(QuestBits& quest_bits, int npc, int string, bool holding) -> bool {
     if (npc != kCharsi) return false;
-    if (string == 146) { state = 2; given = true; return false; }
+    if (string == 146) { quest::state_to(state, 2); given = true; return false; }
     if (string != 163 || quest::bit(quest_bits, kQuest, 0) || !holding) return false;
     quest::set(quest_bits, kQuest, 13);
     quest::set(quest_bits, kQuest, 1);
-    if (active && state == 4) { state = 5; returned = true; game_returned = true; }
+    if (active && state == 4) { quest::state_to(state, 5); returned = true; game_returned = true; }
     return true;
 }
 
@@ -1440,7 +1500,7 @@ auto ToolsQuest::enter(QuestBits& quest_bits, int from) -> void {
     if (!active || from != 1 || state != 2 || quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 1)) return;
     if (log != 1) news = true;                            // flag 1 (0x591891), only for a change
     log = 1;
-    state = 3;
+    quest::state_to(state, 3);
     mark(quest_bits);
 }
 
@@ -1449,7 +1509,7 @@ auto ToolsQuest::operate(QuestBits& quest_bits, int clvl) -> Stand {
     if (dropped || quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 1)) return Stand::none;
     if (clvl < kClvl) return Stand::refuse;
     dropped = true;
-    if (state != 4) { state = 4; mark(quest_bits); }
+    if (state != 4) { quest::state_to(state, 4); mark(quest_bits); }
     log = 1;
     return Stand::drop;
 }

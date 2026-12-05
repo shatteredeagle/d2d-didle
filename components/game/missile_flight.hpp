@@ -152,8 +152,20 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
             }
         }
     };
+    // The client's do 60 (FUN_004d8400, Hurricane's debris): on an even frame of its age (FUN_0064a3b0) re-aimed a
+    // quarter turn on round its centre (data +0x28 / +0x2c: target_x / target_y), at its subtile plus (y - centre y,
+    // centre x - x) (FUN_00648ad0, FUN_00649970), then do 1's step (FUN_004d30c0): it goes round. d2d turns its
+    // drawn facing with it, as the guided turn above does (not traced in FUN_00649970).
+    const auto circle = [&](Missile& missile) {
+        if (!missile.visual_only || !missile.info || missile.info->clt_do != 60 || int(now_ms - missile.born) / 40 % 2 != 0) return;
+        const int at_x = int(std::floor(missile.x * 5)), at_y = int(std::floor(missile.y * 5));
+        const int centre_x = int(std::floor(missile.target_x * 5)), centre_y = int(std::floor(missile.target_y * 5));
+        missile.retarget = std::pair{ (float(at_x + at_y - centre_y) + 0.5f) / 5, (float(at_y - at_x + centre_x) + 0.5f) / 5 };
+        missile.dir = missile_facing(missile.x, missile.y, float(at_y - centre_y), float(centre_x - at_x));
+    };
     const auto spent = [&](Missile& missile) {
         missile.flight.crossed.clear();
+        circle(missile);
         guide(missile);
         const bool moving = missile.velocity_x != 0 || missile.velocity_y != 0;
         // Its flight over, no unit is asked that frame (FUN_005ae1f0 returns after
@@ -339,6 +351,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
                 missile.frame = frame;
                 Missile trail = missile;
                 trail.info = missile.sub; trail.sub = nullptr; trail.born = now_ms;
+                trail.client_seeded = false;   // a new client unit: its own seed as made
                 trail.dies = now_ms + std::uint32_t(std::max(missile.sub->range, 1)) * 40;
                 laid.push_back(std::move(trail));
             }
@@ -367,6 +380,7 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
             if (missile.sub) {
                 Missile fire = missile;
                 fire.info = missile.sub; fire.sub = nullptr; fire.velocity_x = fire.velocity_y = 0; fire.born = now_ms;
+                fire.client_seeded = false;   // a new client unit: its own seed as made
                 fire.dies = now_ms + std::uint32_t(std::max(missile.sub->range + missile.sub->lev_range * missile.level, 1)) * 40;
                 fire.struck = std::make_shared<std::vector<int>>();   // each flame its own (FUN_005ae1f0 keeps nothing across missiles)
                 laid.push_back(std::move(fire));
@@ -550,6 +564,12 @@ void missiles_update(const Level& level, std::vector<Missile>& ms_, std::span<Fo
         }
     };
     std::erase_if(ms_, [&](Missile& missile) {
+        // Each client unit takes its seed as it's made (FUN_00465fd0 via FUN_00466730): the room's stream
+        // steps once a missile, in the order they come, whether its do draws from it or not.
+        if (!missile.client_seeded) {
+            missile.client_seed = client_unit_seed(level, room_of(level, missile.x, missile.y));
+            missile.client_seeded = true;
+        }
         if (!spent(missile)) return false;
         if (now_ms >= missile.dies || missile.flight_over) hit_spawn(missile);
         if (now_ms < missile.dies || (missile.info && missile.info->always_explode)) rock_shards(missile);

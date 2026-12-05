@@ -5,6 +5,7 @@
 #include "common.hpp"
 #include "scene.hpp"
 
+#include <class_anim.hpp>
 #include <dc6.hpp>
 #include <hire_list.hpp>
 #include <palette.hpp>
@@ -30,16 +31,12 @@ namespace d2d::client {
 
 enum class Screen { Title, Credits, CharSelect, CharCreate, InGame, Video, Cinematics, OtherMultiplayer, TcpIp, Endgame };
 
-// Per-class animation state on the char-create screen. Matches D2's flow:
-// classes idle in place (nu1); on click the "just clicked" class walks
-// forward one time (fw) and then stands in the selected pose (nu3 loop);
-// clicking a different class or Cancel walks the current selected back
-// (bw once) before returning to idle.
-enum class ClassState : std::uint8_t { Idle, Selecting, Selected, Deselecting };
-
+// A class on the char-create screen: game.exe's control state (rules::ClassAnimState: idle nu1, hovered nu2,
+// forward fw, selected nu3, back bw), when it began, and the frame it shows (advance_char_states).
 struct ClassUI {
-    ClassState    state = ClassState::Idle;
+    d2d::rules::ClassAnimState state = d2d::rules::kClassIdle;
     std::uint32_t state_start_ms = 0;
+    int frame = 0;
 };
 
 // Class placement records: the kind-3 records game.exe builds the LoD
@@ -390,7 +387,7 @@ struct CharCreateUI : Character {
     std::string cancel_label;
     std::string hardcore_label;
     std::string expansion_label;   // 0x58cb "Expansion Character"
-    // Selected-class name from string.tbl (u16 → Latin-1). Empty when
+    // Selected-class name from string.tbl (u16 → UTF-8). Empty when
     // no class is picked yet.
     std::string selected_name;
 };
@@ -429,7 +426,7 @@ inline void disarm(Button& button) {
     button.clicked = false;
 }
 
-// Parse D2's UTF-16LE-with-BOM credits.txt into Latin-1 lines. The file's
+// Parse D2's UTF-16LE-with-BOM credits.txt into UTF-8 lines (tbl text_units.hpp). The file's
 // section headers use a '*' prefix. Skips empty lines but keeps '*' lines
 // as-is (renderer decides whether to style them).
 std::vector<std::string> parse_credits_utf16(std::span<const std::byte> bytes);

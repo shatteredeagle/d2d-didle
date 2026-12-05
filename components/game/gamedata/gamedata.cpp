@@ -4,8 +4,6 @@
 // of its own; load.hpp fills GameData at start.
 #include "gamedata.hpp"
 
-#include "ai.hpp"
-#include "ai/units.hpp"
 #include "cof_anim.hpp"
 #include "game.hpp"
 #include "level.hpp"
@@ -24,11 +22,13 @@
 #include <object_ids.hpp>
 #include <outdoor.hpp>
 #include <outdoor_data.hpp>
+#include <pops.hpp>
 #include <quests.hpp>
 #include <room_tiles.hpp>
 #include <rules.hpp>
 #include <shrines.hpp>
 #include <skills.hpp>
+#include <text_units.hpp>
 #include <tile_pick.hpp>
 #include <txt.hpp>
 #include <unit_size.hpp>
@@ -227,7 +227,7 @@ Npc monster_npc(const GameData& game_data, const d2d::txt::Table& monstats, cons
         std::string key(monstats.get(row, "NameStr"));        // 1.14d; "namco" on the CD
         if (key.empty()) key = std::string(monstats.get(row, "namco"));
         auto name = lookup_string(game_data, key);
-        npc.title = name ? u16_to_latin1(*name) : std::move(key);
+        npc.title = name ? u16_to_utf8(*name) : std::move(key);
         if (ms2.get(row2, "isSel") == "1") npc.name = npc.title;
     }
     if (npc.code.empty()) return npc;
@@ -407,10 +407,15 @@ void populate(const GameData& game_data, Spawning& spawning, const Level& level,
         if (state.rooms_up.empty()) state.rooms_up.assign(room_count(level), false);
         if (made_index >= state.rooms_up.size() || state.rooms_up[made_index]) return;
         state.rooms_up[made_index] = true;
+        auto& room = spawning.populated.emplace_back();
+        room.level = &level;
+        room.spawns_from = room.spawns_to = state.spawns.size();
         for (const char* root : { "objects", "monsters" })
             for (auto it = level.npcs.rbegin(); it != level.npcs.rend(); ++it)
                 if (it->room == int(made_index) && !it->quest && it->root == root) {
                     it->seed = d2d::rules::Rng{ spawning.game.next() };
+                    if (it->root == "objects") spawning.number_npc(*it);
+                    else room.npcs.push_back(std::size_t(level.npcs.rend() - it) - 1);
                     // Its init's two draws: the look (FUN_005739d0) and the life
                     // (FUN_00573cb0); what the Npc AI thinks on (town_npcs.hpp).
                     // The guard rogues' init draws (up to 11) aren't stepped: AI Idle, they never read
@@ -438,6 +443,14 @@ void populate(const GameData& game_data, Spawning& spawning, const Level& level,
     // objgroups.cpp's port, game.exe's to the subtile on every difficulty.
     room_objects(game_data, spawning, level, made_index);
     stamp_made();
+    // What it made, in the order made: the objects numbered now, the NPCs with the room's spawns.
+    auto& room = spawning.populated.emplace_back();
+    room.level = &level;
+    room.spawns_from = first;
+    room.spawns_to = spawns.size();
+    for (auto i = npcs_before; i < level.npcs.size(); ++i)
+        if (level.npcs[i].root == "objects") spawning.number_npc(level.npcs[i]);
+        else room.npcs.push_back(i);
     seed_client_units(level_rw);                                // the new ones, as they're made
     if (spawns.size() > first)
         d2d::log::info("  room ({}, {}) of {} {}: {} monsters", made.x, made.y, level.name, kSfx[difficulty], spawns.size() - first);
@@ -446,6 +459,17 @@ void populate(const GameData& game_data, Spawning& spawning, const Level& level,
 }  // namespace
 
 int room_of(const Level& level, float x, float y) { return room_holding(room_rects(level), level, x, y); }
+
+// FUN_00552ee0: +1 on the type's counter (a sum of -1 is stored as 1).
+void Spawning::number_npc(const Npc& npc) {
+    if (npc.unit_id != 0) return;
+    if (npc.root == "objects") {
+        npc.unit_id = next_object_id++;
+        if (next_object_id == 0xffffffffu) next_object_id = 1;
+    } else {
+        npc.unit_id = std::uint32_t(next_monster_id++);
+    }
+}
 
 std::optional<d2d::drlg::Outdoor::RoomSeed> level_room(const Level& level, std::size_t index) {
     const auto rects = room_rects(level);
@@ -623,6 +647,9 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
     // shared edge depend on which rooms are up already (relevel).
     std::vector<const Level*> moved;
     std::vector<std::pair<const Level*, std::size_t>> batch_from;   // where this move's batch starts in client_order
+    auto ring_act = [](int level_id) {
+        return std::size_t(std::clamp(d2d::rules::level_ids::act_of(level_id), 0, 4));
+    };
     auto bring_up = [&](const Level* which, std::size_t index) {
         auto& state = spawning.levels[which];
         if (state.live.size() != room_count(*which)) state.live.resize(room_count(*which));
@@ -635,8 +662,9 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
         spawning.room_order.push_back({ which, index });
         auto& client = state.client_order;
         if (!std::ranges::contains(client, index)) {      // FUN_0061b2d0 makes the client's room1: +0x98 counts it, +0x45c back to 5
-            ++spawning.client_made;
-            spawning.client_ring_countdown = 5;
+            auto& act_ring = spawning.client_rings[ring_act(which->id)];
+            ++act_ring.made;
+            act_ring.countdown = 5;
         }
         auto from = std::ranges::find(batch_from, which, &std::pair<const Level*, std::size_t>::first);
         if (from == batch_from.end()) from = batch_from.insert(batch_from.end(), { which, client.size() });
@@ -672,9 +700,8 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
     // The client draws further out (drlg.md "Entering a room"): FUN_0061b390 walks the near list three deep, and
     // every room first reached at depth 2 (a near room's near list, whichever level it's of) goes on the act's
     // status-2 list at its tail (FUN_0061bb10 -> FUN_0061b210); the depth-1 rooms leave it for status 1, and a room
-    // past depth 2 for status 3. The client's frame brings them up (step_client_ring), the list from its head in
-    // that depth-first order (live Lut Gholein: the 5x5 block).
-    // ponytail: one list for the game (game.exe keeps one per act), filled by whichever player moved last.
+    // past depth 2 for status 3. Kept per act (Spawning::client_rings); step_client_ring prunes rooms past depth 2
+    // across all players in each active act so one player's move never wipes another's depth-2 rooms.
     {
         const auto first = near_list(game_data, level, room);
         const auto known = [](const std::vector<NearRoom>& rooms, const NearRoom& candidate) {
@@ -684,8 +711,8 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
         for (const auto& near_room : first)
             for (const auto& further : near_list(game_data, *near_room.level, near_room.room))
                 if (!known(first, further) && !known(ring, further)) ring.push_back(further);
-        auto& list = spawning.client_ring;
-        std::erase_if(list, [&](const auto& entry) { return !known(ring, NearRoom{ entry.first, int(entry.second), {} }); });
+        auto& list = spawning.client_rings[ring_act(level.id)].list;
+        std::erase_if(list, [&](const auto& entry) { return known(first, NearRoom{ entry.first, int(entry.second), {} }); });
         for (const auto& further : ring) {
             const std::pair entry{ further.level, std::size_t(further.room) };
             if (!std::ranges::contains(list, entry)) list.push_back(entry);
@@ -700,36 +727,70 @@ std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& g
     return grown;
 }
 
-// FUN_0061b920, once a client frame (FUN_0044c790): with two or more room1s
-// made since the last frame (+0x98) it only clears the count. Else, each 5th
-// frame (+0x45c, 5 on the client), it walks the status-2 list from the
-// cursor (+0x460; the head when that room left status 2) and makes the
-// first room without a room1 (FUN_0061b190, which counts +0x98); the walk
-// stops once +0x98 is 1, so with one made already only the cursor's room is
-// tried. The cursor stays on the room after the last one looked at (past
-// the tail: the list's own node at act +0x278, which walks as the head).
-void step_client_ring(const GameData& game_data, Spawning& spawning) {
-    if (spawning.client_made >= 2) { spawning.client_made = 0; return; }
-    if (--spawning.client_ring_countdown != 0) return;
-    spawning.client_ring_countdown = 5;
-    auto& list = spawning.client_ring;
-    if (list.empty()) { spawning.client_made = 0; return; }   // the walk meets only the list's own node (act +0x278)
-    std::size_t start = 0;
-    if (spawning.client_ring_cursor)
-        if (const auto found = std::ranges::find(list, *spawning.client_ring_cursor); found != list.end()) start = std::size_t(found - list.begin());
-    std::size_t walk = start;
-    do {
-        const auto [level, room] = list[walk];
-        auto& state = spawning.levels[level];
-        if (!std::ranges::contains(state.client_order, room)) {
-            state.client_order.push_back(room);
-            ++spawning.client_made;
-            relevel(const_cast<Level&>(*level), state.order, &game_data, &spawning);   // GameData owns its levels mutable
+// FUN_0061b920, once a client frame per active act (FUN_0044c790 -> FUN_0061aa90 -> FUN_0061b920):
+// with two or more room1s made since the last frame (+0x98) it only clears the count. Else, each 5th
+// frame (+0x45c, 5 on the client), it walks the status-2 list from the cursor (+0x460; the head when
+// that room left status 2) and makes the first room without a room1 (FUN_0061b190, which counts +0x98);
+// the walk stops once +0x98 is 1, so with one made already only the cursor's room is tried. The cursor
+// stays on the room after the last one looked at (past the tail: the list's own node at act +0x278,
+// which walks as the head).
+void step_client_ring(const GameData& game_data, Spawning& spawning, std::span<const RoomPosition> players) {
+    auto step_one = [&](Spawning::ClientRing& ring) {
+        if (ring.made >= 2) { ring.made = 0; return; }
+        if (--ring.countdown != 0) return;
+        ring.countdown = 5;
+        auto& list = ring.list;
+        if (list.empty()) { ring.made = 0; return; }   // the walk meets only the list's own node (act +0x278)
+        std::size_t start = 0;
+        if (ring.cursor)
+            if (const auto found = std::ranges::find(list, *ring.cursor); found != list.end()) start = std::size_t(found - list.begin());
+        std::size_t walk = start;
+        do {
+            const auto [level, room] = list[walk];
+            auto& state = spawning.levels[level];
+            if (!std::ranges::contains(state.client_order, room)) {
+                state.client_order.push_back(room);
+                ++ring.made;
+                relevel(const_cast<Level&>(*level), state.order, &game_data, &spawning);   // GameData owns its levels mutable
+            }
+            walk = (walk + 1) % list.size();
+        } while (walk != start && ring.made < 1);
+        ring.cursor = list[walk];
+        ring.made = 0;
+    };
+    if (players.empty()) {
+        for (auto& ring : spawning.client_rings)
+            if (!ring.list.empty() || ring.made > 0) step_one(ring);
+        return;
+    }
+    const auto known = [](const std::vector<NearRoom>& rooms, const NearRoom& candidate) {
+        return std::ranges::any_of(rooms, [&](const NearRoom& other) { return other.level == candidate.level && other.room == candidate.room; });
+    };
+    std::array<bool, 5> active{};
+    std::array<std::vector<NearRoom>, 5> depth1;
+    for (const auto& player : players) {
+        if (!player.level) continue;
+        const int room = room_holding(room_rects(*player.level), *player.level, player.cell_x, player.cell_y);
+        if (room < 0) continue;
+        const auto act = std::size_t(std::clamp(d2d::rules::level_ids::act_of(player.level->id), 0, 4));
+        active[act] = true;
+        for (const auto& near_room : near_list(game_data, *player.level, room))
+            if (!known(depth1[act], near_room)) depth1[act].push_back(near_room);
+    }
+    for (std::size_t act = 0; act < active.size(); ++act) {
+        if (!active[act]) continue;
+        std::vector<NearRoom> depth2;
+        for (const auto& near_room : depth1[act])
+            for (const auto& further : near_list(game_data, *near_room.level, near_room.room))
+                if (!known(depth1[act], further) && !known(depth2, further)) depth2.push_back(further);
+        auto& ring = spawning.client_rings[act];
+        std::erase_if(ring.list, [&](const auto& entry) { return !known(depth2, NearRoom{ entry.first, int(entry.second), {} }); });
+        for (const auto& further : depth2) {
+            const std::pair entry{ further.level, std::size_t(further.room) };
+            if (!std::ranges::contains(ring.list, entry)) ring.list.push_back(entry);
         }
-        walk = (walk + 1) % list.size();
-    } while (walk != start && spawning.client_made < 1);
-    spawning.client_ring_cursor = list[walk];
-    spawning.client_made = 0;
+        step_one(ring);
+    }
 }
 
 std::vector<std::pair<const Level*, std::size_t>> sweep_idle_rooms(const GameData& game_data, Spawning& spawning,
@@ -857,7 +918,7 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
     npc.operate_fn = std::atoi(std::string(objects.get(row, "OperateFn")).c_str());
     npc.mode2 = objects.get(row, "Mode2") == "1";
     if (objects.get(row, "Mode1") == "1") npc.op_frames = std::atoi(std::string(objects.get(row, "FrameCnt1")).c_str());
-    if (objects.get(row, "InitFn") == "1") {      // a shrine: which one (FUN_0054f9d0)
+    if (objects.get(row, "InitFn") == "1") {      // a shrine: which one (FUN_0054f9d0; its row kept at data +8, FUN_00621bb0)
         npc.shrine = d2d::rules::roll_shrine(game_data.shrines, std::atoi(std::string(objects.get(row, "Parm0")).c_str()), into.id, rgn);
     }
     if (objects.get(row, "InitFn") == "3" || objects.get(row, "InitFn") == "57") {      // a chest: its trap and lock (FUN_0054fcb0; 57: FUN_0054fd90)
@@ -866,7 +927,7 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
         const auto chest = d2d::rules::roll_chest(mlvl1, objects.get(row, "Lockable") == "1", rgn);
         npc.trap = chest.trap; npc.locked = chest.locked; npc.seed = d2d::rules::Rng{ chest.seed };
         npc.sparkle = objects.get(row, "InitFn") == "57";
-        if (npc.locked) if (auto locked_name = lookup_string(game_data, "lockedchest")) npc.name = u16_to_latin1(*locked_name);
+        if (npc.locked) if (auto locked_name = lookup_string(game_data, "lockedchest")) npc.name = u16_to_utf8(*locked_name);
     }
     if (objects.get(row, "InitFn") == "2") {      // a trap alone (FUN_0054fbb0)
         const auto& area_levels = game_data.area_level;
@@ -893,6 +954,7 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
     if (objects.get(row, "InitFn") == "22" && objects.get(row, "Mode2") == "1" && objects.get(row, "Mode0") != "1") init_mode = "ON";
     npc.preoperated = objects.get(row, "PreOperate") == "1" && rgn(14) == 0;
     npc.env_effect = objects.get(row, "EnvEffect") == "1";
+    for (std::size_t index = 0; index < npc.parm.size(); ++index) npc.parm[index] = std::atoi(std::string(objects.get(row, "Parm" + std::to_string(index))).c_str());
     npc.base_w = "hth";
     for (std::size_t mode = 0; mode < 8; ++mode) npc.lit[mode] = std::uint8_t(std::atoi(std::string(objects.get(row, "Lit" + std::to_string(mode))).c_str()));
     // Its start mode: a preset object is made in mode 0 (the DS1 loader, FUN_00665950: drlg ds1_units),
@@ -935,7 +997,7 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
     if (npc.selectable != 0) {
         const std::string key(objects.get(row, "Name"));
         auto name_found = lookup_string(game_data, key);
-        npc.name = name_found ? u16_to_latin1(*name_found) : key;
+        npc.name = name_found ? u16_to_utf8(*name_found) : key;
     }
     npc.sync = objects.get(row, "Sync") == "1";
     npc.size_x = std::atoi(std::string(objects.get(row, "SizeX")).c_str());
@@ -962,8 +1024,7 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
 // frame's length DAT_0070ef1c is 0x28 ms (set once, never written: FUN_0044efa0 reads it).
 // game.exe's floor pass (FUN_004de730) runs room by room over the near list of the player's room (FUN_004646a0),
 // each room's floor array (FUN_00619660) in index order for group 1, then again for group 2 (FUN_004de410 per tile).
-// ponytail: world_view (apps/d2d/render) draws a cell's picks cell by cell, so a frame over a neighbouring cell's
-// rock isn't ordered as game.exe's room array orders it; the fix is that draw's, not this lookup's.
+// world_view's floor pass walks the player's near rooms that way (Level::room_tiles, Level::Pick::group).
 const d2d::dt1::Tile* animated_tile(std::span<const Level::Pick> picks, std::size_t index, std::uint32_t elapsed_ms) {
     const auto& pick = picks[index];
     if (pick.frames == 0) return pick.tile;
@@ -1091,16 +1152,15 @@ namespace {
 // pick there (next_door_pick).
 // Cross-level FUN_0066e940 sharing follows Spawning::room_order: the rooms
 // already up are activated between this level's own rooms. Their final tile
-// seed and DT1 list stay with BuiltRoom for a later room's re-pick.
-// ponytail: a next-door room that comes up after this level can re-pick a
-// tile this level owns; its BuiltRoom copy changes, but this level's picks
-// are not patched back from that copy.
+// seed and DT1 list stay with BuiltRoom for a later room's re-pick; what this
+// level's rooms re-pick of theirs goes back to that level (relevel: its
+// LevelState::repicked), `origins` saying whose each room is (null: the camp's).
 // Any other level next door (act 3's Travincal on the Causeway): its rooms
 // up, laid as it laid them (its seeds, its order), in `level`'s tiles.
 // Their own neighbours aren't laid with them: only their far side's tiles,
 // which aren't ours.
 std::vector<d2d::drlg::BuiltRoom> camp_rooms(const GameData& game_data, const Spawning& spawning, const Level& level,
-                                              std::vector<std::size_t>& come_up_steps) {
+                                              std::vector<std::size_t>& come_up_steps, std::vector<Level::Near>& origins) {
     std::vector<d2d::drlg::BuiltRoom> rooms;
     const auto step_of = [&](const Level* which, std::size_t room) {
         const auto found = std::ranges::find(spawning.room_order, std::pair{ which, room });
@@ -1129,6 +1189,7 @@ std::vector<d2d::drlg::BuiltRoom> camp_rooms(const GameData& game_data, const Sp
             for (auto& tile : room.tiles) tile.x += beside.dx, tile.y += beside.dy;
             room.seed = nullptr;                          // `made` goes
             come_up_steps.push_back(step_of(&other, made_rooms[made_rooms.size() - 1 - index]));
+            origins.push_back(beside);
             rooms.push_back(std::move(room));
         }
     }
@@ -1159,8 +1220,10 @@ std::vector<d2d::drlg::BuiltRoom> camp_rooms(const GameData& game_data, const Sp
     }
     std::vector<std::size_t> made_rooms;
     for (std::size_t index = 0; index < rects.size(); ++index) if (std::ranges::contains(came_up, index)) made_rooms.push_back(index);
-    for (std::size_t index = 0; index < camp.size(); ++index)
+    for (std::size_t index = 0; index < camp.size(); ++index) {
         come_up_steps.push_back(step_of(&town, made_rooms[made_rooms.size() - 1 - index]));
+        origins.push_back({ nullptr, next_door->dx, next_door->dy });   // laid without the camp's DT1s: it re-picks nothing
+    }
     std::ranges::move(camp, std::back_inserter(rooms));
     return rooms;
 }
@@ -1190,10 +1253,15 @@ const d2d::dt1::Tile* next_door_pick(const Level& level, const d2d::drlg::Placed
 // room re-picking a shared tile patches the grid it lies in, if that's up
 // (FUN_0064c860: old tile's flags off, the new one's on).
 // `outside`: the up rooms next door (camp_rooms), after the level's in the result.
+// `repicked`: this level's tiles the rooms next door re-picked as they came
+// up (their levels' lays): the cell draws the new tile, and its grid takes
+// the patch if the room it lies in was up before (FUN_0064c860), else it
+// stamps the new tile when it comes up.
 std::vector<d2d::drlg::BuiltRoom> lay_tiles(Level& level, const std::vector<d2d::drlg::Outdoor::RoomSeed>& made,
                                             const std::vector<std::size_t>& order, std::vector<std::string>& notes,
                                             std::vector<d2d::drlg::BuiltRoom> outside = {}, std::size_t up_count = SIZE_MAX,
-                                            const std::vector<std::size_t>& come_up_steps = {}) {
+                                            const std::vector<std::size_t>& come_up_steps = {},
+                                            const std::map<const Level*, std::vector<Spawning::Repick>>* repicked = nullptr) {
     const auto& assets = *level.assets;
     const auto& dt1s = level.tile_dt1s;
     const auto own = made.size();
@@ -1242,10 +1310,20 @@ std::vector<d2d::drlg::BuiltRoom> lay_tiles(Level& level, const std::vector<d2d:
             const int holding = holder(owner, tile.x, tile.y);
             const d2d::dt1::Tile* stamp = holding >= 0 && step_of(int(owner)) > step_of(holding) ? nullptr : drawn;
             std::uint8_t cell = std::uint8_t(cell_of(tile.word) | (tile.layer == 0 && tile.orient >= 8 && tile.orient <= 11 ? 0x10 : 0));   // a door or warp wall is flag 2 too
+            const auto group_of = [](std::uint32_t word) { return std::uint8_t(((word >> 18) & 3) + 1); };   // FUN_0066db20: the word's layer + 1
+            std::uint8_t group = group_of(tile.word);
+            // FUN_0066db20: bit 28 the tile's flag 0x100 (never pops), bit 26 0x20c (0x200: shown in its pop zone alone).
+            const auto pops_of = [](std::uint32_t word) {
+                return std::uint8_t((word & 0x10000000u ? Level::kPopNever : 0) | (word & 0x4000000u ? Level::kPopShown : 0));
+            };
+            std::uint8_t pops = pops_of(tile.word);
+            bool stamped = false;                                                           // the stamp: the first sharer that changed it
             for (const auto& [step, at] : shares) {
                 if (std::size_t(at->owner) != owner || std::size_t(at->tile) != index) continue;
+                group |= group_of(at->word);                                                // each sharer's layer OR'd in
+                pops |= pops_of(at->word);
                 if (holding < 0 || step <= step_of(holding)) cell |= cell_of(at->word);
-                else if (stamp && (at->old_file != at->file || at->old_index != at->index)) { stamp = tile_of(at->old_file, at->old_index); break; }
+                else if (!stamped && stamp && (at->old_file != at->file || at->old_index != at->index)) { stamp = tile_of(at->old_file, at->old_index); stamped = true; }
             }
             auto& cell_picks = level.picks[std::size_t(tile.y) * std::size_t(width) + std::size_t(tile.x)];
             if (const auto& seed = built[owner].seed; owner < own && seed && tile.layer < 2)   // the room's floor / wall list (Level::room_tiles)
@@ -1254,8 +1332,32 @@ std::vector<d2d::drlg::BuiltRoom> lay_tiles(Level& level, const std::vector<d2d:
             cell_picks.push_back(
                 { std::uint8_t(tile.layer), std::uint8_t(tile.orient), drawn,
                   tile.layer != 2 && (tile.word & 0x80000000u) != 0,
-                  cell, stamp, Level::never_fades(tile.word, drawn->material_flags), tile.frame, tile.frames });
+                  cell, stamp, Level::never_fades(tile.word, drawn->material_flags), tile.frame, tile.frames, group, tile.layer == 0 ? pops : std::uint8_t(0) });
         }
+    std::vector<const Spawning::Repick*> taken;                 // every level's, in the order the rooms came up
+    if (repicked)
+        for (const auto& [repicker, list] : *repicked)
+            for (const auto& repick : list) taken.push_back(&repick);
+    std::ranges::stable_sort(taken, {}, &Spawning::Repick::step);
+    for (const auto* const each : taken) {
+        const auto& repick = *each;
+        if (repick.x < 0 || repick.y < 0 || repick.x >= width || repick.y >= height) continue;
+        const auto* old_tile = tile_of(repick.old_file, repick.old_index);
+        const auto* new_tile = tile_of(repick.file, repick.index);
+        if (!old_tile || !new_tile) continue;
+        auto& cell_picks = level.picks[std::size_t(repick.y) * std::size_t(width) + std::size_t(repick.x)];
+        const auto found = std::ranges::find_if(cell_picks, [&](const Level::Pick& pick) { return pick.layer == repick.layer && pick.tile == old_tile; });
+        if (found == cell_picks.end()) continue;                 // this lay holds another tile there: nothing of ours to re-pick
+        found->orient = std::uint8_t(repick.orient);            // the merge's orientation (FUN_0066e740)
+        found->tile = new_tile;
+        found->no_fade = Level::never_fades(repick.word, new_tile->material_flags);
+        int holding = -1;                                       // the room of ours it lies in
+        for (std::size_t room = 0; room < own && holding < 0; ++room)
+            if (const auto& candidate = built[room]; repick.x >= candidate.x && repick.y >= candidate.y && repick.x < candidate.x + candidate.width && repick.y < candidate.y + candidate.height)
+                holding = int(room);
+        if (holding >= 0 && std::size_t(step_of(holding)) < repick.step) level.patches.push_back({ repick.x, repick.y, old_tile, new_tile });
+        else if (found->stamp == old_tile) found->stamp = new_tile;
+    }
     return built;
 }
 
@@ -1288,12 +1390,15 @@ std::vector<d2d::drlg::Area> areas_of(const d2d::drlg::BuiltRoom& room) {
 // time rooms come up, where game.exe lays only the new ones: the same
 // result (rooms laid later never change earlier ones), only slower; not a
 // fidelity gap. Lay one at a time (level_room_tiles' state kept) if it hitches.
-void relevel(Level& level, const std::vector<std::size_t>& came_up, const GameData* game_data, Spawning* spawning) {
+// The levels next door whose tiles this lay re-picked differently from
+// before (their LevelState::repicked, from this level): relevel lays them again.
+static std::vector<const Level*> lay_again(Level& level, const std::vector<std::size_t>& came_up, const GameData* game_data, Spawning* spawning) {
     const bool camp = level.rooms.empty();               // the camp's 8x8 rooms (lay_camp_picks), room_rects indices
     const auto& made = camp ? level.preset_split : level.rooms;
-    if (!level.assets || made.empty()) return;
+    if (!level.assets || made.empty()) return {};
     std::vector<std::size_t> outside_steps;
-    auto outside = game_data && spawning ? camp_rooms(*game_data, *spawning, level, outside_steps) : std::vector<d2d::drlg::BuiltRoom>{};
+    std::vector<Level::Near> origins;                    // whose each room in `outside` is
+    auto outside = game_data && spawning ? camp_rooms(*game_data, *spawning, level, outside_steps, origins) : std::vector<d2d::drlg::BuiltRoom>{};
     const std::size_t count = made.size();
     std::vector<std::size_t> order;                      // list indices: the list is newest first
     std::vector<bool> taken(count);
@@ -1323,11 +1428,38 @@ void relevel(Level& level, const std::vector<std::size_t>& came_up, const GameDa
             if (client == order) client.clear();
         }
     if (outside.empty() && up_count == level.laid_up && client == level.drawn_laid
-        && (order == level.laid || (level.laid.empty() && std::ranges::is_sorted(order) && order.size() == count))) return;
+        && (order == level.laid || (level.laid.empty() && std::ranges::is_sorted(order) && order.size() == count))) return {};
     const auto start_ms = d2d::log::ms();
     std::vector<std::string> notes;
     auto client_outside = client.empty() ? std::vector<d2d::drlg::BuiltRoom>{} : outside;   // the next door's rooms don't hang on this level's lay
-    const auto built = lay_tiles(level, made, order, notes, std::move(outside), up_count, come_up_steps);
+    const std::map<const Level*, std::vector<Spawning::Repick>>* repicked = nullptr;   // ours the rooms next door re-picked
+    if (spawning)
+        if (const auto state = spawning->levels.find(&level); state != spawning->levels.end()) repicked = &state->second.repicked;
+    const auto built = lay_tiles(level, made, order, notes, std::move(outside), up_count, come_up_steps, repicked);
+    // Theirs our rooms re-picked (a share whose owner is a room next door,
+    // FUN_0066e740 -> FUN_0066d820 on that room's seed and DT1s): one tile,
+    // so that level's cell changes too.
+    std::vector<const Level*> stale;
+    if (spawning) {
+        std::map<const Level*, std::vector<Spawning::Repick>> theirs;
+        for (const auto& origin : origins)
+            if (origin.level) theirs[origin.level];       // each level next door: none now clears what it had from us
+        for (std::size_t room = 0; room < count && room < built.size(); ++room)
+            for (const auto& share : built[room].shares) {
+                if (share.owner < int(count) || std::size_t(share.owner) - count >= origins.size()) continue;
+                if (share.old_file == share.file && share.old_index == share.index) continue;
+                const auto& origin = origins[std::size_t(share.owner) - count];
+                if (!origin.level) continue;
+                const auto& tile = built[std::size_t(share.owner)].tiles[std::size_t(share.tile)];
+                theirs[origin.level].push_back({ tile.x - origin.dx, tile.y - origin.dy, tile.layer, tile.orient, tile.word,
+                                                 share.old_file, share.old_index, share.file, share.index, built[room].step });
+            }
+        for (auto& [next, list] : theirs) {
+            std::ranges::stable_sort(list, {}, &Spawning::Repick::step);
+            auto& kept = spawning->levels[next].repicked[&level];
+            if (kept != list) { kept = std::move(list); stale.push_back(next); }
+        }
+    }
     if (camp && spawning) {
         auto& state = spawning->levels[&level];
         if (state.room_seeds.size() < count) state.room_seeds.resize(count);
@@ -1365,7 +1497,7 @@ void relevel(Level& level, const std::vector<std::size_t>& came_up, const GameDa
         auto server_picks = std::move(level.picks);
         auto server_patches = std::move(level.patches);
         std::vector<std::string> client_notes;
-        lay_tiles(level, made, client, client_notes, std::move(client_outside), up_count, come_up_steps);
+        lay_tiles(level, made, client, client_notes, std::move(client_outside), up_count, come_up_steps, repicked);
         level.drawn = std::exchange(level.picks, std::move(server_picks));
         level.patches = std::move(server_patches);
     }
@@ -1376,6 +1508,14 @@ void relevel(Level& level, const std::vector<std::size_t>& came_up, const GameDa
     level.laid_up = up_count;
     stamp_footprints(level);
     d2d::log::info("  {}: rooms laid again ({} ms)", level.name, d2d::log::ms() - start_ms);
+    return stale;
+}
+
+void relevel(Level& level, const std::vector<std::size_t>& came_up, const GameData* game_data, Spawning* spawning) {
+    // A level next door laid again for what this one re-picked: its own re-picks of ours don't depend on
+    // our picks (camp_rooms lays ours from our seeds), so once is enough.
+    for (const Level* next : lay_again(level, came_up, game_data, spawning))
+        if (spawning) static_cast<void>(lay_again(const_cast<Level&>(*next), spawning->levels[next].order, game_data, spawning));   // GameData owns its levels mutable
 }
 
 // A preset level's (no generated rooms: the towns) rooms laid as game.exe
@@ -1520,6 +1660,22 @@ std::size_t set_level_tiles(Level& level, const d2d::drlg::OutdoorAssets& assets
     for (std::size_t i = 0; i < made.size(); ++i)
         if (const auto preset = assets.data.presets.find(made[i].def); made[i].kind == 2 && preset != assets.data.presets.end() && !preset->second.populate)
             level.room_flags[i] |= 0x800000;
+    // A preset with LvlPrest Pops: its roof-pop zones (FUN_00667970 -> FUN_00666e00, once a preset), each of its
+    // rooms pointing at them (room +0x20 -> +8, the preset's zone arrays).
+    level.pop_presets.clear();
+    level.room_pops.assign(made.size(), -1);
+    std::map<std::tuple<int, int, int, int>, int> pop_index;           // (def, file, preset x, preset y)
+    for (std::size_t i = 0; i < made.size(); ++i) {
+        const auto& room = made[i];
+        if (room.kind != 2) continue;
+        const auto preset = assets.data.presets.find(room.def);
+        if (preset == assets.data.presets.end() || !preset->second.pops || room.file < 0 || room.file >= 6) continue;
+        const auto* map = preset->second.maps[std::size_t(room.file)];
+        if (!map) continue;
+        const auto [slot, added] = pop_index.try_emplace({ room.def, room.file, room.preset_x, room.preset_y }, int(level.pop_presets.size()));
+        if (added) level.pop_presets.push_back({ preset->second.pop_pad, d2d::drlg::pop_zones(*map, room.preset_x, room.preset_y) });
+        level.room_pops[i] = slot->second;
+    }
     for (const auto& room : built) {
         if (room.seed) level.room_flags[std::size_t(room.seed - made.data())] |= (room.warps.empty() ? 0 : 0x800000) | room.vis;
         level.starts.insert(level.starts.end(), room.starts.begin(), room.starts.end());
@@ -1806,53 +1962,23 @@ std::unique_ptr<Level> build_level(const GameData& game_data, GameData::LevelBui
         level->npcs.push_back(std::move(npc));
     }
     // Lut Gholein's palace (rules::palace_spots, a2q4.cpp): Jerhyn by object
-    // 121, Jerhyn in the palace and the gate guard by object 122, each made
-    // here and shown by the World as the quests stand (World::show_palace).
-    // Jerhyn's spots are FUN_00545340's search (Level::free_area) round them:
-    // size 2 by object 121 (FUN_0059f380), size 3 in the palace (FUN_0059ef70),
-    // mask 0x100, 100 rings; FUN_005b2f20 then makes him on that subtile
-    // (mode 1, radius -1); no spot found keeps the one asked.
-    // The guard (object 122, FUN_0059f440): FUN_005b3090(x + 1, y, 0x14b, 1, 0)
-    // -> FUN_005b2a00 (spawn_spot, radius -1: the spot alone). A miss keeps
-    // the one asked.
-    // No spot here depends on the seed: FUN_00545340 draws nothing, and at
-    // radius -1 FUN_005b2a00's one pass steps the room1 seed (+0x6c) three
-    // times for an offset of 0 (rand_below(0), its signs), the asked spot.
-    // ponytail: game.exe makes them as the room comes up (the objects'
-    // inits, gated by a2q4's state), so each make's three steps go on the
-    // room's seed then and units there count; d2d leaves the steps off the
-    // camp room's seed and tests the spot with no crowd.
+    // 121, Jerhyn in the palace and the gate guard by object 122, each here
+    // at its asked spot (Jerhyn's FUN_00545340 spot round it: size 2 by object
+    // 121, size 3 in the palace, mask 0x100, 100 rings) and shown by the World
+    // as the quests stand (World::show_palace). Their makes, as the room comes
+    // up and the quest allows, are the objects' inits (objgroups.cpp
+    // palace_init): the spot tried on the room's seed with the units there,
+    // the unit's draws on the game seed.
     for (const auto& unit : level->units) {
         if (id != d2d::rules::level_ids::kLutGholein || unit.type != d2d::rules::unit_type::kObject || (unit.id != 121 && unit.id != 122)) continue;
         auto add = [&](int hc_idx, int at_x, int at_y, int palace, int size) {
             if (std::size_t(hc_idx) >= game_data.mon_bin.size()) return;
             auto npc = game_data.mon_npc[game_data.mon_bin[std::size_t(hc_idx)]];
             if (npc.code.empty()) return;
-            if (size > 0) {
+            if (size > 0)
                 if (const auto spot = level->free_area(at_x, at_y, size, 0x100, 100)) std::tie(at_x, at_y) = *spot;
-                npc.x = (float(at_x) + 0.5f) / 5;
-                npc.y = (float(at_y) + 0.5f) / 5;
-            } else {
-                const int guard_row = int(game_data.mon_bin[std::size_t(hc_idx)]);
-                const int guard_room = room_of(*level, (float(at_x) + 0.5f) / 5, (float(at_y) + 0.5f) / 5);
-                if (guard_room >= 0 && std::size_t(guard_room) < level->rooms.size()) {
-                    Spawning::LevelState rooms_in_play;
-                    rooms_in_play.rooms_up.assign(level->rooms.size(), false);
-                    rooms_in_play.rooms_up[std::size_t(guard_room)] = true;
-                    rooms_in_play.room_seeds.assign(level->rooms.size(), d2d::rules::Rng{});
-                    const std::uint32_t room_seed = std::size_t(guard_room) < level->room1_seeds.size() ? level->room1_seeds[std::size_t(guard_room)]
-                                                                                                        : level->rooms[std::size_t(guard_room)].seed;
-                    rooms_in_play.room_seeds[std::size_t(guard_room)] = d2d::rules::Rng{ room_seed };
-                    const Crowd crowd;
-                    int spot_x = at_x, spot_y = at_y;
-                    if (spawn_spot(game_data, *level, crowd, &rooms_in_play, guard_row, at_x, at_y, -1, guard_room, spot_x, spot_y)) {
-                        at_x = spot_x;
-                        at_y = spot_y;
-                    }
-                }
-                npc.x = (float(at_x) + 0.5f) / 5;
-                npc.y = (float(at_y) + 0.5f) / 5;
-            }
+            npc.x = (float(at_x) + 0.5f) / 5;
+            npc.y = (float(at_y) + 0.5f) / 5;
             npc.palace = palace;
             level->npcs.push_back(std::move(npc));
         };
@@ -1991,16 +2117,14 @@ void want_nearby(const GameData& game_data, const Level& level) {
 }
 
 
-// D2 TBL values are UTF-16; our font is Latin-1. Downcast char by char.
-std::string u16_to_latin1(std::u16string_view text) {
+// A table's 16-bit units as d2d's UTF-8 text (tbl's text_units.hpp): line
+// breaks (two-line labels like "Fire\nResistance") and everything from 0x20
+// up; the other control units dropped.
+std::string u16_to_utf8(std::u16string_view text) {
     std::string out;
     out.reserve(text.size());
-    for (char16_t code_unit : text) {
-        // Keep printable Latin-1 (0x20..0xFF) and line breaks (two-line
-        // labels like "Fire\nResistance"), drop the rest — D2 UI strings
-        // are ASCII with occasional accented chars, all inside Latin-1.
-        if ((code_unit >= 0x20 && code_unit <= 0xFF) || code_unit == '\n') out.push_back(char(code_unit));
-    }
+    for (const char16_t code_unit : text)
+        if (code_unit >= 0x20 || code_unit == '\n') d2d::tbl::append_unit(out, code_unit);
     return out;
 }
 

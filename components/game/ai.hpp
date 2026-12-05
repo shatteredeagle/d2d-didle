@@ -49,15 +49,27 @@ void file_first_think(UnitState& state, std::uint32_t now_ms);
 // (by its index in `visitors`: rules::npc_visitor_pick, a player within 16
 // with a "!" for them) walks up to it and greets it; one in `busy` (menu, speech or
 // store open on it) stops and stands (rules::npc_think's visitor).
-// Flavie starts A1 when `monsters` has a targetable hostile unit within
-// FUN_005e7e20's 25-unit-distance limit.
+// Flavie starts A1 at her second target (FUN_005ddc30, second_target) when
+// it's within FUN_005e7e20's 25 unit-distance; at A1's action frame her
+// MissA1 is due at it (`shots`: World fires it, Fight::npc_shot).
 // The walk is a monster's (set_off / walk_on: toward 0xd, wall 0xf) at
-// Velocity. Its first think comes 2 frames after the first call that
-// meets it, unless file_first_think filed it already. `viewer`: the local
+// Velocity, on its think's path type. Its first think comes 2 frames after
+// the first call that meets it, unless file_first_think filed it already.
+// `linger_walks`: the count rules::npc_think picks a linger walk's type by. `viewer`: the local
 // player, whom a standing NPC turns to look at now and then (the client's).
+// `quest`: a class's quest spot (rules::npc_think's quest_spot); `reached` set
+// when its step came.
+struct NpcShot { std::size_t npc = 0; int target = -1; float x = 0, y = 0; };   // its index, the target's id and spot
+struct NpcQuest { int class_id = -1; int x = 0, y = 0; bool reached = false; };
 void npc_patrol(const GameData& game_data, const Level& level, std::vector<UnitState>& npcs, std::array<int, 3> busy,
                 std::uint32_t now_ms, float elapsed, const Crowd& crowd = {}, std::span<const UnitState* const> visitors = {}, bool guard_aside = false,
-                std::span<const Monster> monsters = {}, const UnitState* viewer = nullptr);
+                std::span<const Monster> monsters = {}, const UnitState* viewer = nullptr, std::vector<NpcShot>* shots = nullptr,
+                std::uint32_t* linger_walks = nullptr, NpcQuest* quest = nullptr);
+
+// A good unit's second target (FUN_005ddc30: the merc's, Flavie's): an index into `monsters`, -1 none;
+// `gap` its distance (0x7fffffff none). `size` the searcher's, `town` its level a town (ai/search.cpp).
+int second_target(const GameData& game_data, const Level& level, const Crowd& crowd, const UnitState& unit, int size, std::span<const Monster> monsters,
+                  bool town, int& gap);
 
 // A player's walk from (x, y) to (gx, gy), in cells: game.exe's path type 7
 // (rules::player_path: the toward pather, the search when close) over
@@ -71,9 +83,11 @@ std::vector<std::pair<float, float>> player_walk(const Level& level, float x, fl
                                                  const Crowd& crowd = {}, const UnitState* self = nullptr, const UnitState* target = nullptr);
 
 // A walk as a monster's (town NPCs, Cain, the merc, pets) to (gx, gy) in
-// cells: rules::monster_path's points as subtile centres, a budget of 0x14
-// points (FUN_005a7c20 -> FUN_006490e0). False with no step to take.
-bool set_off(const Level& level, UnitState& unit, float goal_x, float goal_y, bool to_unit, const Crowd& crowd = {});
+// cells: its path type's points (0: rules::monster_path; 5 / 6 the side
+// walk, 7 a player's path, 0xf the wall pather: FUN_005de190's type) as
+// subtile centres at `steps`, a budget of 0x14 points (FUN_005a7c20 ->
+// FUN_006490e0). False with no step to take.
+bool set_off(const Level& level, UnitState& unit, float goal_x, float goal_y, bool to_unit, const Crowd& crowd = {}, int path_type = 0, int steps = 5);
 
 // A frame of that walk (FUN_00650840): along its path. False once it's
 // over: at its last point or blocked (FUN_00650150), short of the goal or
@@ -100,6 +114,9 @@ void face(UnitState& unit, int dir);
 void turn_to(UnitState& unit, int to_x, int to_y);
 
 
+// One sequence row's ms at an SQ rate % more: SQ (mode 14) plays game.exe's default AnimData record,
+// speed 256, a frame a tick at 100 % (MonMode's SQ token "xx" names no record).
+inline std::uint32_t sequence_step_ms(int rate_pct) { return std::max<std::uint32_t>(40u * 100u / std::uint32_t(100 + rate_pct), 1); }
 // A monster's mode rate over its AnimData speed, % more.
 std::uint32_t get_hit_ms(const GameData::AnimTiming& timing, int fhr);
 
@@ -124,7 +141,10 @@ int chill_pct(const GameData& game_data, const Monster& monster);
 // get_hit_ms / get_hit_rate).
 int anim_rate_pct(const GameData& game_data, const Monster& monster, std::string_view mode);
 // The ms from a mode's start to its action event (the strike, the shot): the tick game.exe files it on, at the
-// mode's rate (mode_rate); halfway through a mode with no event frame.
+// mode's rate (mode_rate). Only for a mode with an event frame (mode_has_action).
+// Whether `mode` files an action at all: its AnimData record has an event
+// frame (FUN_005539b0 files none without one).
+bool mode_has_action(const GameData& game_data, const Monster& monster, std::string_view mode);
 std::uint32_t action_due_ms(const GameData& game_data, const Monster& monster, std::string_view mode);
 
 // A knockback's pace: FUN_00623f50 gives a player in KB (mode 0x13) or a
@@ -241,6 +261,7 @@ void poison_hit(const GameData& game_data, Monster& monster, int difficulty, boo
 // (FUN_005da540), Nest (FUN_005cbd10) and Jump (FUN_005cb730, no monster's),
 // each clearing it at its end (Monster::uninterruptable).
 bool swaps_ai(const GameData& game_data, const Monster& monster);
+bool curse_takes(const GameData& game_data, const Monster& monster);
 // The AI search's pick for `monster` among `foes`: its index, or -1.
 int search_foe(const GameData& game_data, const Level& level, Monster& monster, std::span<Foe> foes, const Crowd& crowd);
 // The Cursed umod's hit hook, on a melee or missile hit that lands.

@@ -69,7 +69,7 @@ AI control +0x20 is a circular list of commands, found by type
 1. FUN_005e6800: command 10 with no home yet: home = the unit's spot,
    stand 20 (FUN_005de080: the next think 20 frames on).
 2. Classes 0x109, 0x200, 0xff, 0xc9, 0xfe have their own steps first
-   (Cain in Act 5, Larzuk, Ormus, Jerhyn, Alkor): none in Act 1.
+   (Cain in Act 5, Anya, Ormus, Jerhyn, Alkor): none in Act 1.
    - 0x109 (Cain, A1Q4): `Q04_GetCainPortalCoordinates`; over 2 off, walk
      there; else `Q04_SetTristramActiveFlag`.
    - 0x200 (A5Q4): `Q34_NpcSpawnPortalInAct5`, then falls through to the
@@ -171,13 +171,19 @@ uv run --no-sync --project tools/emu python tools/emu/ai_town_return_home.py --c
 
 `tools/emu/ai_town_linger.py` compares the active-linger branch of
 FUN_005e6ae0 with `npc_think` over 85 horizontal distances and remaining
-counts. Command lookup, distance and movement are hooked; later branches of
-the function are not checked.
+counts, and each walk's path type: game.exe's count of linger walks
+(0x88cadc, read at 0x5e6b24, one for every NPC, from 0) a multiple of 4
+gives the side walk (FUN_005de190(5) at 0x5e6b42), else a player's path (1
+as 7, 0x5e6b56); it goes up after each walk (0x5e6b6c). d2d keeps the count
+in `World::npc_linger_walks`. Command lookup, distance and movement are
+hooked; later branches of the function are not checked. The NPCs' other
+walks (the visitor's, FUN_005e68f0 at 0x5e69bf; a special mode's, 0x5e6c9f;
+a path point's, FUN_005e6de0 at 0x5e6e1c) are all a player's path.
 
 ```sh
 mkdir -p build/ai-town-linger
 uv run --no-sync --project tools/emu python tools/emu/ai_town_linger.py --cpp > build/ai-town-linger/cases.cpp
-c++ -std=c++20 -Icomponents -Icomponents/d2s -Icomponents/txt build/ai-town-linger/cases.cpp build/components/rules/librules.a -o build/ai-town-linger/cases
+c++ -std=c++23 $(for d in components/rules components/rules/*/ components/d2s components/txt; do printf -- "-I%s " "${d%/}"; done) build/ai-town-linger/cases.cpp build/components/rules/librules.a -o build/ai-town-linger/cases
 build/ai-town-linger/cases > build/ai-town-linger/cases.txt
 uv run --no-sync --project tools/emu python tools/emu/ai_town_linger.py --cases build/ai-town-linger/cases.txt --exe "$GAME_EXE"
 ```
@@ -331,14 +337,19 @@ control is block [0].
   driver's earlier calls at that depth). A bug, confidence high for the
   read, the effect unknown; not yet in bugs.md. d2d takes the evident
   intent: the flag only under 4.
-- **d2d:** `rules::navi_think`, `TownAi::navi`. `World::tick` already owns
-  the current level's `Fight::monsters` at the `npc_patrol` call. The patrol
-  now passes the stock branch when a targetable hostile monster's
-  `unit_distance` is below 25, so Flavie's A1 plays. It does not yet rank
-  `FUN_005ddc30`'s primary and secondary picks, and the town-NPC path has no
-  action-frame arrow. Those remaining gaps are narrowed at the call in
-  `ai.cpp` rather than inventing a target or missile without tracing the
-  event.
+- **Her A1** (`FUN_005a7670`, the A1 mode's server function): with no skill
+  set, `FUN_005a6d50` fires her MonStats MissA1 (`rogue1`) at the mode's
+  target through `FUN_0056ecb0`, skill 0 at MonsterSkillBonus + 1, as any
+  monster's MissA1; nothing there tests for an NPC. The arrow is hers
+  (alignment 2, MonStats Align 1), so it strikes the monsters hostile to her,
+  and a kill by it is no player's (`FUN_0057e7b0`): no experience. Its blow is
+  rogue1's own 1 plus her A1 damage (0) at SrcDamage 128 / 128.
+- **d2d:** `rules::navi_think`, `TownAi::navi`. `npc_patrol` asks
+  `second_target` (`ai/search.cpp`, the merc's `FUN_005ddc30` search) for her
+  pick and starts A1 when its unit distance is below 25. A nearer secondary
+  doesn't stand in for a primary out of reach. At A1's action frame the
+  arrow is due (`NpcShot`), and `World::tick` fires it before the fight's
+  frame (`Fight::npc_shot`).
 - **Checked:** `tools/emu/navi.py` runs FUN_005e7e20 natively on 3000
   random scenes, the stale flag word a scene input written at [ebp-4]
   before the call; `--dump tests/navi_cases.inc` is replayed by

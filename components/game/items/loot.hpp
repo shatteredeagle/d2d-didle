@@ -12,6 +12,7 @@
 #include "item_text.hpp"
 #include "log.hpp"
 
+#include <colour_text.hpp>
 #include <d2s_items.hpp>
 #include <drops.hpp>
 #include <item_gen.hpp>
@@ -50,6 +51,8 @@ struct Loot {
     // share the gold picked up.
     std::function<std::vector<Character*>()> gold_sharers;
     std::function<void(std::string_view, std::uint32_t)> class_voice;   // Fight::class_voice
+    // What the picker's corpses hold (World's: Player::corpses), for may_take.
+    std::function<std::vector<const std::vector<d2d::d2s::Item>*>()> corpse_items;
     // An item on the ground (gold: code "gld", `gold` coins).
     struct GroundItem {
         int id = -1;                         // its unit id (the server's): item.id's, set as it lands
@@ -61,6 +64,11 @@ struct Loot {
         std::array<std::uint8_t, 3> rgb{ 255, 255, 255 };
         int dropped_by = 0;                  // gold a player (Hero::id) just dropped: autoloot leaves it to them till they step off it
         int owner = 0;                       // gold a player dropped (FUN_00535510 -> FUN_00621ce0): taken whole, not shared
+        // Its time on the floor (World::ground_expiry_frame, rules/items/ground_expiry.hpp).
+        std::uint32_t expires = 0;           // item data +0x24: the frame it goes, 0 never
+        bool timed = false;                  // `expires` set: on the frame it landed
+        bool asleep = false;                 // its room is gone: a record with its own deadline
+        int room = -2;                       // the room holding it (room_of), -1 none, -2 not looked up
     };
     std::vector<GroundItem> ground;        // ground_level's
     // The game's next item unit id, carried or lying (game +0xa0: one
@@ -123,8 +131,9 @@ struct Loot {
                                                             character->header.active_difficulty(), dropped.special, classic);
                 ground_item.item.identified = quality <= 3;
                 d2d::rules::replenish_arm(game_data->rules, ground_item.item);   // FUN_00558d90's end (0x559117, 0x559120)
-                const auto lines = item_lines(*game_data, ground_item.item, int(character->stats.get(d2d::d2s::kLevel)));
-                if (!lines.empty()) { ground_item.label = lines[0].text; ground_item.rgb = lines[0].rgb; }
+                const auto label = item_label(*game_data, ground_item.item, character->header.active_difficulty());
+                ground_item.label = d2d::tbl::colour_code(label.colour) + label.text;
+                ground_item.rgb = text_rgb(label.colour);
             }
             land(std::move(ground_item), now_ms, lands_on);
         }
@@ -184,6 +193,14 @@ struct Loot {
     // the class's sound table at 0x72a008, +0x14) through class_voice, so
     // the same line again within 75 client frames (FUN_0044db00) is skipped.
     void take(std::size_t index, std::uint32_t now_ms);
+    // Picking up with the inventory open: gold as take's, anything else
+    // into the empty hand `held` as it is; a full hand leaves it lying.
+    void take_to_cursor(std::size_t index, std::optional<d2d::d2s::Item>& held, std::uint32_t now_ms);
+    // May the acting player pick `item` up at all (FUN_0055cc90): a quest
+    // item its quest flags allow and none like it carried, a carry1 unique
+    // not had already. Both pick-ups ask it; a refusal says "impossible".
+    [[nodiscard]] bool may_take(const d2d::d2s::Item& item) const;
+    void refuse(std::uint32_t now_ms) const;   // message 0x13: the class's impossible_1
 
 };
 

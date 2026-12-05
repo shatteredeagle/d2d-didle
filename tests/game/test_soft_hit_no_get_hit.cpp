@@ -4,7 +4,8 @@
 // (FUN_0064c040, event 4 via FUN_005a43a0) and never reaches the get-hit roll FUN_0057cb00, stunned or not:
 // Static Field's 0x4001 (0x5c97d2, FUN_005c96a0) and Thorns' 0x4021 (FUN_005bf670). A thorns hit worth half
 // the striker's life, a sure get-hit by rules::get_hit, leaves it in its swing. Iron Maiden's hit back (FUN_005c5f50,
-// ResultFlags | 0x20) on a player's blow, sent back late by Fight::hurt_side, likewise. tools/emu/soft_hit.py runs
+// ResultFlags | 0x20) on a player's blow, sent back late by Fight::hurt_side, likewise; Thorns' percent too, on what
+// the player's absorbs left. tools/emu/soft_hit.py runs
 // FUN_0057cee0 and writes the flag rows (tests/soft_hit_cases.inc); the real rows need the game data.
 
 #include <ai.hpp>
@@ -110,6 +111,74 @@ int main() try {
         return 1;
     }
     std::printf("OK: thorns (0x4021) hurt the striker with no get-hit\n");
+    // The flat thorns are a physical record through the striker's resistance (FUN_005bf670 -> FUN_0057c1e0):
+    // at 50 % physical resistance, 100 of the 200.
+    {
+        monster_row.diff[0].res[0] = 50;
+        std::vector<Monster> hard{ made };
+        auto& stone = hard[0];
+        stone.stats.hit_points = stone.hit_points = 400;
+        stone.max_life_frac = stone.life_frac = 0;
+        set_mode(data, stone, "A1", 0);
+        std::array<Foe, 1> thorny{};
+        thorny[0].x = 11.f; thorny[0].y = 10.f;
+        thorny[0].fighter.thorns = 200;
+        for (std::uint32_t frame = 1; frame <= 1000 && thorny[0].hits == 0; ++frame)
+            monster_update(data, here, stone, thorny, thorns_rng, frame * 40, 0.04f, crowd, missiles, hard);
+        monster_row.diff[0].res[0] = 0;
+        if (thorny[0].hits < 1 || stone.hit_points != 300) {
+            std::printf("FAIL: thorns through 50 %% resistance: hits %d life %d\n", thorny[0].hits, stone.hit_points);
+            return 1;
+        }
+        std::printf("OK: the flat thorns take the striker's physical resistance\n");
+    }
+    // A hireling's thorns on a MonStats boss take HireableBossDamagePercent first (FUN_0057c060 0x57c0db..0x57c101):
+    // at 50, 100 of the 200.
+    {
+        monster_row.boss_column = true;
+        data.hireling_boss_pct = { 50, 50, 50 };
+        std::vector<Monster> bosses{ made };
+        auto& boss = bosses[0];
+        boss.stats.hit_points = boss.hit_points = 400;
+        boss.max_life_frac = boss.life_frac = 0;
+        set_mode(data, boss, "A1", 0);
+        std::array<Foe, 1> merc{};
+        merc[0].x = 11.f; merc[0].y = 10.f;
+        merc[0].hireling = true;
+        merc[0].fighter.thorns = 200;
+        merc[0].fighter.thorns_light = 1;                                   // its +0x1c record: half a point at 50
+        for (std::uint32_t frame = 1; frame <= 1000 && merc[0].hits == 0; ++frame)
+            monster_update(data, here, boss, merc, thorns_rng, frame * 40, 0.04f, crowd, missiles, bosses);
+        monster_row.boss_column = false;
+        data.hireling_boss_pct = { 100, 100, 100 };
+        if (merc[0].hits < 1 || boss.life_fine() != (300 << 8) - 128) {
+            std::printf("FAIL: a merc's thorns on a boss: hits %d life %d (256ths)\n", merc[0].hits, boss.life_fine());
+            return 1;
+        }
+        std::printf("OK: a merc's thorns on a boss take the boss share\n");
+    }
+    // Thorns' percent (FUN_005d10c0): its own record of the hit's physical (+8) only, not its fire. On a merc,
+    // which has no absorbs, it goes back as the hit lands; a player's waits for hurt_side (below).
+    {
+        std::vector<Monster> burning{ made };
+        auto& torch = burning[0];
+        torch.stats.hit_points = torch.hit_points = 4000;
+        torch.max_life_frac = torch.life_frac = 0;
+        torch.stats.enchants[0] = std::pair{ 60, 60 };
+        set_mode(data, torch, "A1", 0);
+        std::array<Foe, 1> struck{};
+        struck[0].x = 11.f; struck[0].y = 10.f;
+        struck[0].fighter.thorns_pct = 100;
+        struck[0].pet = true;
+        for (std::uint32_t frame = 1; frame <= 1000 && struck[0].hits == 0; ++frame)
+            monster_update(data, here, torch, struck, thorns_rng, frame * 40, 0.04f, crowd, missiles, burning);
+        const int lost = 4000 - torch.hit_points;
+        if (struck[0].hits < 1 || lost <= 0 || lost != struck[0].damage - 60) {
+            std::printf("FAIL: thorns %%: hits %d lost %d foe took %d\n", struck[0].hits, lost, struck[0].damage);
+            return 1;
+        }
+        std::printf("OK: Thorns' %% sends back the physical only (%d of %d)\n", lost, struck[0].damage);
+    }
 
     // Iron Maiden on a player's blow: Fight::hurt_side sends its physical back after the player's absorbs, with the
     // skill's record (ResultFlags 0x4001 | 0x20, no flag 4): half the striker's life back and still no GH.
@@ -137,6 +206,45 @@ int main() try {
         return 1;
     }
     std::printf("OK: iron maiden (0x4021) through Fight::hurt_side hurt the striker with no get-hit\n");
+
+    // Thorns' percent on a player's blow: FUN_0057c1e0's absorb event (0xb: Bone Armor) takes from the hit's +8 before
+    // FUN_005d10c0 reads it, so the 200-point hit with 50 absorbed sends back 150 (at 100 %), through hurt_side.
+    {
+        const auto& bone = fixture.skill(2, "Bone Armor");
+        actor.self_states.push_back({ .skill = bone.id, .level = 1, .until = 1u << 30 });
+        actor.absorb_skill = bone.id;
+        actor.absorb_pool = 50;
+        auto& thorned = world.fight.monsters[0];
+        thorned.hit_points = 400;
+        thorned.mode = "A1";
+        std::array<Foe, 2> struck{};
+        struck[0].hits = 1;
+        struck[0].blows = { d2d::rules::StruckBlow{ .damage = 200, .physical = 200, .raw = 200 << 8, .thorns_pct = 100, .striker = thorned.id } };
+        world.fight.hurt_side(struck, 6000);
+        if (world.fight.monsters[0].hit_points != 250 || actor.absorb_pool != 0) {
+            std::printf("FAIL: thorns %% after the absorbs: life %d pool %d\n", world.fight.monsters[0].hit_points, actor.absorb_pool);
+            return 1;
+        }
+        std::printf("OK: Thorns' %% on a player's blow sends back what Bone Armor left (150 of 200)\n");
+        // Another player's pet that struck them (pet_hits_player): the same record on the pet, found by its id.
+        auto& pet = actor.pets.emplace_back();
+        pet.monster = world.fight.monsters[0];
+        pet.monster.id = 0x7100;
+        pet.monster.hit_points = 400;
+        pet.monster.mode = "NU";
+        pet.monster.struck_event = false;
+        actor.absorb_pool = 50;
+        actor.self_states.push_back({ .skill = bone.id, .level = 1, .until = 1u << 30 });
+        std::array<Foe, 2> by_pet{};
+        by_pet[0].hits = 1;
+        by_pet[0].blows = { d2d::rules::StruckBlow{ .damage = 200, .physical = 200, .raw = 200 << 8, .thorns_pct = 100, .striker = pet.monster.id } };
+        world.fight.hurt_side(by_pet, 7000);
+        if (actor.pets[0].monster.hit_points != 250 || !actor.pets[0].monster.struck_event) {   // 0x4021's event 4, as a monster's
+            std::printf("FAIL: thorns %% on a pet: life %d struck %d\n", actor.pets[0].monster.hit_points, int(actor.pets[0].monster.struck_event));
+            return 1;
+        }
+        std::printf("OK: Thorns' %% on a pet's blow sends back what Bone Armor left\n");
+    }
 
     const char* mpq_dir = std::getenv("D2_MPQ_DIR");
     const char* home = std::getenv("HOME");

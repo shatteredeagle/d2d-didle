@@ -33,6 +33,7 @@
 #include <npc.hpp>
 #include <outdoor.hpp>
 #include <outdoor_data.hpp>
+#include <roof_pops.hpp>
 #include <room_tiles.hpp>
 #include <rules.hpp>
 #include <shrines.hpp>
@@ -150,7 +151,7 @@ static std::string dump(const OutdoorAssets& assets, std::uint32_t seed, int id,
         if (id == level_ids::kRiverOfFlame)                  // FUN_00673320 hangs it under the Chaos Sanctuary
             for (const auto& placement : act4_layout(level_defs(assets.levels), act_seed(seed)))
                 if (placement.level == level_ids::kChaosSanctuary) rect = { placement.x, placement.y, placement.width, placement.height };
-        auto rooms = preset_level ? generate_preset(assets.data, id, width, height, level_seed(seed, id), notes, court_file)
+        std::vector<Outdoor::RoomSeed> rooms = preset_level ? generate_preset(assets.data, id, width, height, level_seed(seed, id), notes, court_file)
                                   : generate_maze(assets.data, maze, id, width, height, level_seed(seed, id), dump_difficulty(), notes, court_file, &rect);
         pf("level %d at %d,%d size %dx%d\n", id, rect[0], rect[1], rect[2], rect[3]);
         auto sorted = rooms;
@@ -191,17 +192,17 @@ static std::string dump(const OutdoorAssets& assets, std::uint32_t seed, int id,
         return out.str();
     }
     const auto act3 = act3_layout(level_defs(assets.levels), act_seed(seed));
-    const auto layout = id >= level_ids::kHarrogath ? act5_layout(level_defs(assets.levels), act_seed(seed))
+    const std::vector<Placed> layout = id >= level_ids::kHarrogath ? act5_layout(level_defs(assets.levels), act_seed(seed))
                       : id >= level_ids::kPandemoniumFortress ? act4_layout(level_defs(assets.levels), act_seed(seed))
                       : id >= level_ids::kKurastDocks ? act3.levels
                       : id >= level_ids::kLutGholein ? act2_layout(level_defs(assets.levels), act_seed(seed)) : act1_from_map_seed(level_defs(assets.levels), seed);
     if (std::getenv("DRLG_LAYOUT"))
         for (const auto& placement : layout) std::fprintf(stderr, "layout %d at %d,%d %dx%d dir %d flip %d flags %x\n", placement.level, placement.x, placement.y, placement.width, placement.height, placement.dir, placement.flip, placement.flags);
-    const auto level = level_ids::act_of(id) == 2 ? act3_outdoor_level(assets.levels, act3, id) : outdoor_level(assets.levels, layout, id);
+    const OutdoorLevel level = level_ids::act_of(id) == 2 ? act3_outdoor_level(assets.levels, act3, id) : outdoor_level(assets.levels, layout, id);
     const auto outdoor = generate_outdoor(assets.data, level, level_seed(seed, id));
     pf("level %d at %d,%d size %dx%d\n", id, level.rect.x, level.rect.y, level.rect.width, level.rect.height);
     pf("flags %x\n", outdoor.flags);
-    for (auto [name, grid] : { std::pair{ "g04", &outdoor.g04 }, { "g18", &outdoor.g18 }, { "g2c", &outdoor.g2c } }) {
+    for (auto [name, grid] : { std::pair{ "g04", &outdoor.g04 }, std::pair{ "g18", &outdoor.g18 }, std::pair{ "g2c", &outdoor.g2c } }) {
         pf("%s %dx%d\n", name, outdoor.cells_wide, outdoor.cells_high);
         for (int y = 0; y < outdoor.cells_high; ++y)
             for (int x = 0; x < outdoor.cells_wide; ++x) pf("%x%c", (*grid)[std::size_t(y * outdoor.cells_wide + x)], x + 1 < outdoor.cells_wide ? ' ' : '\n');
@@ -478,6 +479,54 @@ int main(int argc, char** argv) try {
             if (argc > 5) std::ofstream(fs::path(argv[4]) / (std::to_string(seed) + ".txt")) << out.str();
             else std::fputs(out.str().c_str(), stdout);
             if (seed == last) break;
+        }
+        return 0;
+    }
+    // drlg-dump <dir> <seed> <level> pops: its pop zones, then the player at each of $POP_PATH's level subtiles
+    // ("x,y x,y ...") a second apart, the walls a pop hides then and 600 ms on (tools/emu roof_pops.py).
+    if (argc > 4 && std::string(argv[argc - 1]) == "pops") {
+        const char* patch = std::getenv("D2_PATCH_INSTALLER");
+        auto game = d2d::game::load_game_data(dir, patch ? fs::path(patch) : fs::path{}, 1);
+        if (!game) return 1;
+        const auto seed = std::uint32_t(std::stoul(range, nullptr, 0));
+        d2d::game::set_map_seed(*game, seed, dump_difficulty());
+        const auto level = d2d::game::build_level(*game, *game->builder, id);
+        if (!level) return 1;
+        for (const auto& preset : level->pop_presets)
+            for (const auto& zone : preset.zones)
+                std::printf("zone id %d roof %d at %d,%d size %dx%d pad %d\n", zone.id, zone.roof, zone.x, zone.y, zone.width, zone.height, preset.pad);
+        const char* path = std::getenv("POP_PATH");
+        std::istringstream spots(path ? path : "");
+        std::string spot;
+        d2d::game::RoofPops pops;
+        int last_room = -2;
+        std::uint32_t now = 1000;
+        auto hidden_walls = [&](std::uint32_t when) {
+            std::vector<std::string> lines;
+            const auto& shown = level->shown();
+            for (std::size_t cell = 0; cell < shown.size(); ++cell)
+                for (std::size_t index = 0; index < shown[cell].size(); ++index) {
+                    const auto& pick = shown[cell][index];
+                    if (pick.layer != 0 || !pick.tile || !pops.hidden(*level, std::uint32_t(cell), index, pick, when)) continue;
+                    lines.push_back(std::format(" {},{} o{} s{}", cell % std::size_t(level->ds1.width()), cell / std::size_t(level->ds1.width()), int(pick.orient), pick.tile->style));
+                }
+            std::ranges::sort(lines);
+            lines.erase(std::unique(lines.begin(), lines.end()), lines.end());
+            std::string out;
+            for (const auto& line : lines) out += line;
+            return out;
+        };
+        while (spots >> spot) {
+            const auto comma = spot.find(',');
+            if (comma == std::string::npos) continue;
+            const int sub_x = std::atoi(spot.c_str()), sub_y = std::atoi(spot.c_str() + comma + 1);
+            const float cell_x = (float(sub_x) + 0.5f) / 5, cell_y = (float(sub_y) + 0.5f) / 5;
+            const int room = d2d::game::room_of(*level, cell_x, cell_y);
+            const auto around = d2d::game::near_rooms(*game, *level, cell_x, cell_y);
+            pops.moved(*level, room, sub_x, sub_y, around, room != last_room, now);
+            last_room = room;
+            std::printf("at %d,%d\n now%s\n later%s\n", sub_x, sub_y, hidden_walls(now).c_str(), hidden_walls(now + 600).c_str());
+            now += 1000;
         }
         return 0;
     }

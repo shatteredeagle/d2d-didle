@@ -48,11 +48,13 @@
 #include <QWizardPage>
 #ifdef Q_OS_ANDROID
 #include <QDirIterator>
+#include <QEventLoop>
 #include <QGuiApplication>
 #include <QJniEnvironment>
 #include <QJniObject>
 #include <QPalette>
 #include <QScreen>
+#include <QTimer>
 #include <QtCore/qcoreapplication_platform.h>
 #endif
 
@@ -123,6 +125,57 @@ static std::string path_basename(const std::string& path) {
 
 static bool is_iso_path(const QString& path) {
     return QFileInfo(path).suffix().compare("iso", Qt::CaseInsensitive) == 0;
+}
+
+// One file an install writes, `out_name` under its folder: an entry of an
+// ISO (`reader`) or a file on disk (`local`).
+struct InstallJob {
+    std::string out_name;
+    std::uint64_t size{};
+    std::shared_ptr<iso9660::Reader> reader;
+    iso9660::Entry entry;
+    std::filesystem::path local;
+};
+
+// Every file of the ISO at `iso` that dest_target names.
+static void collect_from_iso(const std::filesystem::path& iso, std::vector<InstallJob>& out) {
+    auto opened = iso9660::Reader::open(iso);
+    if (!opened) return;
+    auto reader = std::make_shared<iso9660::Reader>(std::move(*opened));
+    for (const auto& entry : reader->entries()) {
+        if (entry.directory) continue;
+        auto name = dest_target(path_basename(entry.path));
+        if (name.empty()) continue;
+        out.push_back({std::move(name), entry.size, reader, entry, {}});
+    }
+}
+
+// False: the file couldn't be read or written whole (a truncated ISO, a full disk). It's written to a
+// sibling and renamed over `out` once whole, so a failed copy leaves what was there; the sibling is removed.
+static bool copy_one(const InstallJob& job, const std::filesystem::path& out) {
+    std::error_code error;
+    std::filesystem::create_directories(out.parent_path(), error);
+    auto partial = out;
+    partial += ".part";
+    bool written = false;
+    if (job.reader) {
+        std::vector<std::byte> bytes(job.entry.size);
+        const bool read = job.entry.size == 0 || job.reader->read(job.entry.lba, job.entry.size, bytes.data());   // short: not written
+        if (read) {
+            std::ofstream file(partial, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            file.close();
+            written = bytes.size() == job.size && file.good();
+        }
+    } else {
+        written = std::filesystem::copy_file(job.local, partial, std::filesystem::copy_options::overwrite_existing, error) && !error;
+    }
+    if (written) {
+        std::filesystem::rename(partial, out, error);
+        written = !error;
+    }
+    if (!written) std::filesystem::remove(partial, error);
+    return written;
 }
 
 static QString default_dest() {
@@ -281,7 +334,7 @@ private:
 // ---------------------------------------------------------------------------
 class DestPage : public QWizardPage {
 public:
-    explicit DestPage(QString initial) {
+    explicit DestPage(const QString& initial) {
         setTitle(tr("Choose install location"));
         setSubTitle(tr("MPQs will be written here. About 2 GB free needed "
                        "for a full install. Re-running is safe — MPQs "
@@ -350,13 +403,7 @@ public:
     bool isComplete() const override { return done_.load(); }
 
 private:
-    struct Job {
-        std::string out_name;
-        std::uint64_t size{};
-        std::shared_ptr<iso9660::Reader> reader;
-        iso9660::Entry entry;
-        std::filesystem::path local;
-    };
+    using Job = InstallJob;
 
     void do_install(const QStringList& sources, const QString& dest_str) {
         namespace fs = std::filesystem;
@@ -390,7 +437,7 @@ private:
         for (const auto& job : unique) total += job.size;
 
         std::uint64_t written = 0;
-        std::size_t copied = 0, skipped = 0;
+        std::size_t copied = 0, skipped = 0, failed = 0;
         for (const auto& job : unique) {
             const fs::path out = dest / job.out_name;
             const bool already = fs::exists(out, error) &&
@@ -402,12 +449,15 @@ private:
                     .arg(written / (1024 * 1024))
                     .arg(total   / (1024 * 1024)));
             if (already) ++skipped;
-            else { copy_one(job, out); ++copied; }
+            else if (copy_one(job, out)) ++copied;
+            else ++failed;
             written += job.size;
         }
         report_pct(total, total,
-            tr("Done. Copied %1, skipped %2 (already installed).")
-                .arg(copied).arg(skipped));
+            failed ? tr("Copied %1, skipped %2 (already installed); %3 couldn't be written (is the disk full?).")
+                         .arg(copied).arg(skipped).arg(failed)
+                   : tr("Done. Copied %1, skipped %2 (already installed).")
+                         .arg(copied).arg(skipped));
         finish();
     }
 
@@ -420,18 +470,6 @@ private:
         }, Qt::QueuedConnection);
     }
 
-    static void collect_from_iso(const std::filesystem::path& iso,
-                                 std::vector<Job>& out) {
-        auto opened = iso9660::Reader::open(iso);
-        if (!opened) return;
-        auto reader = std::make_shared<iso9660::Reader>(std::move(*opened));
-        for (const auto& entry : reader->entries()) {
-            if (entry.directory) continue;
-            auto name = dest_target(path_basename(entry.path));
-            if (name.empty()) continue;
-            out.push_back({std::move(name), entry.size, reader, entry, {}});
-        }
-    }
     static void collect_from_dir(const std::filesystem::path& dir,
                                  std::vector<Job>& out) {
         std::error_code error;
@@ -444,20 +482,6 @@ private:
             out.push_back({std::move(name),
                            static_cast<std::uint64_t>(dir_entry.file_size(error)),
                            {}, {}, dir_entry.path()});
-        }
-    }
-    static void copy_one(const Job& job, const std::filesystem::path& out) {
-        std::error_code error;
-        std::filesystem::create_directories(out.parent_path(), error);
-        if (job.reader) {
-            auto bytes = job.reader->read(job.entry);
-            std::ofstream(out, std::ios::binary).write(
-                reinterpret_cast<const char*>(bytes.data()),
-                static_cast<std::streamsize>(bytes.size()));
-        } else {
-            std::filesystem::copy_file(
-                job.local, out,
-                std::filesystem::copy_options::overwrite_existing, error);
         }
     }
     void report_pct(std::uint64_t done, std::uint64_t total,
@@ -531,11 +555,12 @@ public:
         // open: the game's files are copied into the app's own folder.
         auto* more = new QPushButton(tr("Copy game files..."), this);
         connect(more, &QPushButton::clicked, this, [this] {
+            if (copying_) return;                                 // a copy still runs (its Cancel may be on its way)
             const QString picked = QFileDialog::getExistingDirectory(this, tr("Your Diablo II folder"));
             if (!picked.isEmpty()) importFolder(picked);
         });
-        // ponytail: the ISO wizard reads std::filesystem paths, which a
-        // content:// pick isn't; copy the ISOs' MPQs on a PC instead.
+        // The ISO wizard reads std::filesystem paths, which a content://
+        // pick isn't: the copy above takes a folder's ISOs too (importFolder).
         install_->setVisible(false);
 #else
         auto* more = new QPushButton(tr("Search more places..."), this);
@@ -1269,21 +1294,80 @@ private:
 
 #ifdef Q_OS_ANDROID
     // Every D2*.MPQ and LODPatch_114d.exe under `tree` (a content:// folder
-    // pick) into the app's folder, which then is the install.
+    // pick) into the app's folder, which then is the install; and the
+    // D2*.MPQs of every CD ISO there, each ISO copied in for the reader
+    // (a path, not a URI), its MPQs taken out, and the copy removed.
     void importFolder(const QString& tree) {
-        QStringList sources;
+        QStringList sources, isos;
         for (QDirIterator entry(tree, QDir::Files, QDirIterator::Subdirectories); entry.hasNext();) {
             entry.next();
             const QString name = entry.fileName();
             if (!mpq_target(name.toStdString()).empty() || name.compare("LODPatch_114d.exe", Qt::CaseInsensitive) == 0)
                 sources << entry.filePath();
+            else if (is_iso_path(name))
+                isos << entry.filePath();
         }
-        if (sources.isEmpty()) {
-            QMessageBox::warning(this, tr("No game files"), tr("No D2*.MPQ files in %1.").arg(tree));
+        if (sources.isEmpty() && isos.isEmpty()) {
+            QMessageBox::warning(this, tr("No game files"), tr("No D2*.MPQ files or CD ISOs in %1.").arg(tree));
             return;
         }
-        if (copyIntoApp(sources).isEmpty()) return;   // cancelled or failed: already said
+        if (!sources.isEmpty() && copyIntoApp(sources).isEmpty()) return;   // cancelled or failed: already said
+        int from_isos = 0;
+        for (const auto& iso : isos) {                                      // one with no D2 MPQs is passed over
+            const QString local = copyIntoApp({ iso });
+            if (local.isEmpty()) return;
+            const int taken = mpqsFromIso(local);
+            QFile::remove(local);
+            if (taken < 0) return;
+            from_isos += taken;
+        }
+        if (sources.isEmpty() && from_isos == 0) {
+            QMessageBox::warning(this, tr("No game files"), tr("No D2*.MPQ files in the CD ISOs in %1.").arg(tree));
+            return;
+        }
         browsed(from_path(d2d::userdir::user_dir("d2d")));   // choose() takes a copied LODPatch_114d.exe
+    }
+
+    // The D2*.MPQs of the ISO at `iso` (in the app's folder) beside it, as
+    // the wizard installs them (collect_from_iso, copy_one); one already
+    // there at its size is kept. On a pool thread; this waits. How many it
+    // holds (0 when it isn't one of the CDs), or -1 when one couldn't be written (said).
+    int mpqsFromIso(const QString& iso) {
+        const QString name = QFileInfo(iso).fileName();
+        QProgressDialog dialog(tr("Taking the game files out of %1...").arg(name), QString(), 0, 0, this);
+        dialog.setWindowModality(Qt::WindowModal);
+        dialog.setMinimumDuration(0);
+        struct Take { std::atomic<bool> finished{ false }, failed{ false }; std::atomic<int> taken{ 0 }; };
+        auto take = std::make_shared<Take>();
+        const auto dest = d2d::userdir::user_dir("d2d");
+        QThreadPool::globalInstance()->start([take, path = to_path(iso), dest] {
+            std::vector<InstallJob> jobs;
+            collect_from_iso(path, jobs);
+            for (const auto& job : jobs) {
+                if (mpq_target(job.out_name).empty()) continue;   // the CDs' Game.exe and DLLs: d2d's own on Android
+                const auto out = dest / job.out_name;
+                std::error_code error;
+                if ((!std::filesystem::exists(out, error) || std::filesystem::file_size(out, error) != job.size) && !copy_one(job, out)) {
+                    take->failed = true;
+                    break;
+                }
+                ++take->taken;
+            }
+            take->finished = true;
+        });
+        QEventLoop wait;
+        QTimer tick;
+        connect(&tick, &QTimer::timeout, &wait, [&] { if (take->finished) wait.quit(); });
+        tick.start(50);
+        wait.exec();
+        tick.stop();
+        dialog.reset();
+        dialog.hide();
+        if (take->failed) {
+            QMessageBox::warning(this, tr("Copy failed"), tr("Could not write the game files from %1 (is the device full?).").arg(name));
+            return -1;
+        }
+        return take->taken;
     }
 
     // No patch layer yet and LODPatch_114d.exe beside the MPQs (copied or
@@ -1298,10 +1382,13 @@ private:
     // Copies `sources` (content:// URIs) into the app's folder under their
     // own names, MPQs lower-cased as the wizard does; a file already there
     // at the same size is kept. The last one's copy, or empty on cancel or
-    // a failed copy.
-    // ponytail: copies on the UI thread, the dialog's setValue keeps it
-    // drawn; a worker thread if a slow card makes it stutter.
+    // a failed copy. The copy runs on a pool thread, the dialog on this
+    // one (a slow card doesn't stall it); this waits in a local event loop.
     QString copyIntoApp(const QStringList& sources) {
+        // One copy at a time: its wait keeps the window live, and a second would write the same .part files.
+        if (copying_) return {};
+        copying_ = true;
+        const std::unique_ptr<bool, void (*)(bool*)> done_copying(&copying_, [](bool* flag) { *flag = false; });
         const QString dest = from_path(d2d::userdir::user_dir("d2d"));
         QDir().mkpath(dest);
         qint64 total = 0;
@@ -1309,37 +1396,80 @@ private:
         QProgressDialog dialog(tr("Copying game files..."), tr("Cancel"), 0, 1000, this);
         dialog.setWindowModality(Qt::WindowModal);
         dialog.setMinimumDuration(0);
-        qint64 done = 0;
-        QString last;
+        dialog.setAutoClose(false);
+        dialog.setAutoReset(false);
+        // What the worker and this thread share: the worker writes, the timer reads.
+        struct Copy {
+            std::atomic<qint64> done{ 0 };
+            std::atomic<int> file{ 0 };            // the source being copied
+            std::atomic<bool> cancel{ false }, finished{ false };
+            enum Outcome : std::uint8_t { copied, cancelled, unopened, unwritten };
+            std::atomic<Outcome> outcome{ copied };
+        };
+        auto copy = std::make_shared<Copy>();
+        QStringList targets;
         for (const auto& source : sources) {
             const QString name = QFileInfo(source).fileName();
             const auto lower = mpq_target(name.toStdString());
-            const QString target = dest + '/' + (lower.empty() ? name : QString::fromStdString(lower));
-            QFile input(source), output(target + ".part");
-            const qint64 size = QFileInfo(source).size();
-            dialog.setLabelText(tr("Copying %1...").arg(name));
-            last = target;
-            if (QFileInfo(target).size() == size) { done += size; continue; }
-            if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
-                QMessageBox::warning(this, tr("Copy failed"), tr("Could not copy %1.").arg(name));
-                return {};
-            }
-            QByteArray chunk;
-            while (!(chunk = input.read(1 << 20)).isEmpty()) {
-                if (output.write(chunk) != chunk.size()) break;
-                done += chunk.size();
-                dialog.setValue(total ? int(done * 1000 / total) : 0);
-                if (dialog.wasCanceled()) { output.remove(); return {}; }
-            }
-            output.close();
-            if (output.error() != QFileDevice::NoError || QFileInfo(output.fileName()).size() != size
-                || (QFile::exists(target) && !QFile::remove(target)) || !output.rename(target)) {
-                output.remove();
-                QMessageBox::warning(this, tr("Copy failed"), tr("Could not copy %1 (is the device full?).").arg(name));
-                return {};
-            }
+            targets << dest + '/' + (lower.empty() ? name : QString::fromStdString(lower));
         }
-        return last;
+        QThreadPool::globalInstance()->start([copy, sources, targets] {
+            const auto finish = [&copy](Copy::Outcome outcome) { copy->outcome = outcome; copy->finished = true; };
+            for (qsizetype index = 0; index < sources.size(); ++index) {
+                copy->file = int(index);
+                const QString& target = targets[index];
+                QFile input(sources[index]), output(target + ".part");
+                const qint64 size = QFileInfo(sources[index]).size();
+                if (QFileInfo(target).size() == size) { copy->done += size; continue; }
+                if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) return finish(Copy::unopened);
+                QByteArray chunk;
+                while (!(chunk = input.read(1 << 20)).isEmpty()) {
+                    if (output.write(chunk) != chunk.size()) break;
+                    copy->done += chunk.size();
+                    if (copy->cancel) { output.remove(); return finish(Copy::cancelled); }
+                }
+                output.close();
+                if (output.error() != QFileDevice::NoError || QFileInfo(output.fileName()).size() != size
+                    || (QFile::exists(target) && !QFile::remove(target)) || !output.rename(target)) {
+                    output.remove();
+                    return finish(Copy::unwritten);
+                }
+            }
+            finish(Copy::copied);
+        });
+        QEventLoop wait;
+        QTimer tick;
+        int shown = -1;
+        connect(&tick, &QTimer::timeout, &wait, [&] {
+            if (copy->finished) wait.quit();
+            // Cancelled: the worker stops at its next chunk; the dialog isn't touched again (a setValue would show it).
+            if (dialog.wasCanceled()) { copy->cancel = true; return; }
+            const int file = copy->file;
+            if (file != std::exchange(shown, file) && file < sources.size())
+                dialog.setLabelText(tr("Copying %1...").arg(QFileInfo(sources[file]).fileName()));
+            dialog.setValue(total ? int(std::min<qint64>(copy->done * 1000 / total, 1000)) : 0);
+        });
+        tick.start(50);
+        wait.exec();
+        tick.stop();
+        // A Cancel the timer didn't see before the worker finished: cancelled all the same. Read before
+        // reset() (it clears it); close() would emit canceled() itself, so reset() (its show timer off) and hide().
+        const bool cancelled = dialog.wasCanceled();
+        dialog.reset();
+        dialog.hide();
+        if (cancelled) return {};
+        const QString name = QFileInfo(sources.value(copy->file)).fileName();
+        switch (copy->outcome.load()) {
+        case Copy::copied: return targets.isEmpty() ? QString{} : targets.last();
+        case Copy::cancelled: return {};
+        case Copy::unopened:
+            QMessageBox::warning(this, tr("Copy failed"), tr("Could not copy %1.").arg(name));
+            return {};
+        case Copy::unwritten:
+            QMessageBox::warning(this, tr("Copy failed"), tr("Could not copy %1 (is the device full?).").arg(name));
+            return {};
+        }
+        return {};
     }
 #endif
 
@@ -1381,6 +1511,9 @@ private:
     QPushButton* addToSteam_{};
     QPushButton* verify_{};
     std::shared_ptr<std::atomic<bool>> verify_cancel_;   // the running verify's Cancel
+#ifdef Q_OS_ANDROID
+    bool copying_ = false;                                // copyIntoApp's worker runs
+#endif
     QPushButton* launch_{};
     QCheckBox* fullscreen_{};
     QCheckBox* widescreen_{};

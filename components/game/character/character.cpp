@@ -146,6 +146,12 @@ std::vector<d2d::d2s::ItemProp> set_props(const GameData& game_data, const std::
     return out;
 }
 
+int armor_speed(const GameData& game_data, const d2d::d2s::Item& item) {
+    const auto info = game_data.rules.item_info.find(item.code);
+    const auto base = game_data.rules.item_base.find(item.code);
+    return info != game_data.rules.item_info.end() && info->second.kind == 1 && base != game_data.rules.item_base.end() ? base->second.speed : 0;
+}
+
 bool gear_active(const d2d::d2s::Item& item) {
     const bool worn = item.location == d2d::d2s::item_location::kEquipped && item.slot >= d2d::d2s::body_location::kFirst && item.slot <= d2d::d2s::body_location::kLast;
     const bool charm = item.location == d2d::d2s::item_location::kStored && item.panel == d2d::d2s::item_panel::kInventory && (item.code == "cm1" || item.code == "cm2" || item.code == "cm3")
@@ -260,6 +266,7 @@ PanelStats panel_stats(const GameData& game_data, const d2d::d2s::Header& header
         const auto cap = std::min<std::int64_t>(75 + sum[std::size_t(kRes[i] + 1)], 95);
         panel.res[std::size_t(i)] = std::clamp<std::int64_t>(sum[std::size_t(kRes[i])] + penalty, -100, cap);
         panel.res_cap[std::size_t(i)] = cap;
+        panel.res_raw[std::size_t(i)] = sum[std::size_t(kRes[i])] + penalty;
     }
     return panel;
 }

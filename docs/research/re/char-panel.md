@@ -83,7 +83,8 @@ six per block, panel coordinates with the same y base as the values:
 | +4 | 162, 163, 270 | 162, 187, 270 | unused |
 | +5 | 270, 160, 310 | 270, 184, 310 | attack rating value |
 
-Languages 6..9 move records 0 and 6 up a pixel once (0x72d844 / 0x72d88c).
+Languages 6..9 move records 0 and 6 up a pixel once (0x72d844 / 0x72d88c;
+d2d: `language_raises_text`).
 
 - **Name**: SkillDesc `str alt` (FUN_004e6e30: +0xe; 0x1506 "an evil
   force" if missing), upper-cased through the table at 0x730578
@@ -513,7 +514,8 @@ type 0x33 (`FUN_00629bb0`; ItemTypes row 51 is `shld`), and state 2 at
 head 1, torso 4, belt 2, feet 3, gloves 0; right hand 10 with a quiver,
 else 7 with a shield, else 6; left hand 9, 5, 8 the same way. Quivers
 have no durability in 1.14d's tables, so 9 and 10 never draw: a quiver
-in the left hand shows frame 8. Drawn (`FUN_004f6480`, colour -1, mode 1)
+in the left hand shows frame 8. Drawn (`FUN_004f6480`, colour -1, mode 1:
+half over what's there, `blit_half_at_anchor`)
 by the bottom-left at x = width − 0x3c (`0x71146c`), bottom 0x6e; with
 the automap up (UI 10, `FUN_004538d0`) at bottom 0x8c, or 0xb7 when
 `FUN_0047a560` finds a player hostile to us. Checked against game.exe by
@@ -525,6 +527,44 @@ drawn by `draw_durability_icons` (panels.cpp) before the automap. The
 hostile shift reads `View::hostile_to_us`: the host's relations, any
 player's bit 8 toward ours (`FUN_0047a560`'s `FUN_004dc440(record, local,
 8)`), on the wire with the View (`test_hostility_world`).
+
+**Ammunition alerts** (`FUN_00497e00`, from `FUN_00456ee0` right after the
+durability alerts and under the same gate). It clears the six column bytes
+at `0x7befb4`, then:
+
+1. The mismatch, one icon (frame 2): either hand's item (slots 4 and 5,
+   `FUN_0063bde0`) has an ItemTypes Shoots (`FUN_0062e6f0`, `+0xc`) and the
+   other hand is empty or not of that type (`FUN_00629bb0`).
+2. Slots 4 and 5 (`0x722374`, count `0x72237c`), each with an item whose
+   Items qntwarning (`FUN_00629800`, `+0x136`) is not 0: its row of the
+   table at `0x722380` (five rows of five dwords, count `0x7223e4`: the
+   qntwarning, the first frame, three limits). The total is the item's
+   quantity (stat 0x46) and, unless it is magic or better (`FUN_0062a0f0`,
+   quality 4..9), that of every other item in the inventory walk
+   (`FUN_0063b2c0`, `FUN_0063dfa0`) on page 0 (`FUN_00628250`) with the same
+   Items `+0x80` (the code). A worn item's page is 0xff (`FUN_00562a30`), so the
+   other hand's stack and the swap weapons' don't count. The total is compared
+   unsigned: at or under the third limit the frame + 2, the second + 1, the
+   first + 0, above it none.
+
+| qntwarning | items (1.14d's tables) | frame | limits |
+|---|---|---|---|
+| 1 | arrows, bolts | 0 | 50, 25, 10 |
+| 2 | javelins, throwing spears | 3 | 15, 10, 5 |
+| 3 | throwing potions | 6 | 5, 4, 2 |
+| 4 | throwing knives | 9 | 15, 10, 5 |
+| 5 | throwing axes | 12 | 5, 4, 2 |
+
+`FUN_00497c50` draws the frame of `Panel\Invwarn` (`0x6d9f98`, loaded into
+`0x7bef24` by `FUN_004967f0`; 24 frames, 40 × 41) by the bottom-left at
+x = width − 0x37 less 0x28 for each column taken before it, bottom 0x9b;
+with the automap up 0xb9, or 0xe4 when `FUN_0047a560` finds a player
+hostile to us (`FUN_004f6480`, colour -1, mode 5). Checked against game.exe
+by `tools/emu/ammo_alerts.py` (22000 cases, seeds 1 and 7, all match).
+
+d2d: `rules::ammo_hand` / `ammo_stacks` / `ammo_icons` (ammo_alert.hpp),
+built each frame in `ClientSession::draw` and drawn by `draw_ammo_icons`
+(panels.cpp) after the durability alerts.
 
 **Stamina** (server). Regen `FUN_00580500` each frame (`FUN_00580810`
 event 3, after life `FUN_00580610` and mana `FUN_005806f0`): by mode
@@ -595,6 +635,19 @@ items' part (`item_max`) and Battle Orders' (`bo_life` / `bo_mana`).
   two-handed, `FUN_0063d340` == 2). Each at the slot box's left + dx, bottom + dy from
   0x7220b0 (torso 2,-2; belt 0,-1; feet -1,-4; head 0,-1; gloves -1,-2; neck / rings 0,-1;
   hands 0,-2), +4 / -4 for weapon set II.
+- **A body slot's box under the mouse** (`FUN_004873a0` walks the box table at 0x7bcc58,
+  stride 0x14, {left, right, top, bottom}, and passes the index to `FUN_00487230`; EAX the
+  inventory, EBX the player). With an item on the cursor (`FUN_0063c1e0`): the box index to
+  0x7bcc20, the highlight 0x721e4c / 0x721e50 to -1, no hovered item (0x7bcbf4 / 0x7bcbf8 0),
+  0x7bcbe8 1. Else the item in that slot (`FUN_0063bde0`), except on box 4 or 5 while the
+  hands wield two-handed (`FUN_0063d340` == 2) with an item in either: `first` is the right
+  hand's, else the left's. A full box shows `first` unless either is of type xbow
+  (`FUN_00629bb0` 0x23) or bow (0x1b), which keep their own; an empty one shows `first` only in
+  panel mode 4 (0x7bcbf0: a store's repair button on), else nothing. A hovered item sets
+  0x7bcbf4 / 0x7bcbf8 and 0x7bcbe8 1; a new one takes its box's centre x and top / bottom as the
+  highlight (0x721e3c..0x721e48). d2d: `rules::arm_box_item` (`wear.hpp`), the inventory hover
+  (`draw_inventory`) and the repair click (`update.cpp`); `tools/emu/arm_box.py
+  --mutation-check`, `test_arm_box`.
 - **Grid colours** (`FUN_00483ff0` -> `FUN_004839d0`): every cell of an item filled with
   draw mode 0 (25 % over what's there): `DAT_007bcad8[kind]` = nearest palette colour of
   (0x80,0,0) red, (0,0x80,0) green, (0,0,0x80) blue, (0x80,0x80,0), (0x80,0x40,0x40)
@@ -630,15 +683,25 @@ items' part (`item_max`) and Battle Orders' (`bo_life` / `bo_mana`).
   `0x490780`, `0x490ba0`, `0x490fc0`, `0x4912a0`, `0x498870`, `0x498a90`; the
   other handlers were not read for what they do with it. A second click on
   the item in `0x487740` is refused, so it shows red and is inert until the
-  list is gone. Not traced: the sweep that removes it (the
-  other flag-2 lists in `FUN_006251f0`'s callers are skill states hung on
-  units, `0x4d2d70` state 0x56, `0x4f2450` state 0xc). The grid walk only takes
+  list is gone. `FUN_006251f0` puts its third argument in the list's
+  `+0x18`, and the client's per-frame unit pass (`FUN_00465aa0` ->
+  `FUN_00463cc0` / `FUN_00463c90` -> `FUN_00480810`, whose type switch
+  has items, case 4) first calls `FUN_00627460(unit, 0)`, which takes 1
+  off `+0x18` of each flag-2 list and frees it below 1 (`0x62749b`): the
+  mark is on for the 12 client frames after the use. The grid walk only takes
   nodes with `FUN_0063e020` == 1, so the item on the cursor (`d2s` location 4)
   is never tinted; d2d keeps it in `View::held`, not in the list, and
   `session/draw.cpp` passes no mouse while it is held, so no cell goes green
-  (`FUN_00487000` leaves `0x7bcbe4` clear with an item in hand). d2d: World
-  applies a pickup or move at once, so no frame has the item in the pending
-  window; `ponytail:` at `tint_cells` keeps that.
+  (`FUN_00487000` leaves `0x7bcbe4` clear with an item in hand). In
+  `FUN_00487740` the mark goes on in two branches: the Cube's right-click
+  (`0x487830`, after `FUN_00478680`) and a use sent as C->S 0x20
+  (`0x4878fb`, after `FUN_004786d0`); a book (`trs`, `bks`, `bkd`) only
+  selects its text. d2d: the session's `use_marks`
+  (`rules::use_marks.hpp`, `tests/test_use_marks.cpp`) marks an item on
+  `cmd::UseItem`, refuses a second use while marked, and counts down each
+  client frame; `draw_inventory` passes it to `tint_cells` as
+  `stat_list_flag_2`; the Cube's right-click (session/update.cpp) marks it
+  the same way. Not ported: the other callers above (not read).
 - **800x600 border** (`FUN_00499450`, mode 2): `PANEL\800BorderFrame` frames 0..4 round a
   left panel (`FUN_00498630`), 5..9 a right one (`FUN_00498700`), before the panels.
 - **Close buttons**: `PANEL\buysellbtn` 10 (11 held): the inventory's at W - 80 - 0x12e,

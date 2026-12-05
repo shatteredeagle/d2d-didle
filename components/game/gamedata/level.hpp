@@ -17,6 +17,7 @@
 #include <mpq.hpp>
 #include <outdoor.hpp>
 #include <outdoor_data.hpp>
+#include <pops.hpp>
 #include <rules.hpp>
 #include <tile_pick.hpp>
 #include <txt.hpp>
@@ -106,7 +107,12 @@ struct Level {
     // was when the room it lies in came up, none if that was before its own.
     // no_fade: the tile's flag 4 (never_fades): a wall in front stays opaque.
     // frame / frames: an Animate preset's frame (drlg::PlacedTile), 0 frames when not animated.
-    struct Pick { std::uint8_t layer, orient; const d2d::dt1::Tile* tile; bool hidden = false; std::uint8_t cell = 0; const d2d::dt1::Tile* stamp = nullptr; bool no_fade = false; std::uint8_t frame = 0, frames = 0; };
+    // group: the entry's draw group (flags >> 14 & 7: each layer that lists it, its DS1 layer + 1, OR'd in by
+    // FUN_0066db20); the floor pass draws groups 1 and 2 (FUN_004de730). 0: not from a room's lists.
+    // pops: what a roof pop does to it (RoofPops): kPopNever (tile flag 0x100, the word's bit 28) never, kPopShown
+    // (0x200, bit 26) hidden until the player stands in the zone, any other wall of the zone's roof style hides then.
+    struct Pick { std::uint8_t layer, orient; const d2d::dt1::Tile* tile; bool hidden = false; std::uint8_t cell = 0; const d2d::dt1::Tile* stamp = nullptr; bool no_fade = false; std::uint8_t frame = 0, frames = 0, group = 0, pops = 0; };
+    static constexpr std::uint8_t kPopNever = 1, kPopShown = 2;
     // A tile's flag 4 as the DRLG makes it (FUN_0066dc50): the DS1 word's bit 3
     // or bit 26, or the DT1 tile's material flags bit 0; FUN_004dd180 then
     // never fades it (walls.md).
@@ -196,7 +202,7 @@ struct Level {
         if (!unit_blocked(x, y)) return { x, y };
         for (int ring = 1; ring < 200; ++ring)
             for (int i = -ring; i <= ring; ++i)
-                for (auto [offset_x, offset_y] : { std::pair{ i, -ring }, { i, ring }, { -ring, i }, { ring, i } })
+                for (auto [offset_x, offset_y] : { std::pair{ i, -ring }, std::pair{ i, ring }, std::pair{ -ring, i }, std::pair{ ring, i } })
                     if (!unit_blocked(x + float(offset_x) * 0.2f, y + float(offset_y) * 0.2f))
                         return { x + float(offset_x) * 0.2f, y + float(offset_y) * 0.2f };
         return { x, y };
@@ -297,6 +303,11 @@ struct Level {
     // level tile x, y and DT1 material flags (2 water: FUN_005b2700's spots).
     struct Floor { int x, y; std::uint16_t material; };
     std::vector<std::vector<Floor>> room_floors;
+    // Its presets with LvlPrest Pops (drlg::pop_zones, each preset placed once) and each room's (by `rooms` index,
+    // -1 none): the roofs a player under them hides (RoofPops). pad: LvlPrest PopPad.
+    struct PopPreset { int pad = 0; std::vector<d2d::drlg::PopZone> zones; };
+    std::vector<PopPreset> pop_presets;
+    std::vector<int> room_pops;
     // Plain outdoor rooms on a road cell (g2c 0x80; room data +0x54 & 0x80):
     // FUN_00552560 (FUN_0061abb0) places no object groups there.
     std::vector<bool> road_rooms;
@@ -436,6 +447,10 @@ std::optional<std::vector<std::uint32_t>> camp_room1_seeds(const GameData& game_
 void place_objects(const GameData& game_data, GameData::LevelBuilder& builder, Level& level);
 // Room `index` of `level` coming into play.
 d2d::rules::Rng room_objects(const GameData& game_data, Spawning& spawning, const Level& level, std::size_t index);
+// A champion, or a unique and its minions, of MonStats row `row` at a random spot of room `index`, where `fits`
+// (type, level subtile) says a monster can stand now. In none of the level's spawns: the caller makes them.
+std::vector<d2d::rules::Spawn> room_pack(const GameData& game_data, Spawning& spawning, const Level& level, std::size_t index, int row,
+                                         const std::function<bool(int, int, int)>& fits);
 // The level's collision as room_objects sees it, level subtiles row-major: drlg-dump drops.
 std::vector<std::uint16_t> object_collision(const Spawning& spawning, const Level& level);
 // Every room of the level that populates has (the objrgn record's +4 reaching it).

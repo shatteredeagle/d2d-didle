@@ -10,6 +10,7 @@
 #include "internal.hpp"
 #include "items/items.hpp"
 #include "items/use_item.hpp"
+#include "near_players.hpp"
 #include "panels/controls.hpp"
 #include "panels/panels.hpp"
 #include "panels/party.hpp"
@@ -27,6 +28,7 @@
 #include "skills/tree_close.hpp"
 #include "ui.hpp"
 
+#include <ammo_alert.hpp>
 #include <combat.hpp>
 #include <cues.hpp>
 #include <d2s_items.hpp>
@@ -37,6 +39,7 @@
 #include <level.hpp>
 #include <level_ids.hpp>
 #include <light.hpp>
+#include <loading_screen.hpp>
 #include <log.hpp>
 #include <monster_ids.hpp>
 #include <panel_view.hpp>
@@ -45,6 +48,7 @@
 #include <rules.hpp>
 #include <shake.hpp>
 #include <staff_show.hpp>
+#include <text_units.hpp>
 #include <userdir.hpp>
 #include <wear.hpp>
 
@@ -120,6 +124,16 @@ auto ClientSession::trade_result(const ev::TradeResult& result, int mouse_x, int
 auto ClientSession::draw(std::vector<std::uint8_t>& framebuffer, const Mouse& mouse, std::uint32_t frame_ms) -> void {
     present_skill_pad();
     const int screen_w = fb_width(framebuffer);
+    if (act_load.take_draw()) {
+        // FUN_004565e0: the screen cleared, the loading DC6's frame (0x7a2a6c, 0 at the start: FUN_00456550).
+        std::ranges::fill(framebuffer, std::uint8_t(0));
+        if (scene && scene->loading_screen.frames_per_direction() > 0) {
+            const auto& frame = scene->loading_screen.frame(0, 0);
+            const auto [left, bottom] = d2d::rules::loading_screen_spot(screen_w, int(kScreenHeight));
+            blit_sprite(framebuffer, frame, scene->pal, left, bottom - int(frame.height));
+        }
+        return;
+    }
     if (screen_w == int(kScreenWidth)) {
         draw_view(framebuffer, nullptr, mouse, frame_ms);
         draw_touch(framebuffer);
@@ -179,6 +193,23 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         // The other units slide too, drawn at the blend (the party camera
         // and the lights read them there) and put back as the frame ends;
         // a jump (a teleport or level change) or an unmatched unit snaps.
+        // The client's own room lists (unit_filing), from the tick's positions: filed before the slide
+        // below moves the units, so each room change keeps the once-a-tick walk order.
+        std::vector<int> in_play;
+        if (view.level) {
+            for (const auto& [room_level, room] : d2d::game::near_rooms(*world.game_data, *view.level, unit.x, unit.y))
+                if (room_level == view.level) in_play.push_back(room);
+            if (view.level != unit_filing_level) { unit_filing.clear(); unit_filing_level = view.level; }
+            std::vector<client::UnitFiling::Unit> filing;
+            filing.reserve(view.others.size() + view.monsters.size() + view.pets.size() + view.party_pets.size() + 1);
+            const auto file = [&](int type, int id, const d2d::game::UnitState& filed) {
+                filing.push_back({ type, std::uint32_t(id), d2d::game::room_of(*view.level, filed.x, filed.y), filed.room_stamp });
+            };
+            for (const auto& other : view.others) file(0, int(other.id), other.unit);
+            for (const auto& monster : view.monsters) file(1, monster.id, monster.unit);
+            for (const auto& pet : client::near_pets(view)) file(1, pet.id, *pet.unit);
+            unit_filing.step(filing, in_play);
+        }
         const SlidGuard slid = g_unit_slide ? SlidGuard(slide_units(view, slide_from, blend)) : SlidGuard();
         if (!coop.empty()) {
             // Local co-op: the camera eases to the party's middle (one screen,
@@ -219,9 +250,6 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             if (ground_arrival_level != view.level) { ground_arrival.clear(); ground_arrival_level = view.level; }
             std::vector<std::pair<int, int>> lying;
             for (const auto& item : view.ground) lying.emplace_back(item.id, d2d::game::room_of(*view.level, item.x, item.y));
-            std::vector<int> in_play;
-            for (const auto& [room_level, room] : d2d::game::near_rooms(*world.game_data, *view.level, unit.x, unit.y))
-                if (room_level == view.level) in_play.push_back(room);
             ground_arrival.step(lying, in_play);
             std::vector<std::uint32_t> arrival;
             for (const auto& item : view.ground) arrival.push_back(ground_arrival.of(item.id));
@@ -245,7 +273,10 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             for (const auto& said : std::exchange(net_game->overheads, {})) {
                 const auto number = overhead_string(said.type, said.text);
                 const auto unit_key = std::uint64_t(said.type) << 32 | said.id;
-                const bool own_text = !number && said.type == 0 && overhead_text_shown(said.language, said.text);
+                const bool own_text = !number && said.type == 0 && overhead_text_shown(said.language, said.text, scene->language);
+                // The newer node replaces a voice line's too (ours: the hero's local id, not the host's).
+                const bool on_us = said.type == 0 && said.id == net_game->self_id;
+                subtitles.erase(d2d::game::unit_key(int(said.type), on_us ? hero.id : int(said.id)));
                 if (said.text.empty() || (!number && !own_text)) { net_said.erase(unit_key); continue; }   // a new message replaces the old, shown or not
                 net_said[unit_key] = { number.value_or(0), frame_ms + std::uint32_t(overhead_frames(said.text.size())) * kTickMs, own_text ? said.text : std::string{} };
             }
@@ -290,6 +321,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         if (net_game)
             for (const int row : net_game->self_states) if (std::size_t(row) < scene->state_names.size()) look_states.emplace_back(scene->state_names[std::size_t(row)]);
         player_look.x = view.player.x; player_look.y = view.player.y;
+        player_look.id = net_game ? net_game->self_id : std::uint32_t(hero.id);
         dress(*scene, player_look, -1, look_states, &state_clock, { view.armor_pool, view.armor_max });
         // Setfunc 7 (FUN_004d9090: Hurricane's) plays the prgsound of the state's skill (its stat 0x15e)
         // on the unit as it comes on; remfunc 4 (FUN_004d90f0) stops it as it goes (stop_owners).
@@ -307,6 +339,22 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         flash(*scene, player_look, view.one_shots);
         if (net_game)   // our own overhead text: the host sends it on our unit like another player's
             if (const auto own = net_said.find(net_game->self_id); own != net_said.end()) { player_look.says = own->second.string; player_look.said = own->second.text; }
+        // A voice line's subtitle (languages 6, 7, 9: rules::voice_subtitle). FUN_0049f410 frees a unit's
+        // old node for the new one, so a unit has a subtitle or a host message, whichever came last: each
+        // erases the other where it is set (here, take_heard_sounds).
+        std::erase_if(subtitles, [&](const auto& entry) { return frame_ms >= entry.second.until; });
+        if (const auto own = subtitles.find(d2d::game::unit_key(d2d::game::kSoundOnPlayer, hero.id)); own != subtitles.end()) {
+            player_look.says = own->second.string;
+            player_look.said.clear();
+        }
+        for (auto& drawn : extra) {
+            std::uint64_t key = 0;
+            if (drawn.npc <= -4000 && std::size_t(-4000 - drawn.npc) < view.others.size())
+                key = d2d::game::unit_key(d2d::game::kSoundOnPlayer, int(view.others[std::size_t(-4000 - drawn.npc)].id));
+            else if (drawn.npc <= -10 && drawn.npc > -4000 && std::size_t(-10 - drawn.npc) < view.monsters.size())
+                key = d2d::game::unit_key(d2d::game::kSoundOnMonster, int(view.monsters[std::size_t(-10 - drawn.npc)].id));
+            if (const auto said = key ? subtitles.find(key) : subtitles.end(); said != subtitles.end()) { drawn.says = said->second.string; drawn.said.clear(); }
+        }
         // A state gone plays its offsound once, where it was; one leaving the
         // view with its unit (the in_view box, 14 cells) hasn't ended.
         for (auto& [key, seen] : state_clock.seen)
@@ -324,7 +372,8 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                  : pmode == kModeDD ? kModeDT : pmode >= 0 ? pmode : unit.walking ? (run_on ? kModeRN : town ? kModeTW : kModeWL) : town ? kModeTN : kModeNU;
         std::uint32_t mode_ms = unit.mode_ms;
         float rate = pmode >= 0 && pmode != kModeDD ? view.prate : 1.f;
-        // A walk, run or town walk plays at the walk's rate, not AnimData's (FUN_00623f50).
+        // A walk, run or town walk plays at the walk's rate, not AnimData's (FUN_00623f50; the mode's
+        // AnimData record, `composite`, as FUN_00620f00 keeps it at unit +0x50, its speed +0xc).
         if (pmode < 0 && !view.ghost && (mode == kModeWL || mode == kModeRN || mode == kModeTW))
             if (const auto& walk_anim = scene->composite(cls, mode, view.gfx); walk_anim.speed || walk_anim.cof_speed)
                 rate = float(d2d::rules::moving_anim_rate(mode == kModeRN, view.walk_percent)) / float(walk_anim.speed ? walk_anim.speed : walk_anim.cof_speed);
@@ -368,21 +417,35 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
         int holy_shield = 0;
         if (const auto skill = scene->skills.by_name.find("Holy Shield"); skill != scene->skills.by_name.end() && std::ranges::contains(view.buffs, skill->second))
             holy_shield = d2d::game::skill_level(*scene, character, skill->second, {});
-        // The worn items' durability alerts (FUN_00497fe0): not with the
-        // inventory (UI 1), a store (0xc) or an NPC's item panel (0xe) up.
+        // The worn items' durability alerts (FUN_00497fe0) and the hands' ammunition
+        // alerts (FUN_00497e00): not with the inventory (UI 1), a store (0xc) or
+        // an NPC's item panel (0xe) up.
         // With the automap up, FUN_0047a560 (a player hostile to us: the
         // View's hostile_to_us, from the host's relations) moves them 0x2b lower.
         std::vector<d2d::rules::DurabilityIcon> durability_icons;
+        std::vector<d2d::rules::AmmoIcon> ammo_icons;
         if (!inv_open && store.npc < 0 && !use_item.open()) {
-            std::array<d2d::rules::DurabilitySlot, 7> slots{};
-            for (std::size_t index = 0; index < slots.size(); ++index) {
+            const auto worn_at = [&](int slot) -> const d2d::d2s::Item* {
                 const auto worn = std::ranges::find_if(character.items, [&](const d2d::d2s::Item& item) {
-                    return item.location == d2d::d2s::item_location::kEquipped && item.slot == d2d::rules::kDurabilitySlots[index];
+                    return item.location == d2d::d2s::item_location::kEquipped && item.slot == slot;
                 });
-                slots[index] = d2d::rules::durability_slot(scene->rules, worn != character.items.end() ? &*worn : nullptr);
-            }
+                return worn != character.items.end() ? &*worn : nullptr;
+            };
+            std::array<d2d::rules::DurabilitySlot, 7> slots{};
+            for (std::size_t index = 0; index < slots.size(); ++index)
+                slots[index] = d2d::rules::durability_slot(scene->rules, worn_at(d2d::rules::kDurabilitySlots[index]));
             durability_icons = d2d::rules::durability_icons(slots, int(kScreenWidth), automap.open, view.hostile_to_us);
+            const auto* right = worn_at(d2d::d2s::body_location::kRightArm);
+            const auto* left = worn_at(d2d::d2s::body_location::kLeftArm);
+            ammo_icons = d2d::rules::ammo_icons({ d2d::rules::ammo_hand(scene->rules, right, left), d2d::rules::ammo_hand(scene->rules, left, right) },
+                                                d2d::rules::ammo_stacks(character.items), int(kScreenWidth), automap.open, view.hostile_to_us);
         }
+        std::vector<std::uint32_t> npc_ids;                       // a joined game's: the host's ids
+        if (net_game)
+            for (std::size_t i = 0; i < view.level->npcs.size(); ++i) {
+                const auto* host_npc = net_npc(int(i));
+                npc_ids.push_back(host_npc ? host_npc->id : 0);
+            }
         render_ingame(framebuffer, *scene, *view.level, ui_cls,
                       view.gfx,
                       character.name, character.hardcore,
@@ -396,7 +459,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                       !(pmode == kModeDD && !view.corpses.empty()),    // dead, the corpse lies there instead
                       &player_look, alt_held || pad_show_items || touch_show_loot_labels() || function_held(keys::kShowItems),   // Alt, or a slot bound to Show Items
                       Hud{ view.poisoned, view.running, run_down, character.header.weapon_set != 0, coop_hud_hidden() || touch_compact,
-                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class, &durability_icons }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes);
+                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class, &durability_icons, &ammo_icons, &use_marks }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes, npc_ids);
         for (const auto& body : view.bodies)                       // local co-op: a body being raised
             if (body.raisers > 0 || body.raised > 0) {
                 const float dx = body.x - cam_x, dy = body.y - cam_y;
@@ -470,7 +533,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             if (with.empty())
                 if (const auto partner = net_game->units.find(trade.with); partner != net_game->units.end()) with = partner->second.name;
             draw_trade(framebuffer, *scene, trade.state, with.empty() ? std::string("Another player") : with, character.name, theirs, trade.ours, trade.their_gold,
-                       trade.our_gold, nullptr, held ? -1 : mouse.x, held ? -1 : mouse.y, nullptr);
+                       trade.our_gold, nullptr, held ? -1 : mouse.x, held ? -1 : mouse.y, nullptr, character.header.active_difficulty());
         }
         draw_portraits(framebuffer, left_panel_open());
         use_item::draw(framebuffer, *scene, use_item, held ? &*held : nullptr, mouse.x, mouse.y, frame_ms);
@@ -526,7 +589,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                             tip += bound;
                         }
                 const int bottom = int(kScreenHeight) - 0x32 - 0x1a;
-                draw_hover_text(framebuffer, *scene, { { std::move(tip), kTxtWhite } }, button_x - 3, button_x - 3, bottom, bottom);
+                draw_hover_text(framebuffer, *scene, { { std::move(tip), kTextWhite } }, button_x - 3, button_x - 3, bottom, bottom);
             }
         draw_kept_hover(framebuffer, *scene, item_tip);   // over the panels' gold and close buttons and the stash (FUN_00503000)
         draw_hud_hovers(framebuffer, *scene, hud_hovers);
@@ -577,18 +640,22 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
 // calls it on the message after setting the font, as the edit box does.
 auto ClientSession::wrap_chat(const std::string& text, int width) const -> std::vector<std::string> {
     const auto& font = scene->font_chat.line_height() > 0 ? scene->font_chat : scene->font;
-    return d2d::font::wrap_edit_box(text, width, [&](unsigned char code) {
+    return d2d::font::wrap_edit_box(text, width, [&](char16_t code) {
         if (const auto* glyph = font.find(code)) return int(glyph->width);
         return 0;
-    });
+    }, scene->language);
 }
 
 // A chat line (FUN_0049e3a0): it stays 10 s, wrapped to the screen's width
 // - 70 (at most 6 lines); past 18 lines on screen the oldest message goes,
 // one message an add, however many lines that leaves.
 auto ClientSession::add_chat(const std::string& text, int colour, std::size_t gold) -> void {
+    // The wrap writes each unit back as UTF-8 (a raw Latin-1 byte becomes two), so the
+    // name's end is counted in units and found again in the wrapped first line.
+    const std::size_t gold_units = d2d::tbl::unit_count(std::string_view(text).substr(0, gold));
     auto wrapped = wrap_chat(text, int(kScreenWidth) - 70);
     wrapped.resize(std::min<std::size_t>(wrapped.size(), 6));
+    if (!wrapped.empty()) gold = d2d::tbl::first_units(wrapped.front(), gold_units).size();
     const std::uint32_t message = chat_lines.empty() ? 0 : chat_lines.back().message + 1;
     for (auto& line : wrapped) {
         chat_lines.push_back({ std::move(line), now_ms + 10000, colour, gold, message });
@@ -638,14 +705,13 @@ auto ClientSession::draw_chat(std::vector<std::uint8_t>& framebuffer, bool left_
     // FUN_00502970, width W - 0x109. A trailing space stays when it fits
     // and the next word does not (FUN_00526d30). Language ids 6, 8 and 9
     // (JPN, SIN, CHI: rows of the language table at 0x7303d8) break on that
-    // function's other rule (wrap_edit_box's language_id). d2d reads only
-    // LNG\ENG's tables (gamedata_load.cpp), the language of id 0 (row 0,
-    // which 0x525260 halts unless its id is 0), so it passes 0.
+    // function's other rule (wrap_edit_box's language_id): the install's
+    // (FUN_00525150, Scene::language).
     const std::vector<std::string> lines = chat_typing->empty() ? std::vector<std::string>{ std::string{} }
-        : d2d::font::wrap_edit_box(*chat_typing, kWidth - 0x109, [&](unsigned char code) {
+        : d2d::font::wrap_edit_box(*chat_typing, kWidth - 0x109, [&](char16_t code) {
               if (const auto* glyph = font.find(code)) return int(glyph->width);
               return 0;
-          });
+          }, scene->language);
     const auto shown = std::min<std::size_t>(lines.size(), 3);
     for (std::size_t i = 0; i < shown; ++i)
         font.draw_tinted(framebuffer, kScreenWidth, kScreenHeight, pal, 0x83, kHeight - 0x58 + 15 * int(i) - font.line_height() + 1, lines[i], 255, 255, 255);
@@ -729,7 +795,7 @@ auto ClientSession::draw_pad_hint(std::vector<std::uint8_t>& framebuffer) -> voi
 // %u); 0x12 is 0x2afd as is (its eclipse, quake and sound: update.cpp's
 // event loop).
 // A party line (0x5a event 7, FUN_0049e8f0): `sub` 1..11 by its table, naming `who`; "" else.
-auto ClientSession::party_text(int sub, std::string who) const -> std::string {
+auto ClientSession::party_text(int sub, const std::string& who) const -> std::string {
     static constexpr std::array<std::uint16_t, 11> kParty{ 0x277a, 0x277b, 0xfba, 0xfbb, 0xfbc, 0xfbd, 0xfbe, 0xfbf, 0xfc0, 0x277c, 0x277d };
     if (sub < 1 || sub > 11 || who.empty()) return {};
     auto line = string_id(*scene, kParty[std::size_t(sub - 1)]);
@@ -763,7 +829,7 @@ auto ClientSession::event_text(const NetGame::Event& event) const -> std::string
         else if (event.sub == 1 && event.second.empty() && event.argument < scene->monsters.types.size()) {
             const auto& key = scene->monsters.types[event.argument].name_key;
             const auto found = lookup_string(*scene, key);
-            killer = found ? u16_to_latin1(*found) : key;
+            killer = found ? u16_to_utf8(*found) : key;
         } else if (event.sub == 1 && !event.second.empty() && event.second_id < scene->superuniques.size()) {
             killer = scene->superuniques[event.second_id].name;
             slain_by = 0xe40;
@@ -774,7 +840,7 @@ auto ClientSession::event_text(const NetGame::Event& event) const -> std::string
                 else {
                     const std::string key(builder.objects.get(row->second, "Name"));
                     const auto found = lookup_string(*scene, key);
-                    killer = found ? u16_to_latin1(*found) : key;
+                    killer = found ? u16_to_utf8(*found) : key;
                 }
             }
         }
@@ -784,7 +850,7 @@ auto ClientSession::event_text(const NetGame::Event& event) const -> std::string
         std::string who;
         if (net_game)
             if (const auto found = net_game->units.find(std::uint64_t(event.argument)); found != net_game->units.end()) who = found->second.name;
-        return party_text(event.sub, std::move(who));
+        return party_text(event.sub, who);
     }
     case 8: return event.name + text(0xfcc);                   // " is busy"
     case 9: return text(0xfcf);
@@ -892,7 +958,7 @@ auto ClientSession::draw_portraits(std::vector<std::uint8_t>& framebuffer, bool 
             while (!text.empty() && font.measure(text) > 0x2e) text.pop_back();
             font.draw(framebuffer, kScreenWidth, kScreenHeight, pal, x + 8, 0x37 - font.line_height() + 1, text);
         }
-        while (!name.empty() && font.measure(name) > 0x42) name.pop_back();
+        while (!name.empty() && font.measure(name) > 0x42) d2d::tbl::pop_unit(name);   // whole units of the UTF-8 name
         font.draw(framebuffer, kScreenWidth, kScreenHeight, pal, std::max(x + 0x16 - font.measure(name) / 2, 0), name_y - font.line_height() + 1, name);
         name_y = name_y == 0x48 ? 0x52 : 0x48;
         x += 0x38;
@@ -937,7 +1003,7 @@ auto ClientSession::draw_portraits(std::vector<std::uint8_t>& framebuffer, bool 
         if (count == 0) continue;
         auto name = lookup_string(*scene, std::string_view(type.name));
         portrait(icon_of(type, first_class), type.icon_type != 2 || (count == 1 && type.draw_life) ? first_life : -1,
-                 name ? u16_to_latin1(*name) : std::string{}, type.icon_type == 2 ? count : 0);
+                 name ? u16_to_utf8(*name) : std::string{}, type.icon_type == 2 ? count : 0);
     }
     if (hireling_hint && character.expansion && !hireling.open) {
         hireling_hint = false;
@@ -955,7 +1021,7 @@ auto ClientSession::draw_portraits(std::vector<std::uint8_t>& framebuffer, bool 
         const std::string key_name = key == keys::kNone ? std::string{} : id ? string_id(*scene, id) : std::string(1, char(key & 0xff));
         auto open = string_id(*scene, 0x58a3);
         if (const auto spot = open.find("%s"); spot != std::string::npos) open.replace(spot, 2, key_name);
-        draw_hover_text(framebuffer, *scene, { { string_id(*scene, 0x58a2), kTxtWhite }, { std::move(open), kTxtWhite } }, merc_portrait_x, merc_portrait_x,
+        draw_hover_text(framebuffer, *scene, { { string_id(*scene, 0x58a2), kTextWhite }, { std::move(open), kTextWhite } }, merc_portrait_x, merc_portrait_x,
                         merc_portrait_y + 0x24, merc_portrait_y + 0x24);
     }
 }

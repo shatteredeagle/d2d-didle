@@ -9,7 +9,6 @@
 #include "monsters.hpp"
 #include "thinker.hpp"
 
-#include <array>
 
 namespace d2d::rules {
 
@@ -140,7 +139,7 @@ struct UnplacedThinks : Thinker {
         else if (phase < 50) { point_x += 5; point_y += side; }
         else if (phase < 75) { point_x += side; point_y += 5; }
         else { point_x -= 5; point_y += side; }
-        if (!away(-1, false)) {                             // FUN_005dee50 couldn't set off
+        if (!reaches(point_x, point_y)) {                   // FUN_005dee50 couldn't set off
             *input.state3 = phase + 25;
             return { MonAct::none };
         }
@@ -212,12 +211,12 @@ private:
     }
 };
 
-inline constexpr auto kUnplacedThinks = std::to_array<ThinkRow>({
+inline constexpr ThinkRow kUnplacedThinks[] = {
     { "EvilHole", &think_as<UnplacedThinks, &UnplacedThinks::evil_hole> },
     { "InvisoSpawner", &think_as<UnplacedThinks, &UnplacedThinks::inviso_spawner> },
     { "MosquitoNest", &think_as<UnplacedThinks, &UnplacedThinks::mosquito_nest> },
     { "7TIllusion", &think_as<UnplacedThinks, &UnplacedThinks::seven_tombs> },
     { "InvisoPet", &think_as<UnplacedThinks, &UnplacedThinks::inviso_pet> },
-});
+};
 
 }  // namespace d2d::rules

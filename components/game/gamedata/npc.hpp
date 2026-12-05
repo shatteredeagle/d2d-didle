@@ -99,6 +99,7 @@ struct Npc {
     bool locked = false;                 // a locked chest: takes a key
     bool sparkle = false;                // a sparkling chest (InitFn 57: unit +0x78 & 1)
     bool env_effect = false;             // objects.txt EnvEffect (+0x139): NU by day, OP at dusk, night and dawn (the client's FUN_004bc5e0)
+    std::array<int, 8> parm{};           // objects.txt Parm0..7 (+0x178 ..)
     int erupts = -1;                     // a fissure's first eruption (event 8), frames from its init (InitFn 58); -1 not one
     // An object's unit seed (+0x20, FUN_00555230; a chest's InitFn re-seeds
     // it, roll_chest): what its rounds (FUN_00585b90) roll on. Its room
@@ -111,6 +112,9 @@ struct Npc {
     mutable int client_mode = -1;
     mutable std::uint16_t client_frame_delta = 0;
     mutable bool client_seeded = false;
+    // Its unit id (FUN_00552ee0: the game's counter for its type, objects +0x98, monsters
+    // +0x94), given as it's made (populate, Spawning::number_npc); 0 not made yet.
+    mutable std::uint32_t unit_id = 0;
     int room = -1;
     bool group = false;                  // made by an object group (ObjectRooms::groups), after its room's presets
     bool preoperated = false;            // a PreOperate object that starts opened (ON)

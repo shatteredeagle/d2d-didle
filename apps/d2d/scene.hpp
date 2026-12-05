@@ -6,6 +6,7 @@
 
 #include <blend.hpp>
 #include <cof.hpp>
+#include <colour_text.hpp>
 #include <compcode.hpp>
 #include <d2s.hpp>
 #include <d2s_items.hpp>
@@ -26,6 +27,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace d2d::client {
@@ -37,6 +39,10 @@ d2d::dcc::Sprite dc6_as_dcc(std::span<const std::byte> bytes);
 // palettes. The frontend's come from FUN_0042e6d0 (main-menu loader) —
 // see docs/research/re/frontend-menu-table.md.
 struct Scene : GameData {
+    Scene() = default;
+    // load_scene builds one in place from the tables (emplace): a constructor,
+    // as Coverity's front end can't parse aggregate init through construct_at.
+    explicit Scene(GameData&& tables) : GameData(std::move(tables)) {}
     d2d::palette::Palette pal;                // Sky — title/credits palette
     d2d::palette::Palette charselect_pal;     // fechar — char-select/create palette
     d2d::palette::Pl2     sky_pl2;            // Sky PL2 (title logo additive)
@@ -115,10 +121,12 @@ struct Scene : GameData {
     // our left-to-right visual order (barb/necro/pally/ama/sorc/druid/assn)
     // to match Scene::class positions.
     std::array<std::array<d2d::dc6::Sprite, 5>, 7> class_anims;
+    // Each state's overlay, drawn over its frame (rules::kClassAnims); none: no frames.
+    std::array<std::array<d2d::dc6::Sprite, 5>, 7> class_overlays;
     d2d::font::Font       font;
     d2d::font::Font       font_small;         // font8 — long panel values
     d2d::font::Font       font_tiny;          // font6 — panel labels
-    // Credits.txt / ExpansionCredits.txt parsed to plain Latin-1 lines.
+    // Credits.txt / ExpansionCredits.txt parsed to UTF-8 lines.
     // A '*' prefix on a line marks a section header in D2's format.
     std::vector<std::string> credits;
     // Character saves from <user dir>/save/*.d2s, most recently played first,
@@ -179,6 +187,7 @@ struct Scene : GameData {
     d2d::dc6::Sprite inv_panel;                       // PANEL\invchar6.dc6
     d2d::dc6::Sprite inv_tab;                         // PANEL\invchar6Tab.dc6: weapon switch set II's tabs
     d2d::dc6::Sprite border_frame;                    // PANEL\800BorderFrame.dc6: frames 0..4 round a left panel, 5..9 a right one
+    d2d::dc6::Sprite loading_screen;                  // the act's loading screen (FUN_00456550: Loading\Loadingscreen, a local LoadingScreen)
     // A level's "entering" art (FUN_00455510): data\local\UI\ENG\ACT<n> (or EXPANSION past level 108)
     // \<Levels.txt EntryFile>, by level Id; the Den's A1Q1 / the Tower's A1Q5 while that quest's open (0x70f860).
     std::unordered_map<std::string, d2d::dc6::Sprite> entry_art;   // by path
@@ -189,6 +198,7 @@ struct Scene : GameData {
     // (frame 1 pressed) on PANEL\levelsocket, the PANEL\skillpoints box.
     d2d::dc6::Sprite level_button, level_socket, points_box;
     d2d::dc6::Sprite duro_icon;   // PANEL\DuroIcon: the worn items' durability alerts (0x7bef60, rules::durability_icons)
+    d2d::dc6::Sprite ammo_icon;   // PANEL\Invwarn: the hands' ammunition alerts (0x7bef24, rules::ammo_icons)
     // Skill tree (docs/research/re/skill-tree.md): SPELLS\skltree_<c>_back
     // (frames 0..3 the panel, 4t..4t+3 tab t on top) and <Cl>Skillicon.
     std::array<d2d::dc6::Sprite, 7> skill_tree_bg, skill_icons;   // by d2s class
@@ -215,6 +225,8 @@ struct Scene : GameData {
     d2d::palette::Palette act_text_red;              // act_pal through PL2's text colour 1 shift (the last 13 x 256: FUN_004f64b0's colour)
     d2d::palette::Palette act_text_blue;             // ... and its text colour 3 (blue): a hovered list row, a mode-1 menu line
     d2d::palette::Palette act_text_grey;             // text colour 5 (grey): a skill icon that cannot take a point (FUN_004abf60)
+    // act_pal as each colour code draws (Pl2::colour_palette), index colour - tbl::kLowestColour.
+    std::array<d2d::palette::Palette, d2d::tbl::kHighestColour - d2d::tbl::kLowestColour + 1> act_colours;
     int                                      palette_act = -1;   // the act act_pal is (0-based)
     d2d::font::Font  font_formal10;                    // FontFormal10 (font id 4): skill levels from 10 up
     d2d::font::Font  font_formal11;                    // FontFormal11: NPC speech (font id 8)

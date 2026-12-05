@@ -195,6 +195,9 @@ struct GameData {
     // Decode the levels' tile pixels (the client draws them); a headless
     // server keeps only the tiles' headers and walk flags.
     bool tile_pixels = false;
+    // The install's language id (language.hpp: data\local\use), which names
+    // the LNG, UI and video folders and the font folder.
+    int language = 0;
     std::vector<std::int64_t> exp_next;          // experience.txt: exp for level+1, by level
     std::vector<int> exp_ratio;                  // experience.txt ExpRatio, by level (rules::kill_award)
     int exp_ratio_shift = 10, max_level = 99;    // the MaxLvl row's ExpRatio and Amazon
@@ -205,6 +208,9 @@ struct GameData {
     struct PetType {
         std::string type;                                // its "pet type"
         bool automap = false, draw_life = false;
+        bool warp = false, range = false;                // what a relocation of its owner does with it (rules::relocated_pet)
+        int group = 0;                                   // group: mutually exclusive PetType rows (> 0, FUN_00575720)
+        int base_max = 0;                                // basemax: its cap when no skill of the owner's names it (FUN_00575900)
         int icon_type = 0;
         std::string name, base_icon;
         std::array<std::pair<int, std::string>, 4> class_icons{};   // mclass1..4 -> micon1..4
@@ -385,7 +391,8 @@ struct GameData {
                    // Stop Inst (record +0x41 / +0x42), Compound (+0x45, ticks, < 0 any), Solo (+0x52),
                    // Priority (+0x4e); group_base (+0x60) the first row of its group, itself when none.
                    bool defer = false, stop_inst = false, solo = false;
-                   int compound = 0, priority = 0, group_base = 0; };
+                   int compound = 0, priority = 0, group_base = 0;
+                   bool stereo = false; };             // Stereo (+0x50): one of the 4 stereo slots (kind 1), never a 3D one
     std::unordered_map<std::string, int> sound_index;   // Sounds.txt Sound -> Index
     // How long Sounds.txt row `index` plays, in ms (its WAV under data\global\sfx, else
     // data\local\sfx: rules::wav_ms); 0 when it can't be read. Cached.
@@ -438,6 +445,7 @@ struct GameData {
                          // Its own element (a row with no Skill: FUN_0064b100 / 0064b1d0 /
                          // 0064b2a0 by level): Skill::etype order, frze as cold.
                          int etype = -1, emin = 0, emax = 0, hitshift = 8, elen = 0;
+                         int elem_code = 0;   // EType as ElemTypes.txt numbers it (+0xe4, FUN_0064b0c0): 0 none .. 12 frze
                          std::array<int, 5> emin_lev{}, emax_lev{}; std::array<int, 3> elen_lev{};
                          std::array<int, 5> min_lev{}, max_lev{};   // MinLevDam1..5 / MaxLevDam1..5: the physical part's level brackets (FUN_00644b70 via FUN_0064af20 / FUN_0064aff0)
                          std::string dmg_sym_text; d2d::rules::Calc dmg_sym;     // DmgSymPerCalc (+0xe0), compiled with the skills
@@ -458,7 +466,8 @@ struct GameData {
                          // SubStart..SubStop wrap needs it with SubLoop (FUN_004d30c0).
                          int sub_loop = 0, sub_start = 0, sub_stop = 0, loop_anim = 0;
                          int damage_rate = 0;   // DamageRate (+0x19c, stat 327 damage_framerate on the missile): a burner's flat DR / MDR x it / 1024 (rules::frame_rate_flat)
-                         int dmg_func = 0, dmg_par1 = 0, dmg_par2 = 0;   // pSrvDmgFunc (5: Blessed Hammer's bonus, FUN_005ad2f0), dParam1 (undead %) and dParam2 (demon %)
+                         int dmg_func = 0, dmg_par1 = 0, dmg_par2 = 0;   // pSrvDmgFunc (rules::MissileDamageFunction; 5: Blessed Hammer's bonus, FUN_005ad2f0), dParam1 (undead %) and dParam2 (demon %)
+                         std::string dmg_calc_text; int dmg_calc = -1;   // DmgCalc1 (+0x90): its misscalc operand, -1 none (each shipped row is one operand)
                          bool next_hit = false; int next_delay = 0;   // NextHit: its hit puts state 0x56 on the unit for NextDelay frames
                          bool last_collide = false;                   // LastCollide (+4 bit 0): it passes the unit it last struck by
                          bool missile_skill = false;                  // MissileSkill (+5 bit 7): its damage is the missile's own skill's, over 0 (Fight::damage_skill)
@@ -503,8 +512,8 @@ struct GameData {
     std::shared_ptr<LevelBuilder> builder;
 };
 
-// D2 TBL values are UTF-16; our font is Latin-1.
-std::string u16_to_latin1(std::u16string_view text);
+// A table's 16-bit units as d2d's text, UTF-8 (tbl text_units.hpp).
+std::string u16_to_utf8(std::u16string_view text);
 
 // TBL lookup with D2's precedence: patch → expansion → base. First-hit wins,
 // matching how the game resolves any string ID/key at runtime.
@@ -531,14 +540,15 @@ lookup_string(const GameData& game_data, std::uint16_t id) {
 
 inline std::string string_id(const GameData& game_data, std::uint16_t id) {
     const auto found = lookup_string(game_data, id);
-    return found ? u16_to_latin1(*found) : std::string{};
+    return found ? u16_to_utf8(*found) : std::string{};
 }
 
 // Composite tokens: d2s class id -> CHARS folder (Assassin is "AI", its
 // dev codename), D2 mode ids we use, and layer names by COF type.
 constexpr const char* kCharCode[7] = { "AM", "SO", "NE", "PA", "BA", "DZ", "AI" };
 constexpr int kModeDT = 0, kModeNU = 1, kModeWL = 2, kModeRN = 3, kModeGH = 4, kModeTN = 5, kModeTW = 6,
-              kModeA1 = 7, kModeA2 = 8, kModeBL = 9, kModeSC = 10, kModeKK = 12, kModeS1 = 13, kModeS3 = 15, kModeS4 = 16, kModeDD = 17;
+              kModeA1 = 7, kModeA2 = 8, kModeBL = 9, kModeSC = 10, kModeKK = 12, kModeS1 = 13, kModeS3 = 15, kModeS4 = 16, kModeDD = 17,
+              kModeSQ = 0x12;   // a skill's sequence (Skills.txt anim SQ)
 
 // Movement speed from a unit's velocity (CharStats Walk/RunVelocity,
 // MonStats Velocity): the path velocity is velocity << 8 (scaled by
@@ -563,8 +573,10 @@ int direction16(float dx, float dy);
 // A composite's direction for a 16-direction facing.
 std::uint8_t cof_direction(int dir16, int dirs);
 std::uint8_t missile_direction(int dir64, int dirs);
-constexpr const char* kModeCode[18] = { "DT", "NU", "WL", "RN", "GH", "TN", "TW", "A1", "A2", "BL", "SC",
-                                        "TH", "KK", "S1", "S2", "S3", "S4", "DD" };
+// 0x12 (SQ, a skill's sequence) and 0x13 take GH's COF: the override table
+// at 0x745900 (FUN_0064f5b0; compcode.md).
+constexpr const char* kModeCode[20] = { "DT", "NU", "WL", "RN", "GH", "TN", "TW", "A1", "A2", "BL", "SC",
+                                        "TH", "KK", "S1", "S2", "S3", "S4", "DD", "GH", "GH" };
 constexpr const char* kLayerCode[16] = {
     "HD", "TR", "LG", "RA", "LA", "RH", "LH", "SH",
     "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8",

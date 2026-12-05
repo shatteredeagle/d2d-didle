@@ -30,6 +30,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -75,9 +76,12 @@ void end_state(const GameData& game_data, Monster& monster, Monster::SkillState&
 // comes only through here (strike.cpp), so d2d does that here, before the put can refuse.
 bool put_state(const GameData& game_data, Monster& monster, Monster::SkillState next, std::uint32_t now_ms) {
     if (const auto* taunt = game_data.skills.get(next.skill); taunt && taunt->srvdofunc == d2d::rules::ServerDoFunction::kTaunt) monster.leader_lost = true;
-    // A curse state (States.txt curse, FUN_0063a420) goes in the unit's one curse node (FUN_00625760, kind
-    // 0x20) whoever puts it: Taunt's, Battle Cry's, Cloak's and the Overseer's Bloodlust share it with the
-    // curses (FUN_0056e970 0x56ea0a..0x56ead3).
+    // A curse state (States.txt curse, FUN_0063a420) goes in the unit's one curse node (FUN_00625760 ->
+    // FUN_006256e0: the first list on the unit with flag 0x20) whoever puts it: Taunt's, Battle Cry's, Cloak's
+    // and the Overseer's Bloodlust share it with the curses (FUN_0056e970 0x56ea0a..0x56ead3). Any other
+    // state's node is the one whose state word matches (FUN_006256b0 -> FUN_00625650). d2d also finds a
+    // node by the same skill, so a skill with no state name finds its own; game.exe has no such node:
+    // FUN_0056e970 returns 0 for a put whose state is below 0, before any lookup.
     // On a unit with state 0x39 (Attract) it's refused, a re-cast of Attract included (0x56ea40..0x56ea4a).
     const auto* incoming = game_data.skills.get(next.skill);
     const auto incoming_state = incoming ? game_data.states.find(incoming->auratarget) : game_data.states.end();
@@ -92,6 +96,11 @@ bool put_state(const GameData& game_data, Monster& monster, Monster::SkillState 
     auto node = std::ranges::find_if(monster.states, [&](const Monster::SkillState& held) { return held.skill == next.skill || (!key.empty() && state_of(held.skill) == key); });
     if (!curse && node == monster.states.end()) { monster.states.push_back(next); return true; }
     auto& slot = curse ? monster.curse : *node;
+    // Only when the node's state and skill (FUN_006252f0 +0x14, FUN_006260e0 +0x1c) both match the put's
+    // are the levels compared (FUN_00626100 +0x20); here the same skill means the same state. Otherwise
+    // (another curse in the curse node, say) the node comes off; a new node stores the skill and level
+    // (FUN_006260d0, FUN_006260f0) and its end callback (FUN_00625ce0: the put's own, else
+    // FUN_0056e900), which end_state is here.
     if (slot.skill >= 0 && now_ms < slot.until && slot.skill == next.skill) {
         if (slot.level == next.level) { slot.until = next.until; return true; }
         if (slot.level > next.level) return false;
@@ -170,9 +179,19 @@ auto Fight::self_state(const d2d::rules::Skill& skill, std::uint32_t now_ms) -> 
 // A self cast's state (FUN_005c9480 and kin): auralen frames — none
 // (Bone Armor, Cyclone Armor) lasts until its absorb is spent. Bone /
 // Cyclone Armor fill their pool (stat bonearmor, 256ths); Cloak of
-// Shadows (FUN_005d6630) blinds the monsters within aurarange
-// (auratargetstate cloaked) as long.
-auto Fight::start_state(const d2d::rules::Skill& skill, int lvl, std::uint32_t now_ms) -> void {
+// Shadows (FUN_005d6630) refuses a recast while already active, puts its
+// passivestat (+item_armor_percent) on the caster, and walks enemies via
+// FUN_0056b7e0 (aurafilter 0xE003, area_reach, radius > 0) to apply
+// auratargetstate cloaked (FUN_005d6520).
+auto Fight::start_state(const d2d::rules::Skill& skill, int lvl, std::uint32_t now_ms) -> bool {
+        if (skill.srvdofunc == ServerDoFunction::kCloakOfShadows) {
+            const bool active = std::ranges::any_of(actor->self_states, [&](const SelfState& state) {
+                const auto* row = game_data->skills.get(state.skill);
+                return now_ms < state.until
+                    && (skill.aurastate.empty() ? state.skill == skill.id : (row && row->aurastate == skill.aurastate));
+            });
+            if (active) return false;
+        }
         const int len = calc(skill, skill.auralen, lvl);
         const std::uint32_t until = len > 0 ? now_ms + std::uint32_t(len) * 40 : ~0u;
         add_state(skill, lvl, until);
@@ -185,10 +204,16 @@ auto Fight::start_state(const d2d::rules::Skill& skill, int lvl, std::uint32_t n
             if (skill.aurastat[k] == d2d::d2s::kBoneArmor) actor->absorb_pool = calc(skill, skill.aura_calc[k], lvl) >> 8, actor->absorb_frac = std::max(calc(skill, skill.aura_calc[k], lvl), 0) & 255, actor->absorb_skill = skill.id;
             else if (skill.aurastat[k] == d2d::d2s::kBoneArmorMax) actor->absorb_max = calc(skill, skill.aura_calc[k], lvl);
         if (skill.aurastate == "cloak_of_shadows") cloaks.push_back(len);   // its client setfunc 2 (FUN_004d87e0): the dip
-        if (skill.srvdofunc == ServerDoFunction::kCloakOfShadows)
+        if (skill.srvdofunc == ServerDoFunction::kCloakOfShadows) {
+            const int radius = calc(skill, skill.aurarange, lvl);
+            const int origin_x = actor->player.x.subtile(), origin_y = actor->player.y.subtile();
             for (auto& monster : monsters)
-                if (monster.targetable() && std::hypot(monster.unit.x - actor->player.x, monster.unit.y - actor->player.y) * 5 <= float(calc(skill, skill.aurarange, lvl)))
+                if (radius > 0 && monster.alive()
+                    && d2d::rules::area_reach(monster.unit.x.subtile() - origin_x, monster.unit.y.subtile() - origin_y, radius)
+                    && filter_takes(skill.aura_filter, monster, actor->player.x, actor->player.y, monster.align == 2))
                     cloak(*game_data, monster, skill.id, lvl, until, now_ms);
+        }
+        return true;
     }
 
 auto Fight::state_of(std::string_view name) const -> const SelfState* {
@@ -268,8 +293,8 @@ auto Fight::absorb(Foe& foe, std::uint32_t now_ms) -> int {
         if (shield_at > armor_at) { shield_pass(); armor(); }
         else { armor(); shield_pass(); }
         // Frozen Armor's test (damagedinmelee, FUN_005cac50) reads the record's +8 after the absorbs lowered
-        // it and the reduction ran (FUN_0057c6c0: event 0xb at 0x57c2fc first): a striker none of whose blows
-        // still carries physical is no longer one that damaged the wearer.
+        // it and the reduction ran (FUN_0057dbf0's FUN_0057c1e0, 0x57dc43: event 0xb at 0x57c2fc first): a
+        // striker none of whose blows still carries physical is no longer one that damaged the wearer.
         const auto physical_left = [](const d2d::rules::StruckBlow& blow) {
             return blow.raw >= 0 ? d2d::rules::reduce_fine_signed(blow.raw, blow.pct, blow.flat) : blow.physical * 256 + blow.frac;
         };
@@ -280,9 +305,10 @@ auto Fight::absorb(Foe& foe, std::uint32_t now_ms) -> int {
         return int(fine >> 8);
     }
 
-// Frozen Armor (event 2, FUN_005cac50, damagedinmelee) after the absorbs (FUN_0057c6c0 raises 0xb
-// first): a striker in melee whose blow still did physical damage (damaged_by, as absorb left it) is
-// frozen (frozen_armor_freeze); its think at the freeze's end + 1 gives way to the thaw's (mon_think).
+// Frozen Armor (event 2, FUN_005cac50, damagedinmelee) after the absorbs (FUN_0057dbf0 runs 0xb at 0x57dc43,
+// before FUN_0057d4f0's FUN_0057c6c0 raises the events): a striker in melee whose blow still did physical damage
+// (damaged_by, as absorb left it) is frozen (frozen_armor_freeze); its think at the freeze's end + 1 gives way to
+// the thaw's (mon_think).
 auto Fight::frozen_armor_events(const Foe& foe, std::uint32_t now_ms) -> void {
         const auto* frozen_armor = state_of("frozenarmor");
         if (!frozen_armor) return;
@@ -412,12 +438,35 @@ auto Fight::buff_tick(std::uint32_t now_ms) -> void {
         }
         if (const auto* state = state_of("hurricane"); state && now_ms >= actor->hurricane_next) {
             const auto* skill = game_data->skills.get(state->skill);
-            actor->hurricane_next = now_ms + std::uint32_t(std::max(skill->par[3], 1)) * 40;
-            const auto damage = d2d::rules::missile_damage(game_data->skills, *skill, calc_env(), state->level);
-            const int radius = std::max(calc(*skill, skill->aurarange, state->level), 1);
-            for (std::size_t j = 0; j < monsters.size(); ++j)
-                if (monsters[j].targetable() && std::hypot(monsters[j].unit.x - actor->player.x, monsters[j].unit.y - actor->player.y) * 5 <= float(radius))
-                    land(j, d2d::rules::missile_blow(damage, target_of(j), pierce(), actor->seed), true, now_ms, player_foe_id());   // FUN_005c8380's record, the caster's seed
+            if (!skill) {
+                actor->hurricane_next = ~0u;
+            } else if (!skill->in_town && in_town(level)) {
+                // FUN_005c8380 0x5c83e3..0x5c843e: without InTown, a pulse in town strips the state and cancels event 5.
+                const int skill_id = skill->id;
+                std::erase_if(actor->self_states, [skill_id](const SelfState& held) { return held.skill == skill_id; });
+                actor->hurricane_next = ~0u;
+            } else if (const int radius = calc(*skill, skill->aurarange, state->level); radius <= 0) {
+                // FUN_005c8380 0x5c8458..0x5c8462: aurarange <= 0 cancels event 5 without rolling or striking.
+                actor->hurricane_next = ~0u;
+            } else {
+                actor->hurricane_next = now_ms + std::uint32_t(std::max(skill->par[3], 1)) * 40;
+                if (!in_town(level)) {
+                    const auto damage = d2d::rules::missile_damage(game_data->skills, *skill, calc_env(), state->level);
+                    // FUN_005c8380 builds one 0x70-byte damage record on the caster's seed (FUN_0056e170 then FUN_0056e0c0)
+                    // before FUN_0056bad0 -> FUN_0056b7e0 walks the area; FUN_0056ba90 copies that record per target.
+                    d2d::rules::MissileRoll roll;
+                    if (damage.phys_hi > 0) roll.phys = damage.phys_lo + actor->seed(damage.phys_hi - damage.phys_lo);
+                    if (damage.etype >= 0 && damage.etype <= 4 && damage.ehi > 0)
+                        roll.element = d2d::rules::aura_element_roll(damage.elo, damage.ehi, actor->seed);
+                    // FUN_0056bad0 defaults a 0 aurafilter to 0x8583; FUN_0056b7e0 compares integer-subtile distance.
+                    const std::uint32_t filter = skill->aura_filter != 0 ? skill->aura_filter : 0x8583u;
+                    const int origin_x = int(std::floor(actor->player.x * 5)), origin_y = int(std::floor(actor->player.y * 5));
+                    for (std::size_t j = 0; j < monsters.size(); ++j)
+                        if (d2d::rules::area_reach(monsters[j].unit.x.subtile() - origin_x, monsters[j].unit.y.subtile() - origin_y, radius)
+                            && filter_takes(filter, monsters[j], actor->player.x, actor->player.y, monsters[j].align == 2))
+                            land(j, d2d::rules::missile_blow(damage, target_of(j), pierce(), actor->seed, { .hit = true }, &roll), true, now_ms, player_foe_id());
+                }
+            }
         }
         if (const auto* state = state_of("bladeshield"); state && now_ms >= actor->blade_next) {
             const auto* skill = game_data->skills.get(state->skill);
@@ -425,29 +474,101 @@ auto Fight::buff_tick(std::uint32_t now_ms) -> void {
             blade_shield(*skill, state->level, actor->player.x, actor->player.y, actor->player_combat, true, player_foe_id(), actor->seed, now_ms);
         }
         // Thunder Storm (do 29, FUN_005ca4d0): a periodic skill (stats 0x15e /
-        // 0x15f), every perdelay frames while its state lasts. The bolt
-        // (srvmissilea, hit at once: FUN_005adf10) goes at the monster within
-        // Param7 subtiles (FUN_005c8bc0, record +0x160) whose unit id comes
-        // next after the last one struck, round to the lowest (FUN_0056bd10's
-        // callback 0x56bcd0): it takes them in turn.
+        // 0x15f), every perdelay frames while its state lasts. FUN_0056bd10
+        // walks units within integer-subtile Param7 (FUN_005c8bc0, none when
+        // <= 0) passing filter 0xa783 (enemies, clear line, not in town) and
+        // picks the lowest unsigned id above storm_last, wrapping to the lowest
+        // (callback 0x56bcd0, rules::ring_pick). On miss FUN_005ca4d0 resets
+        // storm_last to -1 (0x5ca60a); on hit FUN_005ca470 skips in town and
+        // FUN_005adf10 lands the srvmissilea bolt on the game seed.
         if (const auto* thunderstorm = state_of("thunderstorm"); thunderstorm && now_ms >= actor->storm_next) {
             const auto* skill = game_data->skills.get(thunderstorm->skill);
-            actor->storm_next = now_ms + std::uint32_t(std::max(calc(*skill, skill->perdelay_calc, thunderstorm->level), 1)) * 40;
-            int best = -1, lowest = -1;
-            for (std::size_t j = 0; j < monsters.size(); ++j) {
-                const auto& monster = monsters[j];
-                if (!monster.targetable() || monster.align == 2 || std::hypot(monster.unit.x - actor->player.x, monster.unit.y - actor->player.y) * 5 > float(skill->par[6])) continue;
-                if (lowest < 0 || monster.id < monsters[std::size_t(lowest)].id) lowest = int(j);
-                if (monster.id > actor->storm_last && (best < 0 || monster.id < monsters[std::size_t(best)].id)) best = int(j);
+            if (!skill) {
+                actor->storm_next = ~0u;
+            } else {
+                actor->storm_next = now_ms + std::uint32_t(std::max(calc(*skill, skill->perdelay_calc, thunderstorm->level), 1)) * 40;
+                const int radius = skill->par[6];
+                std::vector<int> eligible;
+                if (radius > 0 && !in_town(level)) {
+                    const int origin_x = actor->player.x.subtile(), origin_y = actor->player.y.subtile();
+                    for (const auto& monster : monsters) {
+                        if (d2d::rules::area_reach(monster.unit.x.subtile() - origin_x, monster.unit.y.subtile() - origin_y, radius)
+                            && filter_takes(0xa783u, monster, actor->player.x, actor->player.y, monster.align == 2))
+                            eligible.push_back(monster.id);
+                    }
+                }
+                const int picked_id = d2d::rules::ring_pick(eligible, actor->storm_last);
+                if (picked_id < 0) {
+                    actor->storm_last = -1;
+                } else if (const int best = monster_index(picked_id); best >= 0) {
+                    actor->storm_last = picked_id;
+                    actor->storm_struck = true;
+                    // The bolt is a missile (srvmissilea): its unit seed a game seed step as it's made, its damage on that (FUN_005a89a0).
+                    d2d::rules::Rng bolt{ spawning.game.next() };
+                    land(std::size_t(best), d2d::rules::missile_blow(d2d::rules::missile_damage(game_data->skills, *skill, calc_env(), thunderstorm->level),
+                                                                     target_of(std::size_t(best)), pierce(), bolt), true, now_ms, player_foe_id());
+                }
             }
-            if (best < 0) best = lowest;
-            if (best >= 0) { actor->storm_last = monsters[std::size_t(best)].id; actor->storm_struck = true; }
-            if (best >= 0) {
-                // The bolt is a missile (srvmissilea): its unit seed a game seed step as it's made, its damage on that (FUN_005a89a0).
-                d2d::rules::Rng bolt{ spawning.game.next() };
-                land(std::size_t(best), d2d::rules::missile_blow(d2d::rules::missile_damage(game_data->skills, *skill, calc_env(), thunderstorm->level),
-                                                                 target_of(std::size_t(best)), pierce(), bolt), true, now_ms, player_foe_id());
+        }
+    }
+
+// Hurricane's debris, the client's: States.txt hurricane's cltactivefunc 90, FUN_004f1c80 in the client do
+// table 0x727ba8, run each frame by the player tick (FUN_00463390 -> FUN_004c72f0) with the state's skill and
+// level (stats 0x15e / 0x15f). Off its rooms or in a town (FUN_0061ab00: level ids 1, 40, 75, 103, 109) none;
+// else cltcalc1 (+0x114) times three of FUN_004f1a30. Each: a step of the unit's seed (+0x20) & 7 picks a
+// spot 7 subtiles round its subtile (x 0x6dbfa8, y 0x6dbfc8), then the row from cltmissilea / b / c (+0xea /
+// +0xec / +0xee): no b, a; no c, a step's bit 0 a (1) or b (0); else a step % 3, 0 b, 1 c, 2 a. It's made
+// there (FUN_004cd540, flags 3: the spot, the target the spot plus (spot y, -spot x), a quarter turn on),
+// the unit its owner; its height rand(cltcalc2) (+0x118) on the seed (FUN_004da1d0's z, up), and its data
+// +0x28 / +0x2c the unit's subtile, the centre missile do 60 (FUN_004d8400) circles (missiles_update).
+// ponytail: the player's client unit seed is seeded from its room at the first use here, not from the client
+// unit's making; a joined client draws no debris.
+auto Fight::hurricane_debris(std::uint32_t now_ms) -> void {
+        const auto* state = state_of("hurricane");
+        const auto* skill = state ? game_data->skills.get(state->skill) : nullptr;
+        if (!skill || in_town(level)) return;
+        auto& unit = actor->player;
+        const int room = room_of(*level, unit.x, unit.y);
+        if (room < 0) return;
+        if (!unit.client_seeded) { unit.client_seed = client_unit_seed(*level, room); unit.client_seeded = true; }
+        auto& seed = unit.client_seed;
+        auto client_env = calc_env();                   // the calcs' rand() steps the client seed, never the game's
+        client_env.rng = &seed;
+        const auto client_calc = [&](const d2d::rules::Calc& calc_row) {
+            return d2d::rules::eval_calc(game_data->skills, calc_row, client_env, skill->id, state->level);
+        };
+        const auto row = [&](std::size_t index) -> const GameData::MissileInfo* {
+            const auto& name = skill->clt_missile_abc[index];
+            const auto found = name.empty() ? game_data->missiles.end() : game_data->missiles.find(name);
+            return found == game_data->missiles.end() ? nullptr : &found->second;
+        };
+        static constexpr int kRoundX[8] = { 7, 5, 0, -5, -7, -5, 0, 5 }, kRoundY[8] = { 0, 5, 7, 5, 0, -5, -7, -5 };
+        const int centre_x = int(std::floor(unit.x * 5)), centre_y = int(std::floor(unit.y * 5));
+        const int count = client_calc(skill->clt_calc[0]);
+        for (int made = 0; made < count * 3; ++made) {
+            const auto spot = std::size_t(seed(8));
+            const int round_x = kRoundX[spot], round_y = kRoundY[spot];
+            const auto* info = row(0);
+            if (!info) return;
+            if (row(1)) {
+                if (!row(2)) { if (seed(2) == 0) info = row(1); }
+                else if (const int pick = seed(3); pick == 0) info = row(1);
+                else if (pick == 1) info = row(2);
             }
+            auto& debris = pending.emplace_back();
+            debris.info = info;
+            debris.x = (float(centre_x + round_x) + 0.5f) / 5; debris.y = (float(centre_y + round_y) + 0.5f) / 5;
+            const float speed = missile_speed(*info, state->level), length = std::hypot(float(round_y), float(round_x));
+            debris.velocity_x = float(round_y) / length * speed; debris.velocity_y = float(-round_x) / length * speed;
+            debris.dir = missile_facing(debris.x, debris.y, float(round_y), float(-round_x));
+            debris.aim_at = std::pair{ (float(centre_x + round_x + round_y) + 0.5f) / 5, (float(centre_y + round_y - round_x) + 0.5f) / 5 };
+            debris.born = now_ms;
+            debris.dies = now_ms + std::uint32_t(std::max(d2d::rules::missile_range(info->range, info->lev_range, state->level), 1)) * 40;
+            debris.level = state->level;
+            debris.visual_only = true;
+            debris.motion_z = -seed(client_calc(skill->clt_calc[1]));
+            debris.target_x = (float(centre_x) + 0.5f) / 5; debris.target_y = (float(centre_y) + 0.5f) / 5;
+            debris.subtile_x = centre_x + round_x; debris.subtile_y = centre_y + round_y;
         }
     }
 
@@ -604,7 +725,12 @@ auto Fight::row_damage(const GameData::MissileInfo& missile_info, int lvl, const
     }
 
 auto Fight::release(std::vector<Charge>& held, std::size_t monster_index, std::uint32_t now_ms, bool player_levels, d2d::rules::Rng& seed) -> void {
-        const float target_x = monsters[monster_index].unit.x, target_y = monsters[monster_index].unit.y;
+        release(held, monsters[monster_index].unit.x, monsters[monster_index].unit.y, now_ms, player_levels, seed);
+    }
+
+// The finisher's charges go off at the struck unit's spot (a monster's, a hostile player's): FUN_005d3cf0's prg
+// reads only the target's place.
+auto Fight::release(std::vector<Charge>& held, float target_x, float target_y, std::uint32_t now_ms, bool player_levels, d2d::rules::Rng& seed) -> void {
         const auto released = held;
         held.clear();
         for (const auto& charge : released) {
@@ -625,12 +751,35 @@ auto Fight::prg(const d2d::rules::Skill& skill, ServerDoFunction func, int count
         int radius = d2d::rules::eval_calc(game_data->skills, skill.prgcalc[std::size_t(count - 1)], env, skill.id, lvl);
         if (radius == 0) radius = d2d::rules::eval_calc(game_data->skills, skill.prgcalc[0], env, skill.id, lvl);
         if (func == ServerDoFunction::kReleaseAreaHit) {
+            // Do 38 (FUN_005d3e80 -> FUN_005d3da0 -> FUN_0056b7e0 -> FUN_005d3cb0):
+            // radius is prgcalc[charge - 1] (falling back to aurarangecalc at 0x5d3efd);
+            // builds ONE 0x70-byte damage record on caster->seed (FUN_0056e170 then
+            // FUN_0056e0c0) before the walk, then walks units within integer-subtile
+            // area_reach of (target_x, target_y) (none when <= 0) passing skill.aura_filter
+            // (0 -> 0x583, kClearLine traced from caster at 0x56b65b) and FUN_0057c6c0's
+            // hostility check (align != 2).
+            int area_radius = d2d::rules::eval_calc(game_data->skills, skill.prgcalc[std::size_t(std::clamp(count, 1, 3) - 1)], env, skill.id, lvl);
+            if (area_radius == 0) area_radius = d2d::rules::eval_calc(game_data->skills, skill.aurarange, env, skill.id, lvl);
             d2d::rules::MissileDamage damage = d2d::rules::missile_damage(game_data->skills, skill, env, lvl);
             damage.srcdam = 0;
+            d2d::rules::MissileRoll roll;
+            if (damage.phys_hi > 0) roll.phys = damage.phys_lo + seed(damage.phys_hi - damage.phys_lo);
+            if (damage.etype >= 0 && damage.etype <= 4 && damage.ehi > 0)
+                roll.element = d2d::rules::aura_element_roll(damage.elo, damage.ehi, seed);
+            if (area_radius <= 0) return;
             const std::array<int, 4> pierce{ int(actor->psum[d2d::d2s::kPassiveFirePierce]), int(actor->psum[d2d::d2s::kPassiveLightningPierce]), int(actor->psum[d2d::d2s::kPassiveColdPierce]), int(actor->psum[d2d::d2s::kPassivePoisonPierce]) };
+            const int center_x = int(std::floor(target_x * 5)), center_y = int(std::floor(target_y * 5));
             for (std::size_t i = 0; i < monsters.size(); ++i)
-                if (monsters[i].targetable() && std::hypot(monsters[i].unit.x - target_x, monsters[i].unit.y - target_y) * 5 <= float(std::max(radius, 1)))
-                    land(i, d2d::rules::missile_blow(damage, target_of(i), pierce, seed), true, now_ms, player_foe_id());   // FUN_005d3e80's record on the caster's seed
+                if (monsters[i].align != 2
+                    && d2d::rules::area_reach(monsters[i].unit.x.subtile() - center_x, monsters[i].unit.y.subtile() - center_y, area_radius)
+                    && aura_takes(skill, monsters[i], actor->player.x, actor->player.y, false))
+                    land(i, d2d::rules::missile_blow(damage, target_of(i, true, now_ms), pierce, seed, { .hit = true }, &roll), true, now_ms, player_foe_id());
+            // The walk takes every unit type its filter does: a player hostile to the caster too (FUN_0057c6c0 by the
+            // relation bit 8, may_strike), the same record, after the monsters here as the other area walks.
+            for (Hero* other : heroes)
+                if (may_strike(*other) && d2d::rules::area_reach(other->player.x.subtile() - center_x, other->player.y.subtile() - center_y, area_radius)
+                    && player_takes(skill.aura_filter, other->player.x, other->player.y, false, false, actor->player.x, actor->player.y))
+                    land_on_player(*other, d2d::rules::missile_blow(damage, player_struck(*other), pierce, seed, { .hit = true }, &roll));
             return;
         }
         // Do 39 (FUN_005d3f90) steps the caster's seed first thing and draws its tries on {that low, 666}.
@@ -709,6 +858,98 @@ auto Fight::prg(const d2d::rules::Skill& skill, ServerDoFunction func, int count
         if (std::ranges::find(told, -1000 - int(func)) != told.end()) return;
         told.push_back(-1000 - int(func));
         d2d::log::info("not implemented: {}'s release srvprgfunc {} ({} charges)", skill.name, int(func), count);
+    }
+
+// Rabies (do 121, FUN_005c8ad0) after its hit: FUN_005c7db0(target, length, skill, level), with length the skill's
+// poison length (FUN_00644f20, flag 1: ELen with its synergy). Nothing below level 1. FUN_005c7b10 puts the skill's
+// auratargetstate (rabies) on the unit till the game frame plus length (FUN_006251f0, end FUN_006260b0) with its
+// aurastats, only when it isn't on already (FUN_006256b0); when it went on, FUN_005c7ce0 makes srvmissilea
+// (rabiesplague, FUN_005d3cf0) through FUN_0059fa30 with flags 0x8000: owner and source the infected unit, its
+// data (+0x28 / +0x2c, FUN_0064a710 / FUN_0064a760) the caster's type and id, at the skill and level.
+// A contagion's hit (hit 53) calls it too, with its frames left for the length.
+auto Fight::rabies_infect(int struck, int length, const d2d::rules::Skill& skill, int lvl, std::uint32_t now_ms) -> void {
+        if (lvl < 1) return;
+        const auto found = skill.srvmissilea.empty() ? game_data->missiles.end() : game_data->missiles.find(skill.srvmissilea);
+        const std::uint32_t until = now_ms + std::uint32_t(std::max(length, 0)) * 40;
+        float x = 0, y = 0;
+        if (struck >= 0) {
+            if (std::size_t(struck) >= monsters.size()) return;
+            auto& monster = monsters[std::size_t(struck)];
+            const bool held = std::ranges::any_of(monster.states, [&](const Monster::SkillState& state) {
+                const auto* other = game_data->skills.get(state.skill);
+                return now_ms < state.until && other && other->auratarget == skill.auratarget;
+            });
+            if (held) return;
+            monster.states.push_back({ skill.id, lvl, until });
+            x = monster.unit.x; y = monster.unit.y;
+        } else {
+            Hero* hero = hero_of((-struck - 2) / 2);
+            if (!hero || (hero->rabies.skill >= 0 && now_ms < hero->rabies.until)) return;
+            hero->rabies = { skill.id, lvl, until };
+            x = hero->player.x; y = hero->player.y;
+        }
+        if (found == game_data->missiles.end()) return;
+        const auto& plague_info = found->second;
+        auto& plague = launch(plague_info, skill, lvl, x, y, 0, 0, plague_info.range + plague_info.lev_range * lvl, now_ms);
+        plague.infected = struck >= 0 ? monsters[std::size_t(struck)].id : struck;
+    }
+
+// rabiesplague's frame (do 30, FUN_005b0010): with its owner (the infected unit) standing (FUN_005541b0) and the
+// caster found by its data (FUN_00552f60), it rides the unit's subtile (FUN_005a99e0). Every Param1 (at least 1)
+// frames of its age (FUN_0064a3b0: d2d's age less 1, missile do 7's count) SubMissile1 (rabiescontagion) goes from
+// it (FUN_0059fa30 flags 2: the plague its source, a target relative to its subtile) to rand(2r + 1) - r on each axis,
+// x first, r = Param2, both drawn on the caster's seed (unit +0x20, 0x5b0158); the contagion's data (+0x28) is the
+// end frame of the infected unit's rabies state (FUN_006256b0, FUN_00626090), none once the state is gone. No owner
+// or no caster: FUN_005adf10(0, 1), the plague ends.
+auto Fight::rabies_plague(Missile& plague, const d2d::rules::Skill& skill, int age, std::uint32_t now_ms) -> void {
+        float x = 0, y = 0;
+        std::optional<std::uint32_t> state_end;
+        bool stands = false;
+        if (plague.infected >= 0) {
+            const auto found = std::ranges::find(monsters, plague.infected, &Monster::id);
+            if (found != monsters.end() && found->alive() && found->mode != "DT" && found->mode != "DD") {
+                stands = true;
+                x = found->unit.x; y = found->unit.y;
+                for (const auto& state : found->states)
+                    if (const auto* other = game_data->skills.get(state.skill); other && other->auratarget == skill.auratarget && now_ms < state.until) state_end = state.until;
+            }
+        } else if (const Hero* hero = hero_of((-plague.infected - 2) / 2)) {
+            stands = hero->character.stats.values[d2d::d2s::kLife] > 0 && hero->pmode != kModeDT && hero->pmode != kModeDD;
+            x = hero->player.x; y = hero->player.y;
+            if (hero->rabies.skill >= 0 && now_ms < hero->rabies.until) state_end = hero->rabies.until;
+        }
+        Hero* caster = hero_of(plague.caster);
+        if (!stands || !caster) {
+            plague.dies = now_ms;
+            return;
+        }
+        const int ride_x = int(std::floor(x * 5)), ride_y = int(std::floor(y * 5));
+        plague.x = (float(ride_x) + 0.5f) / 5; plague.y = (float(ride_y) + 0.5f) / 5;
+        if (plague.launched) {                                    // FUN_00650910 moves its path there
+            plague.flight.x = (std::uint32_t(level->world_x * 5 + ride_x) << 16) + 0x8000;
+            plague.flight.y = (std::uint32_t(level->world_y * 5 + ride_y) << 16) + 0x8000;
+        }
+        const auto& info = *plague.info;
+        const auto sub = info.sub.empty() ? game_data->missiles.end() : game_data->missiles.find(info.sub);
+        if (sub == game_data->missiles.end() || (age - 1) % std::max(info.param1, 1) != 0) return;
+        const int radius = info.param2;
+        const int offset_x = caster->seed(2 * radius + 1) - radius;
+        const int offset_y = caster->seed(2 * radius + 1) - radius;
+        auto& contagion = launch(sub->second, skill, plague.level, plague.x, plague.y, float(offset_x) / 5, float(offset_y) / 5, sub->second.range, now_ms);
+        contagion.aim_at = offset_target(plague.x, plague.y, offset_x, offset_y);
+        if (state_end) contagion.data = *state_end / 40;
+    }
+
+// Hit 53 (FUN_005aca50) and dmg 11 (FUN_005ad530): frames left, the contagion's data (+0x28) less the game frame;
+// over 9 and no more than the owner's poison length (FUN_00644f20, flag 1) it infects (FUN_005c7db0 for those
+// frames, returns 2: the damage, on it goes) and the record's poison length is those frames; else hit 53 returns 1
+// (it ends, no damage) and dmg 11 clears the poison. The owner is the caster.
+auto Fight::contagion_left(const Missile& contagion, int frame) -> std::optional<int> {
+        const auto* skill = game_data->skills.get(contagion.skill);
+        if (!skill || !hero_of(contagion.caster)) return std::nullopt;
+        const int left = int(contagion.data) - frame;
+        if (left <= 9 || left > d2d::rules::elem_length(game_data->skills, *skill, calc_env(), contagion.level)) return std::nullopt;
+        return left;
     }
 
 }  // namespace d2d::game

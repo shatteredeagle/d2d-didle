@@ -49,7 +49,10 @@ constexpr bool death_makes_corpse(int corpses) { return unsigned(corpses) <= 15;
 int corpse_to_save(const Tables& tables, const std::vector<const std::vector<d2d::d2s::Item>*>& corpses, const std::string& npc_id,
                    const d2d::d2s::Header& header, int reduced);
 
-// A scroll's tome (Books.txt pairs tsc / tbk, isc / ibk) for `scroll`: true when `book` is one with room.
+// A scroll's tome (Books.txt pairs tsc / tbk, isc / ibk): `book` is the one for `scroll`.
+bool tome_of(const d2d::d2s::Item& scroll, const d2d::d2s::Item& book);
+
+// tome_of, and `book` stored with room.
 bool tome_takes(const Tables& tables, const d2d::d2s::Item& scroll, const d2d::d2s::Item& book);
 
 int belt_box(const Tables& tables, const std::vector<d2d::d2s::Item>& items, const d2d::d2s::Item& item, int boxes);
@@ -127,6 +130,14 @@ bool can_wear(const Tables& tables, const d2d::d2s::Item& item, int slot, const 
 
 // A two-handed weapon fills both hands; only a bow's own quiver joins it (hands_ok).
 bool blocks_other_hand(const Tables& tables, const d2d::d2s::Item& item, const Wearer& wearer);
+// How a unit wields what's in its two hands (FUN_0063d340): 2 two-handed (its damage is the two-hand pair), 1 a
+// Barbarian's 1or2handed weapon beside another item, -1 otherwise. Either item may be null; `barbarian` a player one.
+int hands_wield(const Tables& tables, const d2d::d2s::Item* first, const d2d::d2s::Item* second, bool barbarian);
+// The worn item an inventory body-slot box picks, nothing on the cursor (FUN_00487230): the slot's own, but an arm
+// box of hands held two-handed (hands_wield 2) picks the right hand's item (the left's if the right is empty)
+// unless either is a bow or crossbow, and an empty arm box beside it picks it only while repairing. Null: none.
+const d2d::d2s::Item* arm_box_item(const Tables& tables, int slot, const d2d::d2s::Item* in_slot, const d2d::d2s::Item* right,
+                                   const d2d::d2s::Item* left, bool barbarian, bool repairing);
 
 // Can a and b be held in the two hands together?
 bool hands_ok(const Tables& tables, const d2d::d2s::Item& first, const d2d::d2s::Item& second, const Wearer& wearer);
@@ -143,6 +154,33 @@ int corpse_slot(int slot, bool taken, bool other_taken);
 // 5 stash) with its top-left cell at (col, row).
 bool put_in_grid(const Tables& tables, std::vector<d2d::d2s::Item>& items, std::optional<d2d::d2s::Item>& held,
                  int panel, int cols, int rows, int col, int row);
+
+// Put `held` into stored Horadric Cube `cube` (an item id): the cube
+// grid's best fit (cols x rows). False, nothing moved, without a stored
+// cube of that id or room in it, or, `with_player` (interacting with
+// another player), a cube outside the inventory.
+bool put_in_cube(const Tables& tables, std::vector<d2d::d2s::Item>& items, std::optional<d2d::d2s::Item>& held,
+                 int cube, int cols, int rows, bool with_player = false);
+
+// A joined game: the hand's item back into `items` at the spot the host
+// still has it (`host_copy`'s location, panel, cell and slot; null keeps
+// its own). Nothing in the hand: nothing happens.
+void put_back_held(std::vector<d2d::d2s::Item>& items, std::optional<d2d::d2s::Item>& held, const d2d::d2s::Item* host_copy);
+
+// A left click with `held` on grid `panel` (cols x rows), its top-left cell
+// at (col, row): what the client asks for, by the stored items its footprint
+// covers there. `target` the item it goes onto or into, for kPlace the one a swap
+// picks up (-1: none, and for kNone);
+// kCubeFull is a cube without room (the hero's "impossible").
+struct HeldDrop {
+    enum Kind { kPlace, kStack, kSocket, kTome, kCube, kCubeFull, kNone } kind = kPlace;
+    int target = -1;
+};
+HeldDrop held_on_grid(const Tables& tables, const std::vector<d2d::d2s::Item>& items, const d2d::d2s::Item& held,
+                      int panel, int cols, int rows, int col, int row, int cube_cols, int cube_rows);
+
+// Does the held stack join `target` (a Stackable base and stacks_with)?
+bool stack_takes(const Tables& tables, const d2d::d2s::Item& held, const d2d::d2s::Item& target);
 
 // A hand's stack `held` joins: its index in `items`, -1 none.
 int hand_stack(const Tables& tables, const std::vector<d2d::d2s::Item>& items, const d2d::d2s::Item& held, int slot);

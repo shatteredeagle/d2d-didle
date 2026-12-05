@@ -81,6 +81,7 @@ struct UnitState {
     std::uint32_t wait_until = 0;     // ms; idle until then
     bool filed = false;               // a town NPC's first think is filed (npc_patrol: 2 frames after it's met)
     std::uint32_t mode_ms = 0;        // when the current mode (walk/idle) started
+    int rate_pct = 0;                 // a merc's attack or cast: how much faster than its AnimData it plays, %
     std::uint32_t stuck_since = 0;    // ms the merc last got blocked, 0 = moving
     float goal_x = 0, goal_y = 0;     // where the route was planned to
     // Its place in its room's unit list (room +0x74, next +0xe8): FUN_0064c2c0 puts a
@@ -94,6 +95,8 @@ struct UnitState {
     int path_points = 0;              // points the route had when made
     std::uint16_t path_word = 0;      // path +0x54: the door bit (0x800) its steps met since its path was made (path_frame)
     bool to_unit = false;             // walking up to a unit (near 1, the wall pather's 0x28 steps)
+    std::uint8_t path_type = 0;       // its path's type (path +0x3c; 0: a monster's 0xd), its re-paths' too
+    std::uint8_t path_steps = 5;      // its path's steps (+0x91, FUN_005a63f0: a walk's 5)
     bool hidden = false;              // a quest-gated NPC who isn't here (yet)
     d2d::rules::Rng client_seed;      // the client unit's seed (+0x20: client_unit_seed), once client_seeded: its look's draw
     bool client_seeded = false;
@@ -102,6 +105,7 @@ struct UnitState {
     std::uint16_t says = 0;           // string id over its head (a shrine's message), 0 none
     std::vector<std::pair<float, float>> path;   // the route being followed, cells
     d2d::rules::NpcBrain brain;       // a town NPC's AI commands (town_npcs.hpp)
+    int shot_at = -1;                 // a town NPC's A1 target (a monster id) till its action frame shoots: Flavie's arrow
 };
 
 // The units (the player, the merc, NPCs, monsters near) as game.exe's
@@ -257,12 +261,13 @@ struct Monster {
     int area = -2;
     std::vector<std::pair<int, int>> steps;
     int step = 0, budget = 0, end_x = 0, end_y = 0;
-    // Its path type (+0x3c): 0 the toward pather's (0xd), or 7 (a player's,
-    // rules::player_path) when a think set that for its next move
-    // (FUN_005de190 -> FUN_005a6260: mode ctx +0x18, 1 given as 7;
-    // FUN_005a63f0 takes and clears it as the move starts); a type 7 path
-    // found empty goes 0xf, the wall pather (FUN_005a6290).
-    int path_type = 0, next_path_type = 0;
+    // Its path type (+0x3c): 0 the toward pather's (0xd), or the one a think
+    // set for its next move (FUN_005de190 -> FUN_005a6260: mode ctx +0x18,
+    // 1 given as 7; FUN_005a63f0 takes and clears it as the move starts):
+    // 5 / 6 a circle's side walk, 7 a player's path; a type 7 path found
+    // empty goes 0xf, the wall pather (FUN_005a6290). The steps it set too
+    // (ctx +0x20, at most 0x4d; 0 none: the move's own).
+    int path_type = 0, next_path_type = 0, next_path_steps = 0;
     // Its path's steps (+0x91, FUN_00648e70, at most 0x4d): every pather's
     // `steps`, a re-path's too. A walk's start sets 5 (FUN_005a63f0 ->
     // FUN_005a6290); a charge's run 0x14 (FUN_005cf6b0). Other moves keep it.
@@ -270,6 +275,9 @@ struct Monster {
     int chase = -1;
     int searched = -1;                        // its last think's search pick (a foe index, -1 none): a revived pet's target
     bool corpse_used = false;                 // raised (Raise Skeleton): its corpse is gone
+    // An item's reanimate rolled on its kill (FUN_005c09e0): the MonStats row it rises as at its death's end, and
+    // the player (Hero::id) it rises for; -1 none.
+    int reanimate_row = -1, reanimate_for = -1;
     std::uint32_t corpse_hide_at = 0;         // a used corpse drawn till then (a recycler delay's explosion: client do 51); 0 at once
     // Unit flags a skill's young carry (+0xc4): 0x4000000 no experience for
     // its kill (FUN_005a4ef0 skips FUN_0057e990), 0x20000 no drop
@@ -549,6 +557,7 @@ struct Foe {
     std::vector<int> fired_by;                // the owners of the ReturnFire missiles that reached it this frame (Chilling Armor)
     std::vector<int> shot_by;                 // the owners of the monster missiles that hit it this frame (their MonProp events)
     std::vector<int> crushed;                 // Crushing Blows this frame, each its life divisor (MonProp crush, FUN_005bffc0)
+    std::int64_t crush_fine = 0;              // a player's Crushing Blows on it this frame, 256ths (Taken::crush_fine): life off before the records'
     int knock_under = 0x40;                   // MonProp knock lands on a draw's low 7 bits under it (FUN_005bf960)
     int crush_divisor = 10;                   // MonProp crush's life divisor, before a missile's doubling (FUN_005bffc0)
     int hits = 0;                             // hits that landed this frame (each wears its armour)
@@ -570,6 +579,7 @@ struct Foe {
     int flashed = -1;                         // a one-shot overlay put on it this frame (an Overlay.txt row: Cry Help's srvoverlay)
     std::vector<std::string_view> states;     // the states on it a think reads (its curse's, its mark's: auratargetstate names)
     bool pet = false;                         // the merc, a summon: in the player's list
+    bool hireling = false;                    // the merc (FUN_0063ee90): its records on a boss take the boss share (FUN_0057c060)
     int size = 2;                             // FUN_00620510: a player's 2, a monster's MonStats2 SizeX
     int threat = 14;                          // FUN_005dc920: a player's 14, a monster's MonStats threat
     int life_pct = 100;                       // FUN_00621f20 (a Fetish's think): life x 100 / max life
@@ -578,6 +588,11 @@ struct Foe {
     // the Succubi's Skill3) take any non-player alike.
     int max_life = 0, max_mana = 0;
     const Monster* monster = nullptr;           // a monster in the fight (Confuse, Attract: monsters fight monsters)
+    // A player whom the searcher's owner is hostile to, in a pet's own list: FUN_00554200 takes both units to their
+    // owners, and two players are enemies by the owner's relation bit 8, whatever the alignments.
+    bool hostile = false;
+    // The enemy test's friends, `align` the searcher's: a player foe is on the players' side (2) unless hostile.
+    [[nodiscard]] bool friend_of(int align) const { return !hostile && d2d::rules::friends(align, monster ? monster->align : 2); }
     std::uint32_t room_stamp = 0;             // its unit's (UnitState::room_stamp): its place in its room's list
     bool a3q5_done = false;                   // a player, or its pet, with quest 0x15 bit 0 (the zealots spare it)
     int blessed = 0;                          // the wisps' dance's magic find (stat 0x50) put on it this frame
@@ -593,17 +608,20 @@ struct Foe {
         if (taken.hit) {
             Blow blow{ taken.damage, 0, taken.elemental > 0 || taken.poison > 0, taken.physical, taken.elemental, taken.poison > 0, taken.frac, taken.raw, fighter.dr_pct, fighter.dr_flat };
             for (std::size_t type = 0; type < blow.parts.size(); ++type)
-                if (type != 3) blow.parts[type] = { taken.element_raw[type], taken.element_dealt[type], type < fighter.res.size() ? fighter.res[type] : 0, taken.element_raw[type] > 0 ? taken.element_fine[type] : d2d::rules::StruckBlow::kNoFine,
-                                       fighter.absorb_pct[type], fighter.absorb_flat[type], taken.element_took[type] };
+                if (type != 3) blow.parts[type] = { taken.element_raw[type], taken.element_dealt[type], type < fighter.res.size() ? fighter.res[type] : fighter.res_magic, taken.element_raw[type] > 0 ? taken.element_fine[type] : d2d::rules::StruckBlow::kNoFine,
+                                       fighter.absorb_pct[type], fighter.absorb_flat[type], taken.element_took[type], taken.element_moved[type] };
             blow.mdr = fighter.mdr;
             blow.sum = taken.sum;
             blow.striker = striker;
             blows.push_back(blow);
         }
         damage += taken.damage; frac += taken.frac; physical += taken.physical; elemental += taken.elemental;
+        crush_fine += taken.crush_fine;
         if (taken.poison > 0 && taken.poison >= poison) { poison = taken.poison; poison_ticks = taken.poison_ticks; }   // the stronger (FUN_0057ac50)
         chill_ticks = std::max(chill_ticks, taken.chill_ticks);
     }
+    // Another list's blows on the same unit this frame (a pet's swings at a hostile player), as if taken here.
+    void take_from(const Foe& other);
     d2d::rules::Rng* seed = nullptr;          // its unit seed (+0x20): a blow's block, dodge, avoid and evade roll on it
 };
 
@@ -627,6 +645,7 @@ struct Missile {
     int caster = 0;                           // a friendly one's player (Fight::Hero::id), whose credit, leech and skills it carries
     bool by_merc = false;                     // a merc's skill: its weapon damage, attack rating and level, no synergies
     int striker = -1;                         // a summon's (a Shadow's): its Monster::id, whom its hits are struck by
+    int pet = -1;                             // a pet's shot (its Monster::id): a player it strikes is struck by the pet
     bool visual_only = false;                          // only a sight (a death blast's guts): hits nothing
     int birth_sound = 0;                               // a Sounds.txt row cued on it as it's made (client do 51's ProgSound)
     bool healed = false;                               // a recycler delay's heal given (missile do 29 / 33)
@@ -643,6 +662,7 @@ struct Missile {
     // `burst` subtiles where it lands (sHitPar1).
     std::optional<d2d::rules::MissileDamage> row;
     int burst = 0;
+    bool row_cloud = false;                   // a gas potion's cloud: its row's poison on each monster it reaches, once
     // Monsters a flying-on missile already hit; a nova's missiles share
     // theirs (one hit a monster). -1: an explosion is under way.
     std::shared_ptr<std::vector<int>> struck = std::make_shared<std::vector<int>>();
@@ -655,9 +675,11 @@ struct Missile {
     int influence = 0;                        // Blessed Hammer's: the caster's Concentration share of its damage, % (FUN_006461d0)
     int target_id = -1;                       // its target's Foe::id: the foes are rebuilt each frame, pets come and go
     int anim_rate = 0;                        // its animation in 256ths of a frame a tick (unit +0x4c, FUN_00621780), 0 its row's AnimSpeed
-    float target_x = 0, target_y = 0;                     // where it was sent (Molten Boulder), a spiral's centre
+    float target_x = 0, target_y = 0;                     // where it was sent (Molten Boulder), a spiral's centre, the circle Hurricane's debris goes round
+    int motion_z = 0;                         // its drawn height, pixels, negative up (View::Shot::motion_z): Hurricane's debris
     int trail_loops = 0;                      // a monster's do 2: the frames its trail's SubLoop adds (FUN_0059fa30's [0xd] x the sub's loop)
     int rider = -1;                           // the unit it rides (do 20, FUN_005a99e0: Blade Sentinel's blade on its bladecreeper), a Monster::id
+    int infected = -1;                        // a Rabies plague's (do 30) unit: a Monster::id, or -2 - 2 x Hero::id for a player
     int turn = 0;                             // Frozen Orb's direction index (do 15)
     int subtile_x = 0, subtile_y = 0;         // a Bone Wall maker's (do 13) subtile as it last laid or started; `hops` its pieces left, `target_id` the first piece
     std::array<int, 2> clt_count{};           // client do 26's frames to its next CltSubMissile1 / 2 (missile data +0x28 / +0x2c); a rock's [0], its hit 33's count

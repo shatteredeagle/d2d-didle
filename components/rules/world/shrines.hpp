@@ -5,6 +5,7 @@
 
 #include "object_ids.hpp"
 #include "object_sounds.hpp"
+#include "points.hpp"
 #include "rules.hpp"
 
 #include <d2s_items.hpp>
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,7 +43,23 @@ int preset_shrine(int id, Rng& unit_seed);
 // its stat; combat FUN_005839b0: Arg0 % of the attack rating as tohit (19)
 // and Arg1 damagepercent (25); stamina FUN_00583a70: its stamina filled,
 // staminarecoverybonus (28) 1000), by Code. `ar`: the player's rating.
+// The rating is shrine_rating's, not the panel's.
 std::vector<std::pair<int, int>> shrine_boost(const ShrineRow& shrine, int attack_rating);
+
+// The attack rating a combat shrine takes its percent of: the rating's base
+// (dexterity, the class's ToHitFactor and the flat stats), 0 with a throwing
+// potion in hand, `percent` more, and the ToHitFactor once more.
+int shrine_rating(int base, int percent, int to_hit_factor, bool potion);
+
+// FUN_0056e970 (0x56ea17..0x56ea3a): a curse state's duration (States.txt
+// curse = 1: booster shrines 6..15 and monster curses) against
+// curse_resistance (stat 109): >= 100 refuses the state (nullopt), else
+// length - mul_div(length, curse_resistance, 100) (FUN_00483360).
+inline std::optional<int> curse_duration(int frames, int curse_resistance) {
+    if (curse_resistance >= 100) return std::nullopt;
+    if (curse_resistance != 0) frames = int(std::uint32_t(frames) - std::uint32_t(mul_div(frames, curse_resistance, 100)));
+    return std::max(frames, 0);
+}
 
 // The recharges (FUN_005828e0 .. FUN_005829a0) on life / mana / their
 // maxima, any fixed point: 1 both set to max, 2 life, 3 mana (set, not
@@ -197,10 +215,13 @@ inline constexpr std::array<const char*, 9> kTrapMissile{ "", "chainlightning", 
 int trap_on_level(int trap, int level_id);
 // An object's blast on a unit: the gas / exploding traps, the trap object (30) and the exploding barrel.
 int object_blast(std::int64_t life, int level, int dexterity, int defense, Rng& seed);
-// What a blast's damage comes to (FUN_0057c1e0 -> FUN_0057bf80, the
-// resist table at 0x732980): less the flat reduction (physical stat 34,
-// fire stat 35, x 256), then less the resistance %.
-inline int blast_taken(int damage, int flat, int res) { return std::max(damage - flat * 256, 0) * (100 - std::min(res, 100)) / 100; }
+// What a physical blast's damage comes to (FUN_0057c1e0 -> FUN_0057bf80, the
+// resist table at 0x732980): less the flat reduction (stat 34 << 8), then
+// scaled by (100 - clamp(res, -100, 100)) / 100 via 64-bit MulDiv (FUN_00483360).
+inline int blast_taken(int damage, int flat, int res) {
+    const int after_flat = std::max(damage - flat * 256, 0);
+    return after_flat > 0 ? mul_div(after_flat, 100 - std::clamp(res, -100, 100), 100) : 0;
+}
 // The trap's missile level: DifficultyLevels MonsterSkillBonus (+0x10:
 // 0 / 3 / 7) + 1 — a mode's missile (FUN_005a6d50) and a monster's skills
 // (FUN_00573cb0, Sk1lvl 1) alike.

@@ -80,6 +80,17 @@ auto World::holding_malus() const -> bool {
         return carries("hdm");
     }
 
+// Tools of the Trade's log (FUN_00591d30 -> FUN_00591cd0): the player's own
+// malus (FUN_00558110 'hdm '), else with a party (FUN_00554630 not 0xffff)
+// any member's, wherever they are (FUN_00540510 -> LAB_00591ca0: record 3
+// data +0xa0, cleared first at 0x591d0a).
+auto World::malus_party() const -> bool {
+        if (holding_malus()) return true;
+        if (actor->party < 0) return false;
+        const auto holds = [&](const Player& player) { return same_party(player, *actor) && carries(player, "hdm"); };
+        return std::ranges::any_of(players, [&](const auto& player) { return holds(*player); }) || std::ranges::any_of(elsewhere, [&](const Player* player) { return holds(*player); });
+    }
+
 // The malus stand (OperateFn 21, FUN_00591ac0): at clvl 8 the malus drops
 // from it (FUN_00559a30) and it's used (mode 2); too low, "I can't"
 // (FUN_00553380, voice 0x13: impossible_1). With the quest off it starts in
@@ -105,7 +116,7 @@ auto World::andariel_died(const Fight::Kill& kill, std::uint32_t now_ms) -> void
         namespace quest = d2d::rules::quest;
         constexpr int kQuest = d2d::rules::AndyQuest::kQuest;
         const bool first = kill.killer != 0 && andy.killed(quests());   // the killer's (FUN_00596210); a monster's kill none
-        if (kill.killer == 0) { andy.state = 4; andy.after_kill = 1; }
+        if (kill.killer == 0) { quest::state_to(andy.state, 4); andy.after_kill = 1; }
         if (first) {
             open_act(1);
             for (const auto* codes : { d2d::rules::AndyQuest::kChipped, d2d::rules::AndyQuest::kChipped, d2d::rules::AndyQuest::kStandard })
@@ -142,10 +153,12 @@ auto World::andariel_died(const Fight::Kill& kill, std::uint32_t now_ms) -> void
 // 0xb and progression diff x 4 (5 in LoD) + 3 (FUN_005bc140 ->
 // FUN_00538680); each that hadn't bit 0xb owes a Mephisto's Soulstone
 // (record +0x1c): that many "mss " drop from him (FUN_00559a30,
-// Loot::put's drop_spot). The record's state goes to 2;
+// Loot::put's drop_spot). The record's state goes to 6 first, open or
+// not (0x5bc8e5), its data +0xc to 2;
 // the hellgate (InitFn 44 put its id at +4) to mode 1, its event 1
 // FrameCnt1 + 1 frames on taking it to mode 2 (FUN_00581490).
 auto World::mephisto_died(const Fight::Kill& kill, std::uint32_t now_ms) -> void {
+        guardian.mephisto_dead();
         each_player([&](Player& player) { guardian.killed(player.id); });   // the killer and each player in the level: one level in co-op
         guardian.arm_log();   // 12 ticks on, the log 4 (0x5bc9d6 -> 0x5bc720)
         class_cue("act3_complete_guardian", d2d::rules::quest_line_due(0x42, now_ms));   // FUN_005bc8b0: unit event 0x42
@@ -225,8 +238,13 @@ auto World::blood_raven_died(std::uint32_t now_ms) -> void {
 // first recipe the Cube's items answer; what it makes; every item in the
 // Cube gone (FUN_00564f30); the new ones into the Cube (FUN_00560200:
 // rules::free_spot, a player's best fit), else at the feet. The Horadric
-// Staff made: its quest's bit 11 (FUN_0059e5c0). A recipe found plays
-// cursor_convert_ready, the items made cursor_convert_item (cube.md).
+// Staff made: its quest's bit 11 (FUN_0059e5c0). Anything made, the Cow
+// Portal too, ends in the player's unit event 4 (FUN_00553380 at
+// 0x566439, after FUN_00564f30): the client's class voice (FUN_004cb9c0,
+// table 0x4cbd7c) plays sound 0xb, cursor_convert_item, with no unit.
+// Nothing plays at a recipe found: no server call sends event 3 (sound 0xa,
+// cursor_convert_ready), and the Transmute button's release (FUN_0048a190)
+// plays none.
 auto World::transmute(std::uint32_t now_ms) -> void {
         using d2d::d2s::Item;
         std::vector<const Item*> cube;
@@ -236,7 +254,6 @@ auto World::transmute(std::uint32_t now_ms) -> void {
         const int diff = actor->character.header.active_difficulty();
         const int row = d2d::rules::cube_recipe(game_data->rules, game_data->cube_recipes, cube, diff, actor->character.expansion, actor->character.header.cls, match);
         if (row < 0) { d2d::log::info("transmute: nothing ({} items)", cube.size()); return; }
-        cues.cue(d2d::rules::sound_ids::kCursorConvertReady, now_ms, actor->player.x, actor->player.y);
         const auto& recipe = game_data->cube_recipes[std::size_t(row)];
         // A portal (output kind 1..3, FUN_00565ab0's table 0x6e11c8): made, the
         // inputs go; refused, they stay (rules::CainQuest::cow_portal_opens).
@@ -261,6 +278,7 @@ auto World::transmute(std::uint32_t now_ms) -> void {
                                                                   : farm->nearest_free(float(farm->ds1.width()) / 2, float(farm->ds1.height()) / 2);
             portal[kCowPortal + 1] = { farm, to_x, to_y, now_ms };
             std::erase_if(actor->character.items, [](const Item& item) { return item.location == d2d::d2s::item_location::kStored && item.panel == d2d::d2s::item_panel::kCube; });
+            cues.cue(d2d::rules::sound_ids::kCursorConvertItem, now_ms, actor->player.x, actor->player.y);
             cues.cue("object_townportal", now_ms, spot_x, spot_y);
             d2d::log::info("transmute: the Cow Portal opens");
             return;
@@ -352,7 +370,7 @@ auto World::near_room(float from_x, float from_y, float x, float y) const -> boo
 auto World::hire_list(int list_act) -> std::vector<d2d::rules::HireEntry>& {
         auto& entries = hire_lists[std::size_t(list_act)];
         if (std::ranges::none_of(entries, d2d::rules::for_hire))      // FUN_00577010 -> FUN_00576070
-            entries = d2d::rules::hire_entries(d2d::rules::hire_names(game_data->rules, actor->character.expansion, list_act, actor->character.header.active_difficulty()),
+            entries = d2d::rules::hire_entries(d2d::rules::hire_names(game_data->rules, actor->character.expansion, list_act),
                                                fight.spawning.proxy);
         return entries;
     }
@@ -596,6 +614,10 @@ auto World::cain_step(std::uint32_t now_ms, float /* elapsed: a step is a frame 
 // (+0x12b) on that condition. A held Cube ("box", no questdiffcheck, no
 // stat) so counts only in Normal, as in game.exe.
 auto World::carries(std::string_view code) const -> bool {
+        return carries(*actor, code);
+    }
+
+auto World::carries(const Player& player, std::string_view code) const -> bool {
         const int difficulty = actor->character.header.active_difficulty();
         const auto counts = [&](const d2d::d2s::Item& item, bool held) {
             if (item.code != code) return false;
@@ -604,7 +626,7 @@ auto World::carries(std::string_view code) const -> bool {
             if (!quest || (!held && !found->second.quest_diff)) return true;
             return difficulty <= std::max(d2d::d2s::quest_difficulty_of(item), 0);
         };
-        return (actor->held && counts(*actor->held, true)) || std::ranges::any_of(actor->character.items, [&](const auto& item) { return counts(item, false); });
+        return (player.held && counts(*player.held, true)) || std::ranges::any_of(player.character.items, [&](const auto& item) { return counts(item, false); });
     }
 
 // Dispatches an item-entered-inventory event to each bound quest record.

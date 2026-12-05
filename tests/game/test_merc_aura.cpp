@@ -86,7 +86,8 @@ int main() try {
     assert(fight.merc_fighter().defense > bare_merc);
     std::printf("OK: the player's Defiance on the merc\n");
 
-    // The merc's Prayer heals both on its pulse.
+    // The merc's Prayer heals itself on its pulse; the player beside it in a town it doesn't (aurafilter 0x12003 has
+    // kSkipTownRooms 0x2000, FUN_0056b7e0), outside one it does (test_prayer_heal).
     actor.aura = -1;
     actor.merc_aura = prayer;
     actor.merc_aura_next = 0;
@@ -94,12 +95,12 @@ int main() try {
     auto& life = actor.character.stats.values[d2d::d2s::kLife];
     life = 256;
     fight.aura_pulse(2040);                               // frame 51: 1 more than a multiple of perdelay 50
-    assert(actor.merc->hit_points > 1 && life > 256);
+    assert(actor.merc->hit_points > 1 && life == 256);
     const auto healed = life;
     assert(actor.merc_aura_next == 101 * 40);             // the next such frame (FUN_0056cda0)
     fight.aura_pulse(100 * 40);                           // before it: no second pulse
     assert(life == healed);
-    std::printf("OK: the merc's Prayer heals the player and itself on its pulse\n");
+    std::printf("OK: the merc's Prayer heals itself, not the player in a town, on its pulse\n");
 
     // Its Holy Freeze (do 81): -dm34 velocity and attack rate on a monster near it, its cold pulse.
     // Out of town (its aurafilter 0x4a283 passes over a town room, 0x2000), on the Blood Moor
@@ -179,7 +180,8 @@ int main() try {
     assert(actor.merc_poison_until == 0 && fight.merc_fighter().res[3] > poison_res);
     std::printf("OK: the merc's antidote ends its poison and raises its resist\n");
 
-    // A boss's (Aura Enchanted): Holy Freeze slows the player near it, Fanaticism speeds the monsters' attacks.
+    // A boss's (Aura Enchanted): Holy Freeze slows the player near it out of town (0x4a283 skips town
+    // rooms, 0x2000), Fanaticism speeds the monsters' attacks.
     actor.merc.reset();
     fight.monsters.clear();
     fight.update_fighters(4000);
@@ -187,12 +189,15 @@ int main() try {
     fight.monsters.push_back(make_monster(*data, int(zombie), actor.player.x + 1, actor.player.y, make_rng, 0));
     fight.monsters.back().aura = holy_freeze; fight.monsters.back().aura_lvl = 6;
     fight.update_fighters(4000);
+    assert(actor.player_combat.velocity_pct == pace && actor.player_combat.sias == rate);   // in town: skipped
+    world.level = moor;
+    fight.update_fighters(4000);
     assert(actor.player_combat.velocity_pct < pace && actor.player_combat.sias < rate);
     fight.monsters.back().aura = data->skills.by_name.at("Fanaticism");
     std::vector<Foe> foes(1);
     fight.monster_auras(foes, 4000);
     assert(fight.monsters.back().aura_rate > 0 && anim_rate_pct(fight.monsters.back(), "A1") > anim_rate_pct(fight.monsters.back(), "WL"));
-    std::printf("OK: a boss's Holy Freeze slows the player, its Fanaticism speeds the attacks\n");
+    std::printf("OK: a boss's Holy Freeze slows the player out of town, its Fanaticism speeds the attacks\n");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

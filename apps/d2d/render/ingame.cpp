@@ -6,6 +6,7 @@
 
 #include "common.hpp"
 #include "input/touch/input.hpp"
+#include "items/items.hpp"
 #include "panels/panels.hpp"
 #include "panels/store.hpp"
 #include "render/overhead.hpp"
@@ -19,9 +20,11 @@
 #include <d2s_items.hpp>
 #include <font.hpp>
 #include <item_price.hpp>
+#include <language.hpp>
 #include <palette.hpp>
 #include <panel_view.hpp>
 #include <show_items.hpp>
+#include <text_units.hpp>
 #include <vendor.hpp>
 #include <wear.hpp>
 #include <weather.hpp>
@@ -138,7 +141,8 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                    const Hud& hud,
                    std::vector<std::uint8_t>* wide, std::pair<float, float> player_offset, bool player_spirit,
                    std::span<const d2d::rules::OverlayClock> alert_clocks,
-                   std::span<const ObjectFlash> object_flashes) {
+                   std::span<const ObjectFlash> object_flashes,
+                   std::span<const std::uint32_t> npc_ids) {
     // Widescreen: the world (and its labels) draw on `wide`; its centre
     // 800x600 is then copied into `framebuffer`, where the HUD and panels draw
     // as at 800x600. Mouse x is relative to that centre, so the world's is
@@ -170,7 +174,7 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
         if (!units.empty()) {
             units.back().rate = player_rate;
             units.back().overlay_class = 1;                 // FUN_006223a0: a player's Height2
-            if (player_look) { units.back().shift = player_look->shift; units.back().overs = player_look->overs; units.back().says = player_look->says; units.back().said = player_look->said; }
+            if (player_look) { units.back().shift = player_look->shift; units.back().overs = player_look->overs; units.back().says = player_look->says; units.back().said = player_look->said; units.back().id = player_look->id; }
             if (player_spirit) { units.back().spirit = true; units.back().shadow = false; }
         }
         // An object in a mode its CycleAnim doesn't loop (a chest's OP) stops on the last frame (FUN_004bcbb0).
@@ -207,6 +211,7 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                 if (i < alert_clocks.size()) units.back().overlay_start = alert_clocks[i].start;
             }
             if (state) units.back().says = state->says;
+            units.back().id = i < npc_ids.size() && npc_ids[i] != 0 ? npc_ids[i] : npc.unit_id;
             units.back().object = npc.root == "objects";
             units.back().hold = holds(npc, state);
             frames_of(npc, state, units.back());
@@ -231,6 +236,7 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                 if (std::abs(x - cam_x) >= 14 || std::abs(y - cam_y) >= 14) continue;
                 const auto mode = state && state->walking ? std::string_view("WL") : state && !state->mode.empty() ? state->mode : std::string_view(npc.mode);
                 units.push_back({ x, y, &scene.npc_anim(npc, mode), state ? state->dir : 0, &no_name, state ? state->mode_ms : 0, -3 });
+                units.back().id = npc.unit_id;
                 units.back().object = npc.root == "objects";
                 units.back().hold = holds(npc, state);
                 frames_of(npc, state, units.back());
@@ -272,8 +278,9 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
         // one is up (0x7bf1c0 == 1): its x (0x7bf278, (W - 0x145) / 2), its
         // top (0x7225fc, 12), 0x145 by 0x70 (npc-talk.md "Box"), so no box
         // lands on it; then the players', the monsters' and the objects' tables.
-        // Each table is walked by bucket (id & 0x7f), highest id first within one (overhead.hpp); the draw's units
-        // carry no game.exe id, so within a table d2d goes in `units` order (the ponytail: at overhead_order).
+        // Each table is walked by bucket (id & 0x7f), highest id first within one (overhead.hpp), by the
+        // units' ids: a player's, a monster's (Fight's counter), an object's or NPC's (Npc::unit_id, as its
+        // room populated; a joined game's the host's, `npc_ids`).
         // The speech box in the world buffer's pixels (the screen's start at `off`); the touch layout's box
         // is where draw_speech paints it there (a d2d layout, no game.exe slot of its own).
         std::optional<OverheadRect> speech_box;
@@ -291,7 +298,7 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
         auto overhead_slots = overhead_frame_slots(speech_box);
         const auto speakers = overhead_order(std::span<const Unit>(units), [](const Unit& unit) { return unit.says || !unit.said.empty(); },
                                              [](const Unit& unit) { return unit.npc == -1 || unit.npc <= -4000 ? 0 : unit.object ? 2 : 1; },
-                                             [](const Unit&) { return 0; });
+                                             [](const Unit& unit) { return unit.id; });
         const auto& chat_font = scene.font_chat.line_height() > 0 ? scene.font_chat : scene.font;
         const auto& says_pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
         for (const Unit* speaker : speakers) {
@@ -300,10 +307,10 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
             const int point_x = world_w / 2 + int(std::lround(((unit.x - cam_x) - (unit.y - cam_y)) * (kIsoW / 2)));
             const int point_y = kFloorViewY + int(std::lround(((unit.x - cam_x) + (unit.y - cam_y)) * (kIsoH / 2))) - (player ? 0x1e : 10);
             if (point_y <= 0 || point_y >= int(kScreenHeight) || point_x <= -100 || point_x >= world_w + 100) continue;
-            const auto lines = d2d::font::wrap_edit_box((unit.says ? string_id(scene, unit.says) : unit.said).substr(0, 199), 0xb4, [&chat_font](unsigned char code) {
+            const auto lines = d2d::font::wrap_edit_box(d2d::tbl::first_units(unit.says ? string_id(scene, unit.says) : unit.said, 199), 0xb4, [&chat_font](char16_t code) {
                 if (const auto* glyph = chat_font.find(code)) return int(glyph->width);
                 return 0;
-            });
+            }, scene.language);
             if (lines.empty()) continue;
             int widest = 0;
             for (const auto& line : lines) widest = std::max(widest, chat_font.measure(line));
@@ -325,17 +332,36 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                 chat_font.draw_tinted(world, std::uint32_t(world_w), kScreenHeight, says_pal, left + 10,
                                       glyph_top(chat_font, top + 0x12 + 15 * (line + count - shown)), lines[std::size_t(line)], 255, 255, 255);
         }
-        // A box under a label (FUN_004f6300): `rgb` at draw mode 1 (half,
-        // over black), 2 (a quarter of the colour kept) or 5 (solid).
-        auto fill = [&](const std::array<int, 4>& rect, int mode, std::array<std::uint8_t, 3> rgb) {
-            for (int y = std::max(rect[1], 0); y < std::min(rect[3], int(kScreenHeight)); ++y)
-                for (int x = std::max(rect[0], 0); x < std::min(rect[2], world_w); ++x) {
-                    auto* pixel = &world[(std::size_t(y) * std::size_t(world_w) + std::size_t(x)) * 4];
-                    const d2d::palette::Rgba under{ pixel[0], pixel[1], pixel[2], 0xFF }, over{ rgb[0], rgb[1], rgb[2], 0xFF };
-                    const auto mixed = mode == 5 ? over : mode == 1 ? d2d::palette::blend(d2d::palette::Blend::kAlpha50, under, over)
-                                                                    : d2d::palette::blend(d2d::palette::Blend::kAlpha75, under, { 0, 0, 0, 0xFF });
-                    pixel[0] = mixed.r; pixel[1] = mixed.g; pixel[2] = mixed.b;
-                }
+        // The ground items' names (Alt's labels, the hover name) are painted
+        // after the automap and the side panels' border: FUN_00456ee0 draws
+        // the automap (FUN_0045ad60) near its start and the border
+        // (FUN_00499450) in the middle, then FUN_004c0810 and FUN_00503000
+        // near its end. Each is a box (FUN_004f6300: `box_rgb` at draw mode 1,
+        // half over black; 2, a quarter of the colour kept; 5, solid) and its
+        // text, in the world buffer's pixels.
+        struct NameBox {
+            std::array<int, 4> rect{};
+            int mode = 0;
+            std::array<std::uint8_t, 3> box_rgb{}, text_rgb{};
+            std::string_view text;   // game.exe's text: its codes colour it, text_rgb what comes before the first
+            int text_x = 0, text_y = 0;
+            bool baseline = false;   // text_y is the baseline (FUN_00501a80), not the glyphs' top
+        };
+        std::vector<NameBox> name_boxes;
+        // Paints them on `target`, whose left edge is the world buffer's x `shift`.
+        auto paint_names = [&](std::vector<std::uint8_t>& target, int shift) {
+            const int target_w = fb_width(target);
+            for (const auto& name_box : name_boxes) {
+                for (int y = std::max(name_box.rect[1], 0); y < std::min(name_box.rect[3], int(kScreenHeight)); ++y)
+                    for (int x = std::max(name_box.rect[0] - shift, 0); x < std::min(name_box.rect[2] - shift, target_w); ++x) {
+                        auto* pixel = &target[(std::size_t(y) * std::size_t(target_w) + std::size_t(x)) * 4];
+                        const d2d::palette::Rgba under{ pixel[0], pixel[1], pixel[2], 0xFF }, over{ name_box.box_rgb[0], name_box.box_rgb[1], name_box.box_rgb[2], 0xFF };
+                        const auto mixed = name_box.mode == 5 ? over : name_box.mode == 1 ? d2d::palette::blend(d2d::palette::Blend::kAlpha50, under, over)
+                                                                                  : d2d::palette::blend(d2d::palette::Blend::kAlpha75, under, { 0, 0, 0, 0xFF });
+                        pixel[0] = mixed.r; pixel[1] = mixed.g; pixel[2] = mixed.b;
+                    }
+                draw_colour_text(target, target_w, scene, name_box.text_x - shift, name_box.text_y, name_box.text, 0, name_box.baseline, &name_box.text_rgb);
+            }
         };
         // Alt ("Show Items", UI\showitems.cpp FUN_004c0810): the drawn
         // ground items of the player's near rooms in their walk
@@ -361,13 +387,16 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
             hover_blue = { chosen.r, chosen.g, chosen.b };
             std::erase_if(items, [](const auto& entry) { return entry.first->label_rank < 0 || !entry.first->name || entry.first->name->empty(); });
             std::ranges::sort(items, {}, [](const auto& entry) { return entry.first->label_rank; });
-            const int line_height = scene.font.line_height();
+            // h, the name's height (FUN_00502520 -> FUN_005019c0): the font's
+            // .tbl byte 10 times DAT_0072e004 / 10 a line, DAT_0072e004 the
+            // language's (FUN_00502c60): 0x10 for the Latin ones, 16 for Font16.
+            const int text_h = scene.font.tbl_height() * d2d::game::language_font_scales(scene.language).line / 10;
             std::vector<d2d::rules::LabelItem> walk;
             std::ptrdiff_t cursor_item = -1;
             for (const auto& [unit, feet] : items) {
                 // Its spot: where the item stands, 16 up (rules::label_item); its height h as top = y - h + 4 has it.
                 if (hovered.first == unit) cursor_item = std::ptrdiff_t(walk.size());
-                walk.push_back(d2d::rules::label_item(feet[0], feet[1], scene.font.measure(*unit->name), line_height + 6));
+                walk.push_back(d2d::rules::label_item(feet[0], feet[1], scene.font.measure(*unit->name), text_h));
             }
             // The columns: the screen, its left half less 0x20 with a right
             // panel open (FUN_0045ae90 1), its right half with a left one (2).
@@ -375,10 +404,22 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
             bool label_hovered = false;
             for (const auto& label : d2d::rules::show_items(walk, world_w, int(kScreenHeight), open_side, world_mouse_x, mouse_y, cursor_item)) {
                 const Unit* unit = items[label.item].first;
-                const std::array<int, 4> rect{ label.rect.left, label.rect.top, label.rect.right, label.rect.bottom };
-                fill(rect, label.lit ? 5 : 1, label.lit ? hover_blue : std::array<std::uint8_t, 3>{});
-                const auto& colour = label.lit ? std::array<std::uint8_t, 3>{ 255, 255, 255 } : unit->rgb;
-                scene.font.draw_tinted(world, std::uint32_t(world_w), kScreenHeight, pal, rect[0] + 4, rect[1] + 1, *unit->name, colour[0], colour[1], colour[2]);
+                // FUN_005023b0 (text, left, bottom, colour, mode, kind; the
+                // call at 0x4c0c8e) sizes its own box: w + 8 wide, h high, its
+                // bottom 2 under the label's (kept at least h and at most the
+                // screen's height - 0x1f), its left kept on screen; the text
+                // centred in it (4 in) on a baseline the font's byte 10 * 3 /
+                // 10 over the box's bottom (FUN_00501a80).
+                const int box_w = walk[label.item].text_w + 8;
+                const int box_left = std::clamp(label.rect.left, 0, std::max(world_w - box_w, 0));
+                const int box_bottom = std::min(std::max(label.rect.bottom + 2, text_h), int(kScreenHeight) - 0x1f);
+                // The label's text starts in its colour's code (game::item_label); lit, it's white up to any code of the name's own.
+                const std::string_view label_text = *unit->name;
+                const std::string_view lead = label_text.starts_with(d2d::tbl::kColourLead) ? d2d::tbl::first_units(label_text, 3) : std::string_view{};
+                name_boxes.push_back({ { box_left, box_bottom - text_h, box_left + box_w, box_bottom }, label.lit ? 5 : 1,
+                                       label.lit ? hover_blue : std::array<std::uint8_t, 3>{},
+                                       label.lit ? std::array<std::uint8_t, 3>{ 255, 255, 255 } : unit->rgb, label.lit ? label_text.substr(lead.size()) : label_text,
+                                       box_left + 4, box_bottom - scene.font.tbl_height() * 3 / 10, true });
                 if (label.lit) {
                     label_hovered = true;
                     if (hovered_npc) *hovered_npc = unit->npc;
@@ -391,12 +432,9 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
         if (hovered.first && (hovered.first->npc > -10 || hovered.first->npc <= -1000)) {   // monsters: their bar at the top
             const auto& hovered_name = *hovered.first->name;
             const auto& box  = hovered.second;
-            const auto& colour  = hovered.first->rgb;
-            const auto& pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
             const int width = scene.font.measure(hovered_name) + 8, top = box[1] - scene.font.line_height() - 2;
-            fill({ (box[0] + box[2]) / 2 - width / 2, top, (box[0] + box[2]) / 2 - width / 2 + width, top + scene.font.line_height() + 2 }, 2, {});
-            scene.font.draw_tinted(world, std::uint32_t(world_w), kScreenHeight, pal, (box[0] + box[2]) / 2 - scene.font.measure(hovered_name) / 2,
-                               top, hovered_name, colour[0], colour[1], colour[2]);
+            name_boxes.push_back({ { (box[0] + box[2]) / 2 - width / 2, top, (box[0] + box[2]) / 2 - width / 2 + width, top + scene.font.line_height() + 2 }, 2, {},
+                                   hovered.first->rgb, hovered_name, (box[0] + box[2]) / 2 - scene.font.measure(hovered_name) / 2, top, false });
         }
         const bool dim_automap = automap && !automap->covered && hud.touch_compact && automap->open;
         if (dim_automap && wide)
@@ -416,9 +454,10 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
             wearer_value->holy_shield = hud.holy_shield;
         }
         const d2d::rules::Wearer* hover_wearer = wearer_value ? &*wearer_value : nullptr;
-        // The durability alerts, under the automap and the panels (FUN_00456ee0
-        // calls FUN_00497fe0 at 0x456f89, before FUN_0045ad60).
+        // The durability and ammunition alerts, under the automap and the panels
+        // (FUN_00456ee0 calls FUN_00497fe0 at 0x456f89, then FUN_00497e00, before FUN_0045ad60).
         if (hud.durability_icons) draw_durability_icons(framebuffer, scene, *hud.durability_icons);
+        if (hud.ammo_icons) draw_ammo_icons(framebuffer, scene, *hud.ammo_icons);
         // The automap, under the border and every panel, and not at all with
         // both sides covered (FUN_00456ee0: FUN_0045ad60 first, while
         // FUN_0045ae90 isn't 3). Round the camera less the panel's quarter, which
@@ -444,6 +483,10 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                 if (frame < 5 ? hud.left_open : hud.right_open)
                     blit_at_anchor(framebuffer, scene.border_frame.frame(0, std::uint32_t(frame)), scene.act_pal.entries().empty() ? scene.pal : scene.act_pal, kSpots[frame][0], kSpots[frame][1]);
         }
+        // The ground items' names, over the automap and the border. Widescreen:
+        // the margins on the world buffer (its centre is this frame's copy).
+        if (wide) paint_names(world, 0);
+        paint_names(framebuffer, wide ? off : 0);
         // With a store open, your items show what the vendor pays ("Sell value: ", 0xd03):
         // the inventory's and the belt's (FUN_0048dd90, FUN_00497a40).
         std::function<std::string(const d2d::d2s::Item&)> sell_price;
@@ -467,7 +510,8 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
                     }
                 }
                 draw_inventory(framebuffer, scene, layout, *inventory,
-                               mouse_x, mouse_y, hover_wearer, &sell_price, hud.weapon_set_two, hud.header, hud.uninterruptable, hud.item_tip);
+                               mouse_x, mouse_y, hover_wearer, &sell_price, hud.weapon_set_two, hud.header, hud.uninterruptable, hud.item_tip, hud.use_marks,
+                               store && store->mode == 3);
                 if (hud_stats) draw_gold(framebuffer, scene, *hud_stats, false);
             }
         };
@@ -490,13 +534,14 @@ void render_ingame(std::vector<std::uint8_t>& framebuffer,
         else                                 { draw_store_panel(); draw_inventory_panel(); }
         if (stash) {
             const int expansion_index = stash_expansion ? 1 : 0;
+            const d2d::game::HoverPlace storage_place{ hud.header ? hud.header->active_difficulty() : 0 };
             if (cube_open)
                 draw_storage(framebuffer, scene, *stash, scene.cube_panel, scene.cube_layout, d2d::d2s::item_panel::kCube, mouse_x, mouse_y,
-                             hover_wearer, cube_open == 2, hud.item_tip);
+                             hover_wearer, cube_open == 2, hud.item_tip, storage_place);
             else
             {
                 draw_storage(framebuffer, scene, *stash, scene.stash_panel[std::size_t(expansion_index)], scene.stash_layout[std::size_t(expansion_index)], d2d::d2s::item_panel::kStash,
-                             mouse_x, mouse_y, hover_wearer, false, hud.item_tip);
+                             mouse_x, mouse_y, hover_wearer, false, hud.item_tip, storage_place);
                 if (hud_stats) draw_stash_gold(framebuffer, scene, *hud_stats, mouse_x, mouse_y, stash_expansion);
             }
         }

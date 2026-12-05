@@ -65,8 +65,8 @@ auto Fight::merc_fighter() const -> d2d::rules::Fighter {
         const std::int64_t item_def = gear.item_def, per_level = gear.per_level;
         const auto weapon_info = weapon ? game_data->rules.item_info.find(weapon->code) : game_data->rules.item_info.end();
         if (weapon_info != game_data->rules.item_info.end() && weapon_info->second.two_handed) {
-            sum[kMinDamage] += actor->merc_st.dmg_min;                           // stats 0x17 / 0x18
-            sum[kMaxDamage] += actor->merc_st.dmg_max;
+            sum[kSecondaryMinDamage] += actor->merc_st.dmg_min;                  // stats 0x17 / 0x18 (make_fighter reads them, FUN_0057b420)
+            sum[kSecondaryMaxDamage] += actor->merc_st.dmg_max;
         }
         sum[kToHit] += actor->merc_st.attack_rating;
         // A monster's curse on it (Amplify Damage, Weaken): its stats (curse_stats)
@@ -107,12 +107,17 @@ auto Fight::merc_fighter() const -> d2d::rules::Fighter {
         for (std::size_t k = 0; k < 4; ++k)
             res[k] = int(std::clamp<std::int64_t>(actor->merc_st.resist + sum[std::size_t(kResStat[k])] + penalty, -100, std::min<std::int64_t>(75 + sum[std::size_t(kResStat[k] + 1)], 95)));
         auto fighter = d2d::rules::make_fighter(game_data->rules, weapon, shield, sum, weapon_sum, stats, gains, int(defense), res);
+        for (std::size_t k = 0; k < 4; ++k) {                              // its totals and caps, for a monster's aura (monster_auras)
+            fighter.res_total[k] = int(actor->merc_st.resist + sum[std::size_t(kResStat[k])] + penalty);
+            fighter.res_max[k] = int(std::min<std::int64_t>(75 + sum[std::size_t(kResStat[k] + 1)], 95));
+        }
         // The merc's gear absorb (stats 142 to 149) is read like its resistances: FUN_0057bf10 and the heal-back FUN_0057a980 read the
         // struck unit's stats whatever its type (FUN_0057c6c0's type-1 test is a MonStats flag the hireling rows pass), so a
         // hireling's absorb gear lowers an elemental or magic blow and heals it by what it took (Fight::hurt_side).
         // Its to-hit roll skips the gear's target-defense stats 115 / 116 / 123 / 124: FUN_0057d9b0 calls FUN_0057d8a0 for a
         // player attacker only (type 0); a hireling is type 1 (rules::target_defense).
         fighter.ignore_target_def = fighter.target_def_pct = fighter.demon_tohit = fighter.undead_tohit = 0;
+        fighter.sias = int(sum[kAttackRate]);                              // stat 68 from its gear's properties, its curse, its potions and the auras on it
         fighter.block = 0;
         if (const auto found = shield && actor->merc_npc && actor->merc_npc->hc_idx != 0x167 ? game_data->rules.item_base.find(shield->code) : game_data->rules.item_base.end();
             found != game_data->rules.item_base.end())
@@ -189,7 +194,8 @@ auto Fight::merc_shot(const d2d::rules::Skill& skill, int magic, int exploding, 
 
 // A think's move as a path by its type (FUN_00649970) from subtile
 // (from_x, from_y): the cells to walk, empty when none. Type 7 found empty
-// takes the wall pather (FUN_005a6290: 0xf).
+// takes the wall pather (FUN_005a6290: 0xf); 5 and 6 are the side walk
+// (rules::side_path, a pet's circle round its owner: FUN_005ecbc0), with none.
 auto move_route(const Level& level, const UnitState& unit, int from_x, int from_y, const d2d::rules::MercMove& move, const Crowd& crowd)
     -> std::vector<std::pair<float, float>> {
     auto centre = [](int subtile) { return (float(subtile) + 0.5f) / 5; };
@@ -201,6 +207,7 @@ auto move_route(const Level& level, const UnitState& unit, int from_x, int from_
         if (points.empty()) points = d2d::rules::wall_path(from_x, from_y, move.x, move.y, steps, false, blocked);
     } else if (move.type == 1) points = d2d::rules::search_path(from_x, from_y, move.x, move.y, false, blocked);
     else if (move.type == 0xf) points = d2d::rules::wall_path(from_x, from_y, move.x, move.y, steps, false, blocked);
+    else if (move.type == 5 || move.type == 6) points = d2d::rules::side_path(from_x, from_y, move.x, move.y, steps, move.type == 5 ? 2 : -2, blocked);
     else points = d2d::rules::monster_path(from_x, from_y, move.x, move.y, false, blocked, steps);
     std::vector<std::pair<float, float>> route;
     std::pair last{ from_x, from_y };
@@ -269,8 +276,33 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
         unit.turns_on = true;                                        // a monster unit's turn, a step a frame (turn_frame)
         if (!unit.walking) turn_frame(unit);
         merc_gives();
+        // Its rate in an attack or cast mode is a monster unit's (FUN_00623f50, rules::monster_mode_rate: stat 93 diminished + stat 68,
+        // 15..175, of a 100 base; SC stat 105, 175 at most) on its own stats. Its weapon's stat 68 is minus the weapon's speed (FUN_00557ab0
+        // 0x557d58, tools/emu/item_speed.py). An SQ skill (Jab) attacks by its UseAttackRate, on game.exe's
+        // default AnimData record (FUN_00620f00 for mode 14: speed 256; tools/emu/sq_record.py).
+        const auto rated = [&] {
+            const auto fighter = merc_fighter();
+            actor->merc->skill = actor->merc_skill;
+            actor->merc->props.ias = fighter.ias;
+            actor->merc->props.fcr = fighter.fcr;
+            actor->merc->attack_pct = fighter.sias - fighter.wsm;
+        };
+        // FUN_005539b0 files the mode's end on the tick its last frame is past.
+        const auto attack_length_ms = [&](std::string_view mode) {
+            const auto& timing = game_data->npc_timing(*actor->merc_npc, mode);
+            const int frames = int(timing.frames ? timing.frames : timing.cof_frames);
+            if (frames <= 0) return timing.length_ms();
+            return std::uint32_t(d2d::rules::frame_tick(frames, 0, std::max(mode_rate(*game_data, *actor->merc, mode), 1))) * 40;
+        };
         const auto set = [&](std::string_view mode) {
             actor->merc->mode = mode; unit.mode_ms = now_ms; unit.walking = mode == "WL" || mode == "RN";
+            unit.rate_pct = 0;
+            actor->merc->scheduled_action_ms.reset();
+            if (mode != "NU" && !unit.walking && mode != "GH") {
+                rated();
+                unit.rate_pct = anim_rate_pct(*game_data, *actor->merc, mode);
+                actor->merc->scheduled_action_ms = now_ms + action_due_ms(*game_data, *actor->merc, mode);
+            }
             // Stat 0x148 + 1 for each client sent its turn to NU (FUN_00597e20's mode 1 branch, a call a client from FUN_00598220).
             if (mode == "NU") actor->merc_pierce_idx += std::uint32_t(std::ranges::count_if(heroes, [&](const Hero* hero) { return merc_near(*hero); }));
             if (!unit.walking) unit.path.clear();
@@ -278,7 +310,7 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
             // is item_fastergethitrate (stat 99), so no state of its changes it.
             actor->merc->mode_until = mode == "NU" || unit.walking ? 0
                 : mode == "GH"                                  ? now_ms + d2d::game::get_hit_ms(game_data->npc_timing(*actor->merc_npc, mode), merc_fighter().fhr)
-                                                                : now_ms + game_data->npc_timing(*actor->merc_npc, mode).length_ms();
+                                                                : now_ms + attack_length_ms(mode);
         };
         if (actor->merc->mode == "GH" || actor->merc->mode == "DT") actor->merc_seq = nullptr;   // struck or dying: the sequence is cut
         if (actor->merc_buff.skill >= 0 && now_ms >= actor->merc_buff.until) actor->merc_buff = {};
@@ -292,7 +324,7 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
         const bool archer = actor->merc_npc && actor->merc_npc->id == "roguehire";
         const float reach = archer ? 6.f : kMeleeReach;
         if (actor->merc_seq && actor->merc->mode != "NU" && actor->merc->mode != "WL" && actor->merc->mode != "RN") {   // an SQ skill: a hit at each event-1 frame
-            const auto frame_ms = std::max<std::uint32_t>(game_data->npc_timing(*actor->merc_npc, actor->merc->mode).ms_per_frame(), 1);
+            const auto frame_ms = sequence_step_ms(unit.rate_pct);
             const int reached = std::min(int((now_ms - unit.mode_ms) / frame_ms), int(actor->merc_seq->size()) - 1);
             for (; actor->merc_seq_done <= reached; ++actor->merc_seq_done) {
                 if ((*actor->merc_seq)[std::size_t(actor->merc_seq_done)].event != 1 || actor->merc_target < 0) continue;
@@ -309,7 +341,7 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
             actor->merc->next_act = now_ms;
         }
         if (actor->merc->mode != "NU" && actor->merc->mode != "WL" && actor->merc->mode != "RN") {   // an attack: its skill (or blow) on the action frame
-            if (!actor->merc->struck && actor->merc_target >= 0 && now_ms >= unit.mode_ms + game_data->npc_timing(*actor->merc_npc, actor->merc->mode).action_ms()) {
+            if (!actor->merc->struck && actor->merc_target >= 0 && now_ms >= actor->merc->scheduled_action_ms.value_or(unit.mode_ms + game_data->npc_timing(*actor->merc_npc, actor->merc->mode).action_ms())) {
                 actor->merc->struck = true;
                 auto& target = monsters[std::size_t(actor->merc_target)];
                 const auto* skill = actor->merc_skill >= 0 ? game_data->skills.get(actor->merc_skill) : nullptr;
@@ -376,6 +408,9 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
                 const d2d::rules::CalcEnv curse_env{ [](int) { return 0; }, [](int) { return 0; }, [](int) { return 0; }, actor->merc_st.level, nullptr };
                 for (const auto& [id, value] : curse_stats(actor->curses[1], curse_env)) if (id == d2d::d2s::kVelocityPercent) states_pct += value;
             }
+            // Its armor's and shield's own velocitypercent, as the player's (FUN_00557ab0; a monster unit wears it the same: tools/emu/item_speed.py).
+            for (const auto& item : actor->character.merc_items)
+                if (item.location == d2d::d2s::item_location::kEquipped) states_pct -= armor_speed(*game_data, item);
             const int velocity = type_info ? type_info->velocity : 6;
             const UnitState* foe = actor->merc_chase && actor->merc_target >= 0 ? &monsters[std::size_t(actor->merc_target)].unit : nullptr;
             const int frw = d2d::rules::effective_speed(int(merc_gear().sum[d2d::d2s::kFasterMoveVelocity]), 150);
@@ -388,39 +423,9 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
         auto sub = [](float cells) { return int(std::floor(cells * 5)); };
         auto centre = [](int subtile) { return (float(subtile) + 0.5f) / 5; };
         const int merc_x = sub(unit.x), merc_y = sub(unit.y), size = actor->merc_npc->size_x > 0 ? actor->merc_npc->size_x : 1;
-        // The foe (FUN_005ddc30 -> rules::search_sight / sight_choice): the
-        // near rooms' monsters (FUN_005dce60: the merc's room's near list,
-        // each room's units newest first), not good, alive, out of town,
-        // their MonStats threat; sight from them to it; FUN_005dd510's path
-        // test a type 2 (toward) path to the primary.
-        // Their state 0x92 (invis) skip needs no test: only Baal into the stairs
-        // (FUN_005ef620: gone, so not alive) and the Ancients' statues (FUN_0063efa0
-        // case 0x219: objects here) take it.
-        std::vector<d2d::rules::SightFoe> sight_foes;
-        std::vector<int> sight_index;
-        const auto wall = [&](int at_x, int at_y) { return level->blocked(centre(at_x), centre(at_y), 0x04); };
-        for (const auto& [room_level, room] : near_rooms(*game_data, *level, unit.x, unit.y)) {
-            if (room_level != level) continue;
-            for (std::size_t i = monsters.size(); i-- > 0;) {
-                const auto& monster = monsters[i];
-                if (room_of(*level, monster.unit.x, monster.unit.y) != room) continue;
-                const auto& foe_type = game_data->monsters.types[std::size_t(monster.type)];
-                const int foe_x = sub(monster.unit.x), foe_y = sub(monster.unit.y);
-                auto& entry = sight_foes.emplace_back(d2d::rules::SightFoe{ d2d::rules::near_distance(foe_x - merc_x, foe_y - merc_y, foe_type.size), foe_type.threat,
-                                                                            monster.targetable() && !town && !d2d::rules::friends(2, monster.align) });
-                entry.blocked = entry.enemy && entry.distance < 0x31 && d2d::rules::sight_blocked(foe_x, foe_y, foe_type.size, merc_x, merc_y, size, wall);
-                sight_index.push_back(int(i));
-            }
-        }
+        // The foe (FUN_005ddc30, second_target).
         int target_gap = 0x7fffffff;
-        const auto path_to_primary = [&](int pick) {
-            const auto& foe = monsters[std::size_t(sight_index[std::size_t(pick)])];
-            return d2d::rules::path_found(merc_x, merc_y, sub(foe.unit.x), sub(foe.unit.y), 5, [&](int at_x, int at_y) {
-                return level->unit_blocked(centre(at_x), centre(at_y), unit.shape) || crowd.at(centre(at_x), centre(at_y), &unit);
-            });
-        };
-        const int chosen = d2d::rules::sight_choice(sight_foes, d2d::rules::search_sight(sight_foes), path_to_primary, target_gap);
-        actor->merc_target = chosen >= 0 ? sight_index[std::size_t(chosen)] : -1;
+        actor->merc_target = second_target(*game_data, *level, crowd, unit, size, monsters, town, target_gap);
         if (actor->merc_target < 0) target_gap = -1;
         // State 0x3c is decrepify: a monster's curse on the merc (actor->curses[1]).
         const auto* curse = game_data->skills.get(actor->curses[1].skill);
@@ -512,7 +517,11 @@ auto Fight::merc_turn(std::uint32_t now_ms, float /* elapsed: a turn is a frame 
                             }
                 const std::string_view played = actor->merc_seq ? std::string_view(actor->merc_seq->front().mode) : mode;
                 set(game_data->npc_timing(*actor->merc_npc, played).directions ? played : std::string_view("A1"));
-                if (actor->merc_seq) actor->merc->mode_until = now_ms + std::uint32_t(actor->merc_seq->size()) * game_data->npc_timing(*actor->merc_npc, actor->merc->mode).ms_per_frame();
+                if (actor->merc_seq) {
+                    const auto* started_skill = game_data->skills.get(actor->merc_skill);
+                    unit.rate_pct = anim_rate_pct(*actor->merc, "SQ", started_skill && started_skill->use_attack_rate);
+                    actor->merc->mode_until = now_ms + std::uint32_t(actor->merc_seq->size()) * sequence_step_ms(unit.rate_pct);
+                }
                 actor->merc->struck = false;
             }
         }

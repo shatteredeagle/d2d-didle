@@ -15,6 +15,7 @@
 #include <drops.hpp>
 #include <level_ids.hpp>
 #include <mon_equip.hpp>
+#include <monster_ids.hpp>
 #include <monsters.hpp>
 #include <montypes.hpp>
 #include <object_ids.hpp>
@@ -34,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -71,6 +73,8 @@ struct ObjectRooms {
     d2d::rules::Rng seed;                               // the room's (room1 +0x6c)
     d2d::rules::Rng game;                               // the game seed (game +0xd0): a step per unit made
     std::array<std::uint8_t, 96> game_quests{};         // Spawning's
+    bool tombs_open = false;                             // Spawning's
+    int tombs_state = 0;                                 // Spawning's
     bool orb_smashed = false;                            // Spawning's
     bool wanderer_seen = false;                          // Spawning's
     std::bitset<128> superuniques;                      // made (game +0x1d30)
@@ -458,6 +462,7 @@ struct ObjectRooms {
     std::size_t index = 0;
     std::vector<d2d::rules::Spawn>* spawns = nullptr;
     bool presetting = false;                         // within presets(): its monsters are the room's preset units
+    const std::function<bool(int, int, int)>* live = nullptr;   // room_pack: a spot's units as they stand, `stamps` only what it made
     Spawning::LevelState* level_state = nullptr;
     Spawning* spawning_now = nullptr;                 // every level's rooms up (missile_rooms), the neighbours' ObjectRooms
     int leader = 0;
@@ -477,6 +482,7 @@ struct ObjectRooms {
     // FUN_005b2a00's test (FUN_0064d9b0): the type's shape (MonStats2 SizeX:
     // 1 a subtile, 2 a plus, 3 a box, more never fits) against its spawnCol's mask.
     [[nodiscard]] bool fits(int type, int x, int y) const {
+        if (live && !(*live)(type, x, y)) return false;
         static constexpr int kMask[4] = { 0x3c01, 0x1c0, 0x3f11, 0 };
         const auto* info = type_at(type);
         const int col = info ? info->spawn_col : 0;
@@ -780,6 +786,30 @@ struct ObjectRooms {
         }
     }
 
+    // FUN_005a43e0 with champions allowed and no spot (an evil urn's, FUN_00586520):
+    // a random spot of the room, else radius 5 round it (FUN_005a09e0), counted, champion
+    // or unique on its own seed; a champion comes alone, a unique with 3..6 minions at radius 3.
+    void lone_pack(int row) {
+        using d2d::rules::Boss;
+        if (!type_at(row)) return;
+        area = {};
+        hand_room.reset();
+        int x, y;
+        if (!spot(row, true, x, y) || (!put(row, x, y, -1, false, x, y) && !put(row, x, y, 5, false, x, y))) return;
+        const auto first = spawns->size();
+        auto own = made(row, x, y);
+        ++pop.uniques;
+        auto boss = d2d::rules::roll_boss(game_data.umods, *type_at(row), pop.difficulty, true, own, false);
+        if (boss.kind == Boss::champion) {
+            tag(first, Boss::champion, std::move(boss.mods), boss.name_seed);
+            return;
+        }
+        const int minion = type_at(row)->minion[0] >= 0 ? type_at(row)->minion[0] : row;   // FUN_005a0bb0
+        for (int count = own(4) + 3; count > 0; --count)
+            if (int at_x, at_y; put(minion, x, y, 3, false, at_x, at_y)) { made(minion, at_x, at_y); tag(spawns->size() - 1, Boss::minion, boss.mods); }
+        tag(first, Boss::unique, std::move(boss.mods), int(own.next() & 0xffff));
+    }
+
     // FUN_0054ec90 (FUN_0054ebc0 counting the room first): per area of the
     // room (id set, not skipped, not empty) (h / 3) * (w / 3) rolls of the
     // game seed against the density; a hit picks a type by rarity
@@ -990,6 +1020,40 @@ struct ObjectRooms {
         npc_from(row, unit, walks);
     }
     // The NPC of MonStats `row` where monster() made it last, else at the unit's spot.
+    // a2q4's palace objects in Lut Gholein as their room comes up (quests-act2.md "Jerhyn and the palace gate",
+    // rules::palace_spots for the gates). InitFn 18 (object 121, FUN_0059f380): Jerhyn (201) by it, its
+    // FUN_00545340 spot (size 2, mask 0x100, 100 rings) then FUN_005b2f20 radius -1. InitFn 19 (object 122,
+    // FUN_0059f440): the guard (331) a subtile east (FUN_005b3090 -> FUN_005b2a00, radius -1), then Jerhyn in the
+    // palace (FUN_0059ef70: x - 10 or x + 15, y - 3; FUN_00545340 size 3; FUN_005b2f20 radius -1, else radius 2).
+    // Each make is a unit's (made(): its footprint, a game seed step, its look's draws), its spot try on the seed
+    // of the room holding it (put: three steps at radius -1). The NPC is the one the level holds for that spot
+    // (Npc::palace, World::show_palace shows it as the quest goes on); a miss keeps its asked spot unmade.
+    void palace_init(int init, const d2d::drlg::Unit& unit) {
+        const auto spots = d2d::rules::palace_spots(game_quests, tombs_open, tombs_state);
+        const auto make = [&](int hc_idx, int palace, int at_x, int at_y, int size, bool retry) {
+            if (std::size_t(hc_idx) >= game_data.mon_bin.size()) return;
+            const int row = int(game_data.mon_bin[std::size_t(hc_idx)]);
+            if (size > 0)
+                if (const auto spot = level.free_area(at_x, at_y, size, 0x100, 100)) std::tie(at_x, at_y) = *spot;
+            for (std::size_t holder = 0; holder < level.rooms.size(); ++holder)
+                if (const auto& held = level.rooms[holder]; at_x >= held.x * 5 && at_x < (held.x + held.width) * 5 && at_y >= held.y * 5 && at_y < (held.y + held.height) * 5) hand_room = holder;
+            int spot_x = 0, spot_y = 0;
+            const bool placed = put(row, at_x, at_y, -1, false, spot_x, spot_y) || (retry && put(row, at_x, at_y, 2, false, spot_x, spot_y));
+            hand_room.reset();
+            if (!placed) return;
+            auto own = made(row, spot_x, spot_y);
+            for (auto& npc : level.npcs)
+                if (npc.palace == palace) {
+                    npc.x = (float(spot_x) + 0.5f) / 5;
+                    npc.y = (float(spot_y) + 0.5f) / 5;
+                    npc.seed = own;
+                }
+        };
+        if (init == 18 && spots.outside) make(d2d::rules::monster_ids::kJerhyn, 1, unit.x, unit.y, 2, false);
+        if (init != 19) return;
+        if (spots.guard) make(d2d::rules::monster_ids::kPalaceGuard, 4, unit.x + 1, unit.y, 0, false);
+        if (spots.palace) make(d2d::rules::monster_ids::kJerhyn, spots.palace_west ? 2 : 3, unit.x + (spots.palace_west ? -10 : 15), unit.y - 3, 3, true);
+    }
     void npc_from(std::size_t row, const d2d::drlg::Unit& unit, bool walks) {
         if (!game_data.mon_is_npc[row] || game_data.mon_npc[row].code.empty()) return;
         auto npc = game_data.mon_npc[row];
@@ -1031,7 +1095,7 @@ struct ObjectRooms {
                 const auto before = level.npcs.size();
                 make(unit.id > 0x23d ? special(unit.id) : unit.id, unit.x, unit.y, false);
                 if (unit.id >= 574 && unit.id <= 579 && level.npcs.size() > before)
-                    level.npcs.back().shrine = d2d::rules::preset_shrine(unit.id, level.npcs.back().seed);
+                    level.npcs.back().shrine = d2d::rules::preset_shrine(unit.id, level.npcs.back().seed);   // FUN_0054f0d0 -> FUN_00621bb0
                 // FUN_0054f370: FUN_005540a0(unit, 1); in the Maggot Lair (62-64) only 51 in 100, an object-seed draw after it's made.
                 const bool lair = level.id >= d2d::rules::level_ids::kMaggotLairLevel3 - 2 && level.id <= d2d::rules::level_ids::kMaggotLairLevel3;
                 if (unit.id == 580 && level.npcs.size() > before && (!lair || rgn.next() % 100 <= 50)) level.npcs.back().sparkle = true;
@@ -1052,6 +1116,7 @@ struct ObjectRooms {
                 // when the game's first player has seen him (Spawning::wanderer_seen).
                 // His walk: ai/act3.cpp's DarkWanderer.
                 if (init == 43 && !wanderer_seen) { auto east = unit; east.x += 7; monster_or_npc(0x170, east, 0, false); }
+                if (init == 18 || init == 19) palace_init(init, unit);
                 // Harrogath's markers (a new game's quest records): InitFn 71 (FUN_00587840,
                 // object 543, record 0x1f) Larzuk (0x1ff), rules::larzuk_marker: FUN_00545340's
                 // spot round it (size 2, mask 0x100, 100 rings; none: no Larzuk), then once,
@@ -1317,6 +1382,8 @@ void ObjectRooms::load(Spawning& spawning, std::size_t room_index) {
     rescue_cages = spawning.rescue_cages;
     tomb_symbols = spawning.tomb_symbols;
     game_quests = spawning.game_quests;
+    tombs_open = spawning.tombs_open;
+    tombs_state = spawning.tombs_state;
     orb_smashed = spawning.orb_smashed;
     wanderer_seen = spawning.wanderer_seen;
     larzuk_made = spawning.marker_records.larzuk_made;
@@ -1424,6 +1491,32 @@ d2d::rules::Rng room_objects(const GameData& game_data, Spawning& spawning, cons
     spawning.levels[&level].room_seeds[index] = pop.seed;
     pop.save(spawning);
     return pop.seed;
+}
+
+// ObjectRooms::lone_pack on room `index`, up already: its seed and the game's
+// as they stand. The stamps are the units' as they were made, so `fits` stands
+// in for them; what's made here is stamped among itself.
+std::vector<d2d::rules::Spawn> room_pack(const GameData& game_data, Spawning& spawning, const Level& level, std::size_t index, int row,
+                                         const std::function<bool(int, int, int)>& fits) {
+    std::vector<d2d::rules::Spawn> out;
+    if (index >= level.rooms.size() || !game_data.builder) return out;
+    auto& pop = rooms_of(game_data, spawning, level);
+    auto& state = spawning.levels[&level];
+    if (index >= state.rooms_up.size() || !state.rooms_up[index]) return out;
+    pop.load(spawning, index);
+    pop.seed = state.room_seeds[index];
+    auto stamps = pop.stamps;
+    std::ranges::fill(pop.stamps, std::uint16_t{ 0 });
+    pop.spawns = &out;
+    pop.live = &fits;
+    pop.lone_pack(row);
+    pop.live = nullptr;
+    pop.spawns = &state.spawns;
+    for (std::size_t cell = 0; cell < stamps.size(); ++cell) stamps[cell] = std::uint16_t(stamps[cell] | pop.stamps[cell]);
+    pop.stamps = std::move(stamps);
+    state.room_seeds[index] = pop.seed;
+    pop.save(spawning);
+    return out;
 }
 
 // Every room of the level that populates (FUN_00642be0's count: not

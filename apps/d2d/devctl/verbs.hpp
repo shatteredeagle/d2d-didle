@@ -18,6 +18,7 @@
 #include "ui.hpp"
 #include "window.hpp"
 
+#include <colour_text.hpp>
 #include <d2s_items.hpp>
 #include <devctl.hpp>
 #include <hire_list.hpp>
@@ -198,10 +199,11 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     channel.on("click", [click_verb](const std::vector<std::string>& verb_args) { return click_verb(verb_args, SDL_BUTTON_LEFT); });
     channel.on("rclick", [click_verb](const std::vector<std::string>& verb_args) { return click_verb(verb_args, SDL_BUTTON_RIGHT); });
     // Save the character now (character_store.hpp), as leaving the game does.
-    channel.on("save", [&](const std::vector<std::string>&) {
-        if (screen != Screen::InGame) return std::string("err not in a game\n");
-        const auto err = session.save();
-        return err.empty() ? std::string("ok\n") : "err " + err + "\n";
+    channel.on("save", [&](const std::vector<std::string>&) -> std::string {
+        if (screen != Screen::InGame) return "err not in a game\n";
+        const std::string err = session.save();
+        if (err.empty()) return "ok\n";
+        return "err " + err + "\n";
     });
     // `cube make owned=<0|1> [clvl=N] [diff=N] <hex>...`: read-only, what the
     // Cube would make of recorded items (devctl/cube_verbs.hpp).
@@ -288,7 +290,9 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
     });
     channel.on("key", [&](const std::vector<std::string>& args) {
         if (args.size() < 2) return std::string("err key <name>\n");
-        const SDL_Keycode key = SDL_GetKeyFromName(args[1].c_str());
+        SDL_Keycode key = SDL_GetKeyFromName(args[1].c_str());
+        // A name with a space as underscores (`key AC_Back`, Android's Back).
+        if (key == SDLK_UNKNOWN) { std::string spaced = args[1]; std::ranges::replace(spaced, '_', ' '); key = SDL_GetKeyFromName(spaced.c_str()); }
         if (key == SDLK_UNKNOWN) return std::string("err unknown key\n");
         for (auto type : { SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP }) {
             SDL_Event event{};
@@ -521,7 +525,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
                  + std::format(" size={}x{}", d2d::rules::item_size(scene->rules, item.code).first, d2d::rules::item_size(scene->rules, item.code).second)
                  + " at=" + std::to_string(item.column) + "," + std::to_string(item.row) + "]\n";
             for (const auto& line : item_lines(*scene, item, hover_wearer.lvl, &hover_wearer))
-                out += "  " + line.text + "\n";
+                out += "  " + d2d::tbl::plain_text(line.text) + "\n";
         }
         return out + "ok\n";
     });
@@ -581,7 +585,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
         std::string out;
         for (const auto& ground_item : session.net_game ? session.view.ground : session.loot.ground) {   // a joined game: the host's
             const float dx = ground_item.x - session.player.x, dy = ground_item.y - session.player.y;
-            out += std::format("{}\t{}\t{}\t{}\t#{}\t{:.1f}\t{:.1f}\n", ground_item.item.code, ground_item.label,
+            out += std::format("{}\t{}\t{}\t{}\t#{}\t{:.1f}\t{:.1f}\n", ground_item.item.code, d2d::tbl::plain_text(ground_item.label),
                                int(kScreenWidth) / 2 + int(std::lround((dx - dy) * (kIsoW / 2))),
                                kViewY + int(std::lround((dx + dy) * (kIsoH / 2))), ground_item.id, ground_item.x, ground_item.y);
         }
@@ -649,6 +653,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
              + " character_panel=" + std::to_string(session.char_open)
              + " quests=" + std::to_string(session.quest_log.open)
              + " touch_page=" + std::to_string(session.touch_input.alternate)
+             + " touch_last=" + (session.last_device == touch::LastDevice::Touch ? "1" : "0")
              + " touch_aiming=" + std::to_string(session.touch_input.aiming)
              + " touch_item_finger=" + std::to_string(session.touch_item_finger)
              + " touch_skill=" + std::to_string(session.touch_input.preview.skill)
@@ -678,15 +683,16 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
              + " level=" + std::to_string(character.stats.get(d2d::d2s::kLevel)) + " exp=" + std::to_string(character.stats.get(d2d::d2s::kExp))
              + " pmode=" + (session.hero.pmode >= 0 ? kModeCode[session.hero.pmode] : "-")
              + " missiles=" + std::to_string(session.fight.missiles.size())
-             + " pets=" + [&] { std::string list; for (const auto& pet : session.hero.pets) list += (list.empty() ? "" : ",") + std::to_string(pet.monster.hit_points) + "/" + std::to_string(pet.monster.stats.hit_points) + ":" + std::string(pet.monster.mode); return list.empty() ? std::string("-") : list; }()
+             + " pets=" + [&]() -> std::string { std::string list; for (const auto& pet : session.hero.pets) list += (list.empty() ? "" : ",") + std::to_string(pet.monster.hit_points) + "/" + std::to_string(pet.monster.stats.hit_points) + ":" + std::string(pet.monster.mode); if (list.empty()) return "-"; return list; }()
              + " lskill=" + std::to_string(session.skillbar.left) + " rskill=" + std::to_string(session.skillbar.right)
              + " picker=" + std::to_string(session.skillbar.picking) + " hover=" + std::to_string(session.hovered_npc) + " hireling=" + std::to_string(int(session.hireling.open)) + " help=" + std::to_string(int(session.help.open)) + " wset=" + std::to_string(character.header.weapon_set)
              + " gamemenu=" + std::to_string(session.game_menu.open ? session.game_menu.menu + 1 : 0) + ":" + std::to_string(session.game_menu.sel)
              + " mini=" + (session.mini.open ? "1" : "0") + " volume=" + std::to_string(audio.master_volume) + "," + std::to_string(audio.music_volume)
-             + " charges=" + [&] {
+             + " charges=" + [&]() -> std::string {
                    std::string charges;
                    for (const auto& charge : session.hero.charges) charges += std::format("{}{}:{}", charges.empty() ? "" : ",", charge.skill, charge.count);
-                   return charges.empty() ? std::string("-") : charges;
+                   if (charges.empty()) return "-";
+                   return charges;
                }()
              + " skillpts=" + std::to_string(character.stats.get(d2d::d2s::kSkillPts))
              + " tree=" + (session.tree_open ? std::to_string(session.tree_tab) : "0")
@@ -704,7 +710,7 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
              + " music_old=" + std::to_string(audio.music_old.sound)
              + " quake=" + std::format("{},{},{},{},{}", session.shake.envelope(session.now_ms), session.shake.offset.first, session.shake.offset.second,
                                          audio.quake_loop.sound, audio.quake_level)
-             + " sfx=" + [&] {   // world sounds on: Sounds.txt index:owner:gain (left/right when split), p = paused
+             + " sfx=" + [&]() -> std::string {   // world sounds on: Sounds.txt index:owner:gain (left/right when split), p = paused
                    std::string playing;
                    for (const auto& sfx_channel : audio.sfx) {
                        ALint source_state = AL_STOPPED;
@@ -715,7 +721,8 @@ void register_game_verbs(d2d::devctl::Channel& channel, Window& win, Screen& scr
                            playing += std::format("{}{}:{}:{:.2f}{}{}", playing.empty() ? "" : ",", sfx_channel.sound, sfx_channel.owner, gain,
                                                   sfx_channel.right_src ? std::format("/{:.2f}", right_gain) : std::string(), source_state == AL_PAUSED ? "p" : "");
                    }
-                   return playing.empty() ? std::string("-") : playing;
+                   if (playing.empty()) return "-";
+                   return playing;
                }()
              + "\nok\n";
     });

@@ -20,6 +20,7 @@
 #include "common.hpp"
 #include "devctl/verbs.hpp"
 #include "devctl_dump.hpp"
+#include "frontend/cinematics_rules.hpp"
 #include "frontend/frontend.hpp"
 #include "frontend/lobby.hpp"
 #include "frontend/roster.hpp"
@@ -35,6 +36,7 @@
 #include "items/cursor.hpp"
 #include "load.hpp"
 #include "lockstep.hpp"
+#include "options.hpp"
 #include "panels/controls.hpp"
 #include "platform.hpp"
 #include "render/world_view.hpp"
@@ -52,6 +54,7 @@
 #include <install.hpp>
 #include <join.hpp>
 #include <lan.hpp>
+#include <language.hpp>
 #include <log.hpp>
 #include <log_file.hpp>
 #include <mpq.hpp>
@@ -62,11 +65,8 @@
 #include <sentry.h>
 #endif
 #include <sound_ids.hpp>
-#include <switches.hpp>
 #include <tcp.hpp>
 #include <userdir.hpp>
-
-#include <CLI/CLI.hpp>
 
 #include <algorithm>
 #include <array>
@@ -80,6 +80,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -410,6 +411,16 @@ struct SentryFrameAttachment {
 // through without threading extra parameters everywhere.
 static std::string g_start_screen;
 static bool        g_video = true;          // startup cinematics (--no-video / cfg video = 0)
+
+// A localized video (FUN_0042fd10, d2d_endgame_archive_open):
+// data\local\video\<code>\<file>, else the fallback folder's (ENG, or
+// CHI for English); the last one tried when neither is there.
+static std::string localized_video(const d2d::mpq::Stack& mpqs, int language, std::string_view file) {
+    std::string path = std::format(R"(data\local\video\{}\{})", d2d::game::language_code(language), file);
+    if (mpqs.contains(path)) return path;
+    return std::format(R"(data\local\video\{}\{})", d2d::game::language_fallback_code(language), file);
+}
+
 static fs::path    g_user_dir;
 static pad::Config g_pad_config;          // d2d.cfg pad_* (gamepad_map.hpp load_config)
 static std::array<int, 6> g_automap_options{ 0, 0, 1, 1, 1, 0 };   // d2d.cfg automap_mode/fade/center/party/names/left (game.exe's registry)
@@ -420,6 +431,7 @@ static bool        g_click_keys = true;   // Configure Controls' Attack / Use an
 static keys::Clicks g_click_bindings = keys::kNoClicks;   // d2d.cfg click_attack / click_skill
 static bool        g_coop_lobby = true;   // the title's "SINGLE PLAYER / COOP" and character select's co-op lobby; off: --toggle coop_lobby=off // Configure Controls' gamepad page (deviations.md); off: --toggle pad_controls=off
 static int         g_master_volume = 100, g_music_volume = 50;   // d2d.cfg master_volume / music_volume (the game menu sets them)
+static int         g_sound_mixer = 0, g_positional_bias = 50;     // d2d.cfg sound_mixer (0 or 1) / positional_bias (FUN_00514b60's defaults)
 static int         g_gamma = 155, g_contrast = 100;   // d2d.cfg gamma / contrast (DirectDraw FUN_006be190; 100 is the flat ramp)
 static int         g_start_class = -1;   // none: char-create opens with no class picked
 static std::string g_start_name;
@@ -474,7 +486,7 @@ static std::string join_error_text(const Scene& scene, const NetGame::JoinError&
         id = expansion && reason == 0x14 ? 0x5522 : expansion && reason == 0x15 ? 0x5521 : kRefused[reason];
     }
     const auto found = id ? lookup_string(scene, id) : std::nullopt;
-    return found ? u16_to_latin1(*found) : error.what;
+    return found ? u16_to_utf8(*found) : error.what;
 }
 
 static Screen parse_screen(std::string_view text) {
@@ -555,7 +567,7 @@ void apply_safe_inset(const Window& win) {
  */
 int run_windowed(std::vector<std::uint8_t>& framebuffer,
                  std::optional<Scene>& scene,
-                 std::future<void>& loading,
+                 std::future<std::string>& loading,
                  const fs::path& save_dir,
                  d2d::devctl::Channel& channel,
                  std::atomic<std::uint64_t>& frame_count,
@@ -631,11 +643,23 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
         if (++frame_count == 1) d2d::log::info("First frame presented at {} ms after launch.", d2d::log::ms());
         SDL_Delay(10);
     }
-    if (loading.valid()) loading.get();
+    // A table that didn't load leaves the rest of GameData empty (its monsters, the
+    // saves' items): say so and stop, rather than crash on the first read of it.
+    if (const std::string load_error = loading.valid() ? loading.get() : std::string{}; !load_error.empty()) {
+        const auto message = std::format("Couldn't load the Diablo II game tables:\n{}\n\n"
+                                         "d2d needs Diablo II with the 1.14d patch; a modded install's tables may not load. "
+                                         "The log has the details.",
+                                         load_error);
+        if (std::string_view(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "") != "dummy")   // --headless: the log only
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "d2d", message.c_str(), win.window);
+        return 1;
+    }
     Audio audio;
     audio.init();
     audio.master_volume = g_master_volume;
     audio.music_volume = g_music_volume;
+    audio.sound_mixer = g_sound_mixer;
+    audio.positional_bias = g_positional_bias;
     audio.apply_volume();
     if (scene)
         g_on_button_press = [&] { audio.play_file(audio.ui_sounds, *scene, R"(data\global\sfx\cursor\button.wav)"); };
@@ -644,8 +668,10 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
     Screen screen = g_start_screen.empty() ? Screen::Title
                                             : parse_screen(g_start_screen);
     // Startup cinematics, as FUN_00435230 plays them: the Blizzard and
-    // Blizzard North logos, then the D2 intro if it hasn't been seen, else
-    // (LoD) the expansion intro if that hasn't. game.exe keeps "seen" in
+    // Blizzard North logos, then the D2 intro on the first run
+    // (FUN_0042fa40), else (LoD, which d2d always has) the expansion intro
+    // when FUN_0042fab0 says so, which game.exe's own bits never do
+    // (cinematics_rules.hpp). game.exe keeps "seen" in
     // the registry; we keep it in <user dir>/cinematics_seen. The files are
     // 640x480 (logos) and 640x292 (intros, letterboxed); shown at 800x600
     // like D2 does in its 640x480 video mode, scaled up.
@@ -659,17 +685,22 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                 catch (const std::exception& error) { d2d::log::warn("{}; its videos are skipped", error.what()); }
             }
     }
+    std::array<std::string, kCinematicVideo.size()> cinematic_video;
+    for (std::size_t movie = 0; movie < cinematic_video.size(); ++movie)
+        cinematic_video[movie] = localized_video(video_mpqs, scene ? scene->language : 0, kCinematicVideo[movie]);
     if (scene && !video_mpqs.empty() && g_video && (g_start_screen.empty() || g_start_screen == "video")) {
         video_queue = { R"(Data\Local\Video\New_BLIZ640x480.bik)", R"(Data\Local\Video\BlizNorth640x480.bik)" };
         std::string seen;
         if (std::ifstream file(g_user_dir / "cinematics_seen"); file) std::getline(file, seen, '\0');
-        const char* intro = R"(data\local\video\ENG\d2intro640x292.bik)";
-        const char* xintro = R"(data\local\video\ENG\D2x_Intro_640x292.bik)";
+        const std::string& intro = cinematic_video[0];
+        const std::string& xintro = cinematic_video[5];
         std::string mark;
-        if (seen.find("d2intro") == std::string::npos && video_mpqs.contains(intro)) {
-            video_queue.push_back(intro); mark = "d2intro";
-        } else if (seen.find("d2xintro") == std::string::npos && video_mpqs.contains(xintro)) {
-            video_queue.push_back(xintro); mark = "d2xintro";
+        if (seen.find("d2intro") == std::string::npos) {     // FUN_0042fa40 marks it, played or not
+            if (video_mpqs.contains(intro)) video_queue.push_back(intro);
+            mark = "d2intro";
+        } else if (d2d::client::startup_lod_intro_due(d2d::client::cinematics_bits(cinematics_unlocked(seen)))
+                   && video_mpqs.contains(xintro)) {
+            video_queue.push_back(xintro); mark = "d2xintro";    // FUN_004334e0: | 0x80
         }
         if (!mark.empty()) {
             std::error_code error;
@@ -724,7 +755,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
     CharCreateUI character;
     if (scene) {
         auto tbl_label = [&](std::uint16_t id, const char* fallback) {
-            if (auto found = lookup_string(*scene, id)) return u16_to_latin1(*found);
+            if (auto found = lookup_string(*scene, id)) return u16_to_utf8(*found);
             return std::string(fallback);
         };
         character.cancel_label   = tbl_label(0x13ed, "EXIT");
@@ -763,7 +794,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             }
     if (scene) {
         auto tbl_label = [&](std::uint16_t id, const char* fallback) {
-            if (auto found = lookup_string(*scene, id)) return u16_to_latin1(*found);
+            if (auto found = lookup_string(*scene, id)) return u16_to_utf8(*found);
             return std::string(fallback);
         };
         csu.create_label   = tbl_label(0x2a50, "CREATE NEW");
@@ -899,6 +930,12 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             }
         }
     });
+    // An exception out of here (main's catch) mustn't meet a joinable thread: std::terminate.
+    struct StopWatchdog {
+        std::atomic<bool>& stop;
+        std::thread& thread;
+        ~StopWatchdog() { stop.store(true, std::memory_order_relaxed); if (thread.joinable()) thread.join(); }
+    } stop_watchdog{ watchdog_stop, watchdog };
 
     // Input, debug and state verbs for scripted tests (devctl/verbs.hpp).
     register_game_verbs(channel, win, screen, csu, character, session, scene, audio);
@@ -958,8 +995,14 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
             // SDL3 doesn't rescale event coords under logical presentation;
             // convert so the mouse lands in 800x600 game pixels.
             SDL_ConvertEventToRenderCoordinates(win.renderer, &event);
+            // Android's Back (key or gesture) is Esc: in game the open panel closes, else
+            // the game menu opens; in the menus one screen back. It is no keyboard: the
+            // touch controls stay (no last_device change below).
+            const bool back_key = (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && event.key.key == SDLK_AC_BACK;
+            if (back_key) { event.key.key = SDLK_ESCAPE; event.key.scancode = SDL_SCANCODE_ESCAPE; }
             // Widescreen: mouse x counts from the centre 800x600, where the UI is.
-            const float view_off = float((win.view_w - int(kScreenWidth)) / 2);
+            const int view_off_pixels = (win.view_w - int(kScreenWidth)) / 2;   // whole pixels, as the view's own offset
+            const auto view_off = float(view_off_pixels);
             if (event.type == SDL_EVENT_MOUSE_MOTION) {
                 event.motion.x -= view_off;
                 if (event.motion.xrel != 0 || event.motion.yrel != 0) roster_navigation = false;
@@ -1014,7 +1057,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                 pad_in_use = false; mouse_took_over = true;
                 session.last_device = touch::LastDevice::MouseKeyboard;
             }
-            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !back_key) {
                 pad_in_use = false;
                 session.last_device = touch::LastDevice::MouseKeyboard;
             }
@@ -1275,7 +1318,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                 // Char select's d-pad steps its roster by key instead.
                 // Char select's d-pad steps its roster by key instead, as Configure Controls' steps its rows.
                 const bool by_key = (screen == Screen::CharSelect && !csu.confirm_delete && !csu.confirm_convert && !csu.pick_difficulty) || (screen == Screen::InGame && session.controls.open);
-                const auto points = by_key ? std::vector<pad::Point>{} : screen == Screen::InGame ? session.pad_snap_points() : menu_buttons();
+                const std::vector<pad::Point> points = by_key ? std::vector<pad::Point>{} : screen == Screen::InGame ? session.pad_snap_points() : menu_buttons();
                 if (const int pick = (session.tree_open && screen == Screen::InGame ? pad::tree_pick : pad::snap_pick)(mouse.x, mouse.y, pad_actions.snap_x, pad_actions.snap_y, points); pick >= 0) {
                     mouse.x = points[std::size_t(pick)].x; mouse.y = points[std::size_t(pick)].y;
                 }
@@ -1425,8 +1468,8 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                     if (i >= cin_ui.unlocked) { entry.hovered = entry.pressed = false; continue; }
                     Screen dummy = screen;
                     update_button(entry, mouse, dummy, quit);
-                    if (entry.clicked && video_mpqs.contains(kCinematicVideo[std::size_t(i)])) {
-                        video_queue = { kCinematicVideo[std::size_t(i)] };
+                    if (entry.clicked && video_mpqs.contains(cinematic_video[std::size_t(i)])) {
+                        video_queue = { cinematic_video[std::size_t(i)] };
                         video_return = Screen::Cinematics;
                         audio.stop(audio.music);
                         screen = Screen::Video;
@@ -1582,7 +1625,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                             csu.selected = std::min(kept, int(scene->saves.size()) - 1);
                         } else {
                             const auto text = lookup_string(*scene, 0x5570);
-                            csu.popup = text ? u16_to_latin1(*text) : "Unable to access file. Cannot convert character.";
+                            csu.popup = text ? u16_to_utf8(*text) : "Unable to access file. Cannot convert character.";
                             csu.popup_return = Screen::CharSelect;
                         }
                         d2d::log::info("charselect: convert {} to expansion: {}", path.filename().string(), done ? "done" : "failed");
@@ -1700,7 +1743,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                     screen = Screen::CharSelect;
                     chosen_difficulty = -1;
                     const auto text = lookup_string(*scene, 0x14b8);
-                    csu.popup = text ? u16_to_latin1(*text) : "You cannot create or join games with a dead hardcore character.";
+                    csu.popup = text ? u16_to_utf8(*text) : "You cannot create or join games with a dead hardcore character.";
                     csu.popup_return = Screen::CharSelect;
                     d2d::log::info("charselect: {}", csu.popup);
                 }
@@ -1793,7 +1836,8 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                         std::vector<std::array<std::uint8_t, 16>> monster_parts;
                         for (const auto& type_info : scene->monsters.types) monster_parts.push_back(type_info.choices);
                         auto joined = NetGame::join(g_join_host, g_game_exe, std::move(save), log_path, 10000,
-                                                    scene->item_tables ? &*scene->item_tables : nullptr, g_autoparty, std::move(send_bits), std::move(monster_parts));
+                                                    scene->item_tables ? &*scene->item_tables : nullptr, g_autoparty, std::move(send_bits), std::move(monster_parts),
+                                                    std::uint8_t(scene->language));
                         if (!joined) {
                             d2d::log::error("join failed: {}", joined.error().what);
                             csu.popup = join_error_text(*scene, joined.error(), header.expansion());
@@ -1819,7 +1863,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                                 session.hero.player.y = (net.self_y + 0.5f) / 5.f - float(here->world_y);
                                 session.publish();
                             }
-                            session.net_game->set_running(session.view.running);   // the host starts us walking
+                            session.net_game->set_running(session.view.running);   // the kept run toggle (enter, FUN_0047e720)
                         }
                     }
                 }
@@ -1833,16 +1877,17 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                     session.coop_text(text_this_frame, backspace_this_frame);
                     text_this_frame.clear();
                 }
-                session.typed = text_this_frame;
+                session.typed = std::move(text_this_frame);   // read no more this frame
                 // The act palette follows the player's level: its Levels.txt Pal (Level::palette_act).
                 if (const int act = session.view.level ? session.view.level->palette_act() : session.view_act(); act != scene->palette_act)
                     load_act_palettes(*scene, scene->mpqs, act);
                 session.update(framebuffer, mouse, keys_this_frame, screen, audio, now_ms, last_ms);
                 // A panel key moved the cursor with the view (FUN_00468770's SetCursorPos):
-                // the game's copy, and the OS cursor unless a pad drives it.
+                // the game's copy, and the OS cursor unless a pad or touch drives it (a warp's
+                // motion event would hand the seat to the mouse and hide the touch controls).
                 if (const auto moved = std::exchange(session.cursor_move, std::nullopt)) {
                     mouse.x = moved->first; mouse.y = moved->second;
-                    if (!pad_in_use) {
+                    if (!pad_in_use && session.last_device != touch::LastDevice::Touch) {
                         float window_x = 0, window_y = 0;
                         SDL_RenderCoordinatesToWindow(win.renderer, float(mouse.x) + float(win.view_w - int(kScreenWidth)) / 2, float(mouse.y), &window_x, &window_y);
                         SDL_WarpMouseInWindow(win.window, window_x, window_y);
@@ -1852,17 +1897,17 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                 // S->C 0x61 (FUN_00482ef0): a cinematic now (its table 0x721d9c: 1..7 the
                 // Cinematics menu's videos), seen from then on; back into the game after.
                 if (const int movie = std::exchange(session.world.movie, -1); movie >= 1 && movie <= int(kCinematicVideo.size()) && g_video
-                    && video_mpqs.contains(kCinematicVideo[std::size_t(movie - 1)])) {
+                    && video_mpqs.contains(cinematic_video[std::size_t(movie - 1)])) {
                     static constexpr std::array<const char*, 7> kSeen{ "d2intro", "act2start", "act3start", "act4start", "act4end", "d2xintro", "d2xout" };
                     if (read_seen().find(kSeen[std::size_t(movie - 1)]) == std::string::npos) {
                         std::error_code error;
                         fs::create_directories(g_user_dir, error);
                         std::ofstream(g_user_dir / "cinematics_seen", std::ios::app) << kSeen[std::size_t(movie - 1)] << '\n';
                     }
-                    video_queue = { kCinematicVideo[std::size_t(movie - 1)] };
+                    video_queue = { cinematic_video[std::size_t(movie - 1)] };
                     // LoD's 5 (DAT_007bc9d8): ACT04END, then D2X_INTRO.
-                    if (movie == 5 && session.hero.character.header.expansion() && video_mpqs.contains(kCinematicVideo[5])) {
-                        video_queue.emplace_back(kCinematicVideo[5]);
+                    if (movie == 5 && session.hero.character.header.expansion() && video_mpqs.contains(cinematic_video[5])) {
+                        video_queue.emplace_back(cinematic_video[5]);
                         if (read_seen().find(kSeen[5]) == std::string::npos) std::ofstream(g_user_dir / "cinematics_seen", std::ios::app) << kSeen[5] << '\n';
                     }
                     video_return = Screen::InGame;
@@ -1908,7 +1953,7 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
                 // ACT04END, then the endgame screen (FUN_0044f360 -> FUN_00482ef0);
                 // after the leave and the roster reload above, so neither is skipped.
                 if (screen != Screen::InGame && std::exchange(session.world.end_movie, false)) {
-                    video_queue = { kCinematicVideo[4] };
+                    video_queue = { cinematic_video[4] };
                     video_return = Screen::Endgame;
                     screen = Screen::Video;
                 }
@@ -2097,7 +2142,10 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
         click_mods_end_frame();
         d2d::lockstep::after_frame(channel);
     }
-    if (screen == Screen::InGame) session.save();   // quitting from the game saves it
+    if (screen == Screen::InGame) {   // quitting from the game saves it, and ends it as leaving does (FUN_00453de0)
+        session.save();
+        session.game_ended();
+    }
     if (session.net_game) { session.net_game->leave(); write_save_back(); }   // a joined game: leave the host (0x69), don't just drop it
     // Shut the watchdog down cleanly so it doesn't outlive SDL_Quit()
     // and touch stale pointers.
@@ -2134,7 +2182,7 @@ extern "C" void d2d_sigint_handler(int) {
  * Parse launcher/config options and start the game with the selected local data and input settings.
  * Touch controls are opt-in through the flag or saved configuration, on by default on Android and iOS.
  */
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
 #ifdef __ANDROID__
     // SDL calls this on its Java thread, with Android's 1 MB stack; this
     // frame and load_scene's take 1.1 MB. Run again on a thread of 16 MB.
@@ -2200,143 +2248,68 @@ int main(int argc, char** argv) {
             d2d::log::info("  Config: {}", (dir / "d2d.cfg").string());
         }
 
-    std::string devctl_path;
-    fs::path    data_dir;
-    bool        headless = false;
-    bool        send_crash_reports = false;
-    bool        enable_crash_test = false;
-    std::string start_screen;   // "title" | "credits" | "charcreate" | "ingame"
-    int         start_class = -1;
-    std::string start_name;
-    bool        start_hardcore = false;
-    bool        start_classic = false;
-    bool        no_save = false;
-    std::uint32_t map_seed = std::random_device{}();   // --seed fixes it (3 puts the Blood Moor east, townE1)
-
-    bool          opt_lockstep = false;
-    double        opt_time_scale = 1.0;
-    CLI::App app{"d2d — Diablo II re-implementation"};
-    bool opt_lab_verbs = false;
-    app.add_flag("--lab-verbs", opt_lab_verbs,
-                 "Enable the setup / cheat `debug` verbs of the lab patch set (clearinv, give, stat, goto, spawn, ...); off: only the read-only debug verbs answer");
-    std::string opt_overlay_dir;
-    app.add_option("--overlay-dir", opt_overlay_dir,
-                   "d.idle mode: merge our row fragments from <dir>/excel/*.txt into the game tables (default off: vanilla tables; a malformed fragment stops startup)");
-    bool opt_ladder_runewords = false;
-    app.add_flag("--ladder-runewords", opt_ladder_runewords,
-                 "d.idle mode: accept the ladder-only runewords (Runes.txt server=1: Spirit, Insight, ...) when socketing; default off = vanilla offline rules, gates and fidelity runs keep it off");
-    bool opt_item_verbs = false;
-    app.add_flag("--item-verbs", opt_item_verbs,
-                 "Enable the item verbs (caps, item equip|unequip|move|identify|drop, gold deposit|withdraw) without the cheat verbs of --lab-verbs");
-    bool opt_read_combat = false;
-    app.add_flag("--read-combat", opt_read_combat,
-                 "Enable the combat READ verbs (debug minions, skillstate, combatlog) and the combat journal behind the last (reads only, never a write); --lab-verbs implies it");
-    bool opt_vault_pay = false;
-    app.add_flag("--vault-pay", opt_vault_pay, "SPIKE (d.idle fork only): `debug paygold <amount> <orderid>`, the vault gold Reveal's one write (stash gold, once per order id; refused in a measured run); off by default, not implied by --lab-verbs");
-    bool opt_vault_verbs = false;
-    app.add_flag("--vault-verbs", opt_vault_verbs, "SPIKE: the vault verbs (ground full, item full, item create); off by default, not implied by --lab-verbs");
-    app.add_flag("--lockstep", opt_lockstep, "Game time moves only by the devctl `step <n>` verb");
-    app.add_option("--time-scale", opt_time_scale, "Virtual time runs this many times faster than real time (no frame pacing above 1)");
-    app.add_option("--seed", map_seed, "Map seed (act 1 layout and the Blood Moor)");
-    app.add_option("--devctl", devctl_path,
-                   "Unix-socket dev-control channel path");
-    std::string data_dir_str;
-    int scale = cfg.contains("scale") ? std::atoi(cfg["scale"].c_str()) : 1;
-    int view_width = 0;
-    bool cli_widescreen = false;
-    app.add_option("--scale", scale, "Window scale (game renders at 800x600)")
-        ->check(CLI::Range(1, 8));
-    app.add_option("--view-width", view_width,
-                   "Widescreen game view's width, 800.." + std::to_string(kMaxViewWidth) + " (else it follows the window's aspect; also `widescreen = 1` in d2d.cfg)")
-        ->check(CLI::Range(int(kScreenWidth), kMaxViewWidth));
-    app.add_flag  ("--widescreen", cli_widescreen,
-                   "Widen the in-game view to the window's aspect (menus stay 800x600)");
-    app.add_option("--data", data_dir_str,
-                   "D2 MPQ directory (else $D2_MPQ_DIR, d2data.mpq beside d2d or in ./, d2d.cfg data =)");
-    auto* touch_flag = app.add_flag("--touch-controls", g_touch_controls, "Show the touch control prototype");
-    app.add_flag  ("--headless", headless,
-                   "Run without opening a window");
-    app.add_flag  ("--send-crash-reports", send_crash_reports,
-                   "Enable crash reporting (launcher opt-in)");
-    app.add_flag  ("--enable-crash-test", enable_crash_test,
-                   "Enable the devctl crash-test command (requires crash reporting)");
-    app.add_option("--start-screen", start_screen,
-                   "Jump directly to a screen at startup")
-        ->check(CLI::IsMember({"title", "credits", "charselect", "charcreate", "ingame", "video", "othermultiplayer", "tcpip", "endgame"}));
-    app.add_option("--start-class", start_class,
-                   "Preselect a class index (0..6)")
-        ->check(CLI::Range(0, 6));
-    app.add_option("--start-name", start_name,
-                   "Preload character name; on charselect, pick that save");
-    app.add_flag  ("--start-hardcore", start_hardcore,
-                   "Preload the Hardcore checkbox");
-    app.add_flag  ("--start-classic", start_classic,
-                   "Preload a classic (not Expansion) character");
-    app.add_flag  ("--no-save", no_save,
-                   "Never write character saves (scripted tests)");
-    bool no_video = false;
-    // d2d's own changes to game.exe (deviations.md), each on by default:
-    // --toggle trans_roof=off,... Names in kToggles.
-    std::string toggles;
-    app.add_option("--toggle", toggles, "Turn d2d's deviations on/off: name=on|off[,...] (trans_roof, autoloot, autoparty, pad_controls, click_keys, coop_lobby, light_grid, splash_centre, unit_slide, hwcursor, direct_casts, dismiss_effects, touch_classic_hud); scalemode=pixelart|nearest|linear");
-    app.add_flag  ("--no-video", no_video, "Skip the startup cinematics");
-    int fps_cap = cfg.contains("fps_cap") ? std::atoi(cfg["fps_cap"].c_str()) : 0;
-    app.add_option("--fps-cap", fps_cap, "Frames a second at most, 0 = the display's refresh (also `fps_cap =` in d2d.cfg)")
-        ->check(CLI::Range(0, 1000));
-    std::string join_host, game_exe, log_level = "info";
-    app.add_option("--log-level", log_level, "error, warning, info, debug or trace");
-    app.add_option("--join", join_host, "Join a game.exe TCP/IP game at this address (your own network only)");
-    int lan_host_port = 0;
-    std::string lan_connect;
-    app.add_option("--connect", lan_connect, "Join a d2d game hosted with --host at this address (your LAN)");
-    app.add_option("--host", lan_host_port, "Host this game for d2d players on your LAN, on this port (6113 is the usual)")->check(CLI::Range(1, 65535));
-    app.add_option("--game-exe", game_exe, "Your 1.14d game.exe, for --join (else $D2_GAME_EXE, game.exe or bin/game.exe beside the MPQs)");
-    int start_cam_x = -1, start_cam_y = -1;
-    app.add_option("--start-cam-x", start_cam_x,
-                   "InGame camera x (grid cell)");
-    app.add_option("--start-cam-y", start_cam_y,
-                   "InGame camera y (grid cell)");
-    // game.exe's one-dash switches, before CLI11. Two-dash options pass through.
-    const std::vector<std::string_view> arguments(argv, argv + argc);
-    d2d::switches::Translated switched = d2d::switches::translate(arguments, app);
-    std::vector<char*> switched_argv;
-    switched_argv.reserve(switched.argv.size());
-    for (std::string& argument : switched.argv) switched_argv.push_back(argument.data());
-    try {
-        app.parse(static_cast<int>(switched_argv.size()), switched_argv.data());
-    } catch (const CLI::ParseError& error) {
-        return app.exit(error);
-    }
-    d2d::client::DebugVerbs::set_lab_verbs(opt_lab_verbs);
-    d2d::mpq::overlay::configured_dir() = opt_overlay_dir;
-    d2d::rules::ladder_runewords() = opt_ladder_runewords;
-    if (opt_ladder_runewords) d2d::log::info("ladder runewords: on (d.idle mode)");
-    d2d::client::DebugVerbs::set_item_verbs(opt_item_verbs);
-    d2d::client::DebugVerbs::set_vault_verbs(opt_vault_verbs);
-    d2d::client::DebugVerbs::set_read_combat(opt_read_combat);
-    d2d::client::DebugVerbs::set_vault_pay(opt_vault_pay);
+    // The command line over d2d.cfg's defaults (options.cpp: the one file that includes CLI11).
+    Options options;
+    options.map_seed = std::random_device{}();   // --seed fixes it (3 puts the Blood Moor east, townE1)
+    options.scale = cfg.contains("scale") ? std::atoi(cfg["scale"].c_str()) : 1;
+    options.fps_cap = cfg.contains("fps_cap") ? std::atoi(cfg["fps_cap"].c_str()) : 0;
+    options.touch_controls = g_touch_controls;
+    if (const auto exit_code = parse_options(argc, argv, options)) return *exit_code;
+    g_touch_controls = options.touch_controls;
+    d2d::client::DebugVerbs::set_lab_verbs(options.lab_verbs);
+    d2d::mpq::overlay::configured_dir() = options.overlay_dir;
+    d2d::rules::ladder_runewords() = options.ladder_runewords;
+    if (options.ladder_runewords) d2d::log::info("ladder runewords: on (d.idle mode)");
+    d2d::client::DebugVerbs::set_item_verbs(options.item_verbs);
+    d2d::client::DebugVerbs::set_vault_verbs(options.vault_verbs);
+    d2d::client::DebugVerbs::set_read_combat(options.read_combat);
+    d2d::client::DebugVerbs::set_vault_pay(options.vault_pay);
     {
         const auto named = [](const char* variable) { const char* value = std::getenv(variable); return value && *value; };
-        d2d::client::DebugVerbs::set_measured_run(opt_lockstep || named("D2BOT_RUN") || named("D2D_MEASURED_RUN"));
+        d2d::client::DebugVerbs::set_measured_run(options.lockstep || named("D2BOT_RUN") || named("D2D_MEASURED_RUN"));
     }
-    d2d::game::CombatJournal::set_enabled(opt_read_combat || opt_lab_verbs);
+    d2d::game::CombatJournal::set_enabled(options.read_combat || options.lab_verbs);
+    std::string devctl_path = std::move(options.devctl_path);
+    fs::path    data_dir;
+    const std::string data_dir_str = std::move(options.data_dir);
+    const bool  headless = options.headless;
+    const bool  send_crash_reports = options.send_crash_reports;
+    const bool  enable_crash_test = options.enable_crash_test;
+    std::string start_screen = std::move(options.start_screen);
+    int         start_class = options.start_class;
+    std::string start_name = std::move(options.start_name);
+    bool        start_hardcore = options.start_hardcore;
+    bool        start_classic = options.start_classic;
+    const bool  no_save = options.no_save;
+    const std::uint32_t map_seed = options.map_seed;
+    int scale = options.scale;
+    const int view_width = options.view_width;
+    const bool cli_widescreen = options.widescreen;
+    const bool no_video = options.no_video;
+    const std::string toggles = std::move(options.toggles);
+    int fps_cap = options.fps_cap;
+    std::string join_host = std::move(options.join_host), game_exe = std::move(options.game_exe);
+    const std::string log_level = std::move(options.log_level);
+    const int lan_host_port = options.lan_host_port;
+    std::string lan_connect = std::move(options.lan_connect);
+    const int start_cam_x = options.start_cam_x, start_cam_y = options.start_cam_y;
     if (enable_crash_test && (!send_crash_reports || devctl_path.empty())) {
         d2d::log::error("--enable-crash-test requires --send-crash-reports and --devctl <path>");
         return 2;
     }
     if (const auto level = d2d::log::parse_level(log_level)) d2d::log::set_level(*level);
     else { d2d::log::error("--log-level {}: one of error, warning, info, debug, trace", log_level); return 2; }
-    for (const std::string& line : switched.ignored) d2d::log::warn("{}", line);
+    for (const std::string& line : options.ignored) d2d::log::warn("{}", line);
     const auto crash_notes = crash_notes_from_environment();
     SentrySession sentry(send_crash_reports, user_dir, d2d::build::kVersion, crash_notes);
     if (enable_crash_test && !sentry.enabled()) {
         d2d::log::error("--enable-crash-test requires a successful Sentry initialization");
         return 2;
     }
-    d2d::lockstep::clock().lockstep = opt_lockstep;
-    d2d::game::wait_for_level_builds = opt_lockstep;
-    d2d::lockstep::clock().scale = opt_time_scale;
-    g_seed_fixed = app.count("--seed") > 0;
+    d2d::lockstep::clock().lockstep = options.lockstep;
+    d2d::game::wait_for_level_builds = options.lockstep;
+    d2d::lockstep::clock().scale = options.time_scale;
+    g_seed_fixed = options.seed_given;
     g_map_seed = map_seed;
     // The MPQs: first hit wins, each a hard stop (install-detect.md,
     // decision 5). No guessing: the launcher writes `data =` into d2d.cfg.
@@ -2375,8 +2348,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     // The rest loads while the title shows (run_windowed waits before the menus).
-    std::future<void> loading;
-    if (scene) loading = std::async(std::launch::async, [&scene, save_dir, map_seed] { finish_scene(*scene, save_dir, map_seed, game_seed); });
+    std::future<std::string> loading;
+    if (scene) loading = std::async(std::launch::async, [&scene, save_dir, map_seed] { return finish_scene(*scene, save_dir, map_seed, game_seed); });
 
     std::atomic<std::uint64_t> frame_count{0};
     std::atomic<bool>          quit{false};
@@ -2449,7 +2422,7 @@ int main(int argc, char** argv) {
     });
     channel.listen(devctl_path);
 
-    g_start_screen   = start_screen;
+    g_start_screen   = std::move(start_screen);
     g_video          = !no_video && cfg["video"] != "0";
     {
         static const std::pair<std::string_view, bool*> kToggles[] = {
@@ -2490,23 +2463,23 @@ int main(int argc, char** argv) {
     }
     g_user_dir       = user_dir;
     g_join_host      = join_host;
-    g_cli_join       = join_host;
+    g_cli_join       = std::move(join_host);
     g_last_tcp_ip    = cfg["last_tcp_ip"];
     g_lan_connect = lan_connect;
     g_lan_host_port = lan_host_port;
-    g_cli_lan_connect = lan_connect;
+    g_cli_lan_connect = std::move(lan_connect);
     g_cli_lan_host_port = lan_host_port;
     if (!game_exe.empty()) g_game_exe = game_exe;
     else if (const char* env = std::getenv("D2_GAME_EXE")) g_game_exe = env;
     else g_game_exe = fs::exists(data_dir / "game.exe") ? data_dir / "game.exe" : data_dir / "bin" / "game.exe";
     // Straight into a game needs a class: the Barbarian unless one's given.
     g_start_class    = start_class >= 0 ? start_class : g_start_screen == "ingame" ? 0 : -1;
-    g_start_name     = start_name;
+    g_start_name     = std::move(start_name);
     g_start_hardcore = start_hardcore;
     g_start_classic  = start_classic;
     g_no_save        = no_save;
     if (cfg["touch_controls"] == "1") g_touch_controls = true;
-    else if (cfg["touch_controls"] == "0" && touch_flag->count() == 0) g_touch_controls = false;
+    else if (cfg["touch_controls"] == "0" && !options.touch_given) g_touch_controls = false;
     g_start_cam_x    = start_cam_x;
     g_start_cam_y    = start_cam_y;
     g_scale          = std::clamp(scale, 1, 8);   // cfg value isn't CLI-checked
@@ -2533,6 +2506,8 @@ int main(int argc, char** argv) {
             if (cfg.contains(kAutomapKeys[option].first)) g_automap_options[option] = std::clamp(std::atoi(cfg[kAutomapKeys[option].first].c_str()), 0, kAutomapKeys[option].second);
     }
     if (cfg.contains("music_volume")) g_music_volume = std::clamp(std::atoi(cfg["music_volume"].c_str()), 0, 100);
+    if (cfg.contains("sound_mixer")) g_sound_mixer = std::atoi(cfg["sound_mixer"].c_str()) == 1 ? 1 : 0;   // < 3 kept (FUN_00514b60); 2 (EAX) has no provider here
+    if (cfg.contains("positional_bias")) g_positional_bias = std::clamp(std::atoi(cfg["positional_bias"].c_str()), 0, 100);
     if (cfg.contains("gamma")) g_gamma = std::clamp(std::atoi(cfg["gamma"].c_str()), d2d::palette::kGammaMin, d2d::palette::kGammaMax);
     if (cfg.contains("contrast")) g_contrast = std::clamp(std::atoi(cfg["contrast"].c_str()), d2d::palette::kContrastMin, d2d::palette::kContrastMax);
     d2d::palette::Palette::set_ramp(g_gamma, g_contrast);
@@ -2551,4 +2526,11 @@ int main(int argc, char** argv) {
         if (!std::getenv("ALSOFT_DRIVERS")) SDL_setenv_unsafe("ALSOFT_DRIVERS", "null", 1);   // openal-soft's silent backend
     }
     return run_windowed(framebuffer, scene, loading, save_dir, channel, frame_count, quit);
+} catch (const std::exception& error) {   // logged, not a crash: what escapes is reported, then a plain exit
+    // The log formats and writes, which can throw too: nothing leaves main, stderr has it then.
+    try { d2d::log::error("d2d: {}", error.what()); } catch (...) { std::fprintf(stderr, "d2d: %s\n", error.what()); }
+    return 1;
+} catch (...) {   // not a std::exception
+    std::fputs("d2d: an unknown exception\n", stderr);
+    return 1;
 }

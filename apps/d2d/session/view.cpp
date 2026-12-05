@@ -214,10 +214,15 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
                         mode_ms, -2000 - portal.which });
         out.back().shadow = false;
     }
+    // A merc's attack or cast at its own rate (UnitState::rate_pct); struck, knocked back or dying it plays another.
+    const auto play_rate = [](Unit& drawn, const UnitState& unit, std::string_view mode) {
+        if (unit.rate_pct != 0 && mode != "GH" && mode != "KB" && mode != "DT") drawn.rate = float(100 + unit.rate_pct) / 100.f;
+    };
     if (view.merc) {
         out.push_back({ view.merc->unit.x, view.merc->unit.y, &scene.npc_anim(*view.merc->npc, view.merc->mode), view.merc->unit.dir,
                         view.merc->mode == "DT" ? nullptr : merc_label, view.merc->unit.mode_ms, -2 });
         out.back().hold = view.merc->mode == "DT";
+        play_rate(out.back(), view.merc->unit, view.merc->mode);
         if (view.merc->mode == "GH") out.back().get_hit_rate = std::uint16_t(d2d::rules::get_hit_rate(int(out.back().anim->speed ? out.back().anim->speed : out.back().anim->cof_speed), view.merc->fhr));
         // Its aura states' overlays (its own aura, the player's): its StateClock key below every
         // other's (the player -1, the others -2 - a 24-bit id, monsters their ids).
@@ -232,6 +237,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         for (const auto& pet : *pets) {
             out.push_back({ pet.unit.x, pet.unit.y, &scene.npc_anim(pet.npc, pet.mode), pet.unit.dir, nullptr, pet.unit.mode_ms, -3 });
             out.back().hold = pet.mode == "DT";
+            play_rate(out.back(), pet.unit, pet.mode);
             if (pets == &view.party_pets && pet.pettype == "hireable" && pet.mode == "GH")
                 out.back().get_hit_rate = std::uint16_t(d2d::rules::get_hit_rate(int(out.back().anim->speed ? out.back().anim->speed : out.back().anim->cof_speed), pet.fhr));
             constexpr int kMercStateKey = -0x2000000;
@@ -246,6 +252,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         if (!in_view(other.unit.x, other.unit.y)) continue;
         const int mode = other.mode >= 0 ? other.mode : other.running ? kModeRN : other.unit.walking ? (in_town ? kModeTW : kModeWL) : (in_town ? kModeTN : kModeNU);
         out.push_back({ other.unit.x, other.unit.y, &scene.composite(other.cls, mode, other.gfx), other.unit.dir, &other.name, other.unit.mode_ms, -4000 - int(i) });
+        out.back().id = other.id;
         out.back().overlay_class = 1;                 // FUN_006223a0: a player's Height2
         // A walk, run or town walk plays at their walk's rate, as our own (FUN_00623f50).
         if (other.mode < 0 && !other.ghost && (mode == kModeWL || mode == kModeRN || mode == kModeTW))
@@ -261,6 +268,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         unit.missile_rate = shot_state.anim_rate;
         unit.missile_z = shot_state.motion_z;
         unit.missile_dies = shot_state.dies;
+        unit.missile_seed = shot_state.client_seed;
         out.push_back(std::move(unit));
     };
     for (const auto& shot_state : view.missiles) shot(shot_state);
@@ -279,6 +287,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         const bool selectable = monster.targetable() && !monster.ally_not_interact(scene, view.level ? view.level->id : 0);
         out.push_back({ monster.unit.x, monster.unit.y, &anim, monster.unit.dir, selectable ? &monster.npc.name : nullptr,
                         row ? now_ms - mpf * std::uint32_t(monster.seq_frame) - mpf / 2 : down && monster.mode != "S1" ? 0u : monster.unit.mode_ms, -10 - int(i) });
+        out.back().id = std::uint32_t(monster.id);
         out.back().reverse = down;
         if (!row && !down && monster.mode != "GH") {
             if (monster.scheduled_anim_position)

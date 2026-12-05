@@ -4,8 +4,8 @@
 that were `untouched` on 2026-11-24, with a setter next to the cited
 `storm_get_7792f4` of [source-frontier.md](source-frontier.md).
 `tools/gaps.py` counts no callers for them but one for `FUN_00420750`
-(`FUN_00420790`) and one for `FUN_0041c770`; rows ending in `_2` or `_3` are
-further copies of the same code. A list keeps its link offset at `+0` and its terminator
+(`FUN_00420790`) and one for `FUN_0041c770`; rows ending in `_2`, `_3`
+or `_4` are further copies of the same code. A list keeps its link offset at `+0` and its terminator
 link at `+4`; a link keeps the previous link at `+0` and the next node at
 `+4`, or the terminator's address complemented (negative) after the last
 node; a list's terminator `+8` is its first node. Read from the
@@ -29,6 +29,10 @@ its lists in standard containers.
 | `FUN_0041c8a0` | `slink_delete_2` | Another copy of `slink_delete` (`FUN_00420880`): the same reading, run on the same cases | no counterpart |
 | `FUN_0041e900` | `slink_next_link_3` | Another copy of `slink_next_link` (`FUN_004203f0`): the same reading, run on the same cases | no counterpart |
 | `FUN_0041eb40` | `slist_link_or_terminator_3` | A third copy of `slist_link_or_terminator` (`FUN_00420520`): the same reading, run on the same cases | no counterpart |
+| `FUN_0041eb60` | `slist_unlink_3` | Another copy of `slist_unlink` (`FUN_00420650`): the same disassembly (66 bytes, 22 instructions) as `FUN_00426c10` and `FUN_0045bb70`, which are further items on the same machine. XrefsTo: 0 (2026-12-04) | no counterpart |
+| `FUN_0041ed90` | `slist_link_3` | Another copy of `slist_link` (`FUN_00420540`): the same 161 bytes (compared byte for byte in the image), and the same 161 bytes as `FUN_00426b00`, a later item on the same machine. XrefsTo: 1, `FUN_0041eed0` (2026-12-04) | no counterpart |
+| `FUN_0041ee40` | `slist_clear_3` | Another copy of `slist_clear` (`FUN_00420750`): the same 61 bytes (compared byte for byte in the image), and the same 61 bytes as `FUN_00426cf0`. XrefsTo: 3, in `FUN_0041f460` and `FUN_0041f6a0` (2026-12-04) | no counterpart |
+| `FUN_0041f350` | `slist_count_splice` | `ECX` object, record (`RET 4`; a record argument of 0 runs nothing): per record the `+0x10` chain reaches, its `+0xc` grows by 1 and its `+4` chain is walked past the records whose count is below that new count; the record the walk left is unlinked (its previous link's word is written at the complement of its `+4` when that is negative, else at that `+4` plus the record minus the previous link's `+4`) and, when the walk left another record, takes the walked record's slot; the walked record is then linked after the record whose count stopped the walk or after the object's `+0x3060` head when the walk reached none, their `+0x10` words swap with the `+0x14` back pointers repaired, the object's `+4` grows by 1, and the walk goes on at the `+0x10` word the swap left; returns 0 | no counterpart |
 | `FUN_004203a0` | `storm_set_7792f4` | Value (`RET 4`): `DAT_007792f4` = value, returns 1 (the getter is `storm_get_7792f4`) | no counterpart |
 | `FUN_004203f0` | `slink_next_link` | `ECX` link, offset (`RET 4`): the next link: a negative next `+4` complemented (the terminator); else next + offset, and for a negative offset the link's own offset, link − its previous link's next | no counterpart |
 | `FUN_00420520` | `slist_link_or_terminator` | `ECX` list, link (`RET 4`): the link, or the terminator `+4` when it is 0 | no counterpart |
@@ -40,3 +44,90 @@ its lists in standard containers.
 | `FUN_00420790` | `slist_destroy` | `ECX` list: `slist_clear`, then unlinks the terminator `+4` itself, which ends 0, 0 | no counterpart |
 | `FUN_00420820` | `slist_new_node` | `ECX` list, mode, size, flags (`RET 0xc`): `FUN_00413020(size + 0xc, ".?AUWNDREC@@" 0x708850, -2, flags | 8)` (`SMemAlloc`); a non-null node gets a 0, 0 link, and a non-zero mode links it as `slist_link(node, mode, 0)`; returns the node | no counterpart |
 | `FUN_00420880` | `slink_delete` | `ECX` node, flags (`RET 4`): unlinks the node's link at `+0` as `slist_unlink`; with flags bit 0, `FUN_00412650(node, 0x6cc824, -1, 0)` (`SMemFree`); returns the node | no counterpart |
+| `FUN_00426b00` | `slist_link_4` | Another copy of `slist_link` (`FUN_00420540`): the same 161 bytes as `FUN_0041ed90` (`slist_link_3`), its 73 instructions matching that one with the jump targets taken relative to its own start (the two disassemblies, compared 2026-12-05), and the same cases run on it by the same oracle. XrefsTo: 1, `FUN_00426dc0` at 0x426e05 (2026-12-05). Run: `cd tools/emu && .venv/bin/python slist_link_copies.py --exe /path/to/game.exe --mutation-check` | no counterpart |
+| `FUN_00426c10` | `slist_unlink_4` | Another copy of `slist_unlink` (`FUN_00420650`): the same 66 bytes as `FUN_0041eb60` (`slist_unlink_3`), its 27 instructions matching that one with the jump targets taken relative to its own start (the two disassemblies, compared 2026-12-05), and the same cases run on it by the same oracle. XrefsTo: 0 (2026-12-05). Run: `cd tools/emu && .venv/bin/python slist_unlink_copy.py --exe /path/to/game.exe --mutation-check` | no counterpart |
+
+`FUN_0041eb60` was read on 2026-12-04 from the local disassembly
+(0x41eb60..0x41eba1) and is run by its own oracle
+`tools/emu/slist_unlink_copy.py`, which drives layouts the well-formed lists of
+`storm_list.py` do not reach: the argument against 0 for the `ECX + 4` default,
+a previous link against 0, and a `+4` of 0, 1 and `0x7fffffff` against
+`0x80000000` and `0xffffffff` on the `JGE` sign test, with the previous
+link's `+4` chosen so the adjusted write lands on a chosen dword of the arena —
+including the previous link, the link itself and one word past it, which is
+where the order of the four stores shows. Two extra pages at 0 and over
+`0x7fffffff` are mapped so the two negative boundary values can run; the whole
+512-byte arena image is compared, so the dwords the function leaves alone are
+checked as well. `--mutation-check` catches 19 planted defects.
+
+`FUN_00426c10` (0x426c10..0x426c51, 66 bytes, read 2026-12-05) is the twin of
+`FUN_0041eb60` on this machine: `slist_unlink_copy.py` keeps one `FUNCS` row per
+copy and runs both on the same cases and the same mutants, so the reading above is
+the one it is run with.
+
+`FUN_0041ed90` was read on 2026-12-04 from the local disassembly
+(0x41ed90..0x41ee2e) and is run by `tools/emu/slist_link_copies.py`, whose
+`FUNCS` table takes one row per copy:
+
+    cd tools/emu && .venv/bin/python slist_link_copies.py --exe "$D2_GAME_EXE" --mutation-check
+
+It calls nothing, so nothing is hooked, and it drives layouts that the
+well-formed lists of `storm_list.py` do not reach: the node and the anchor
+against 0 for the `ECX + 4` default (which makes the node and the anchor the
+same link), a previous link against 0, a `+4` of 0, 1 and `0x7fffffff` against
+`0x80000000` and `0xffffffff` on each sign test, the complement of the target on
+the complement arm, and a mode of 0, 1 and 2 against the `SUB 1` test.  The word
+the mode-1 arm adds is the list's own link offset at `ECX + 0`, so a case aims it
+at the target from either side of that test, and the link the anchor's `+0` names
+carries the word that recomputed offset subtracts from.  Two extra pages, one at
+0 and one covering `0x7fffffff`, are mapped so the complemented values can run.
+The whole 0x600-byte arena and both pages are compared, so the dwords the
+function leaves alone are checked as well, and the ESP the four frame pops and
+the `RET 0xc` leave behind is required with `EIP`.  `--mutation-check` catches 35
+planted defects.
+
+`FUN_0041ee40` was read on 2026-12-04 from the local disassembly
+(0x41ee40..0x41ee7c) and is run by `tools/emu/slist_clear_copies.py`:
+
+    cd tools/emu && .venv/bin/python slist_clear_copies.py --exe "$D2_GAME_EXE" --mutation-check
+
+It calls nothing, so nothing is hooked, and it drains chains of 0 to 3 nodes on
+the terminator link, with the chain's last `+4` as the well-formed terminator
+complement, as the last node's own `+4`, or as 0, 1, `0x7fffffff`, `0x80000000`
+or `0xffffffff` -- each of which is the word the drain ends on -- and with the
+first node replaced by a word of its own that the drain runs on out of a mapped
+page. A case whose first node has a `+0` of 0 takes the `JZ` back to the loop top
+with the word at `ECX + 8` unchanged, so it would not return; those cases are
+left out and the model drops a case it cannot drain. `--mutation-check` catches
+21 planted defects.
+
+`FUN_0041f350` was read on 2026-12-05 from the local disassembly
+(0x41f350..0x41f45b, 270 bytes, 104 instructions) and is run by its own oracle
+`tools/emu/slist_count_splice.py`:
+
+    cd tools/emu && .venv/bin/python slist_count_splice.py --exe "$D2_GAME_EXE" --mutation-check
+
+XrefsTo: 5 call sites in 3 functions, `FUN_0041f510`, `FUN_0041f740` (twice) and
+`FUN_0041f850` (twice), 2026-12-05. It calls nothing, so nothing is hooked, and
+it drives four records of 0x20 bytes in a 0x3600-byte arena with the object at
+`+0x400` (the counter at `+4`, the head at `+0x3060`); a page at 0 is mapped for
+the reads at `[0 + 0x14]` and for the writes a `+0` of 0 asks for. The records
+start as a chain whose last `+4` is the complement of the head, and a case
+replaces single fields: a `+4` of 0, `0x80000000`, `0xffffffff` or a complement
+against a record on the walk's sign test, a count of 0, 1, `0x7fffffff`,
+`0x80000000`, `0xffffffff`, the sentinel or a random word on the unsigned
+compare and on the increment, a previous link of 0 or of another record, and
+`+0x10` and `+0x14` words that name a record, 0 or a word of their own, so the
+two back-pointer compares take each arm and the walk runs over two records. The
+word a computed address is aimed at comes from the fields of the case itself: a
+`+4` that is the complement of the head writes into the object's head slot and a
+coherent chain writes into the neighbouring record. The whole arena and the page
+at 0 are compared, so the dwords the function leaves alone are checked as well,
+and the ESP the frame pops and the `RET 0x4` leave behind is required with
+`EIP`. A case the model cannot settle is left out: one whose `+4` chain or whose
+`+0x10` chain does not end, and one that would read or write outside the mapped
+blocks. `--mutation-check` plants defects, one per test, per store and per
+observable (the returned EAX, the ESP, the three saved registers and the
+caller's words above the frame). The unlink's own `MOV [EDX],0x0` and
+`MOV [EDX+0x4],0x0` are not among them: the splice writes both words of that
+record again before either is read, so no case can show that store.

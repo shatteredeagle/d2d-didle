@@ -273,15 +273,32 @@ A friendly aura it starts (do 65, `FUN_005cf010`: Act 2's Prayer, Defiance,
 Blessed Aim, Thorns, Might) puts its aurastats on itself and on the player
 within its aurarangecalc subtiles of it, at its level for the skill; the
 player's friendly aura and a totem's go on the merc the same way. Prayer's
-hitpoints (edns, 256ths) heal the player and the merc in range every
-perdelay frames. Its Holy Freeze (do 81) is an enemy aura as the
+hitpoints (edns, 256ths) heal the caster and, each perdelay frames, every
+unit FUN_0056b7e0 takes (the player, the merc, the player's pets: a whole
+subtile in the aurarange circle, aurafilter 0x12003, no town, no
+MonStats.noAura; `tools/emu/prayer_heal.py`, `test_prayer_heal`). Its Holy Freeze (do 81) is an enemy aura as the
 player's: its aurastats (velocitypercent, attackrate / other_animrate at
 -dm34) on the monsters within its range, its cold on them each perdelay
 (struck by the merc). d2d: `Fight::friendly_auras`, `enemy_auras`,
 `prayer_pulse`, `enemy_pulse`. Vigor's velocitypercent (stat 0x43) adds
 to its walk % beside its gear's FRW, as a curse's (Decrepify) does
-(`merc_turn`). Its attack speed takes no stat yet: neither its gear's IAS
-nor Fanaticism's attackrate (not traced: a monster unit's attack rate).
+(`merc_turn`), and its armor takes its speed off (units.md "An item's speed on
+its wearer").
+
+**Its attack and cast speed** are a monster unit's (`FUN_00623f50`, the
+modes in combat.md "Rates"; `tools/emu/mode_rates.py` runs it on every
+MonStats row): A1 / A2 at stat 0x44 (100, `FUN_00573cb0` 0x573f0c, + its
+weapon's minus its speed, + its gear's, curse's, potions' and auras'
+attackrate, Fanaticism's) + 120 v / (120 + v) of stat 93, 15..175 %; SC at
+100 + the same of stat 105, 175 at most; an SQ skill (Jab) as A1 by its
+UseAttackRate. The action and the mode's end fall on the tick the frame is
+reached (`FUN_005539b0`). d2d: `Fight::merc_turn` through `mode_rate` /
+`action_due_ms`; drawn at `UnitState::rate_pct`. Its SQ (Jab) plays on
+game.exe's default AnimData record, as any monster's sequence: `FUN_00620f00`
+for mode 14 names MonMode's token `xx`, which animdata.d2 lacks
+(monster-ai.md "Sequences"; `tools/emu/sq_record.py`), so each row is a frame
+at speed 256 on its rate (`ai.hpp sequence_step_ms`).
+Fanaticism's attackrate reaches it as any friendly aura's aurastat.
 
 ## Not built yet
 

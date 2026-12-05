@@ -13,16 +13,19 @@ add_library(rules STATIC
     combat/aura_filter.cpp
     combat/combat.cpp
     combat/melee_reach.cpp
+    combat/missile_damage.cpp
     combat/missiles.cpp
     combat/sequences.cpp
     combat/shatter.cpp
     combat/skills.cpp
     combat/state_death.cpp
     items/ammo.cpp
+    items/ammo_alert.cpp
     items/classic_mod.cpp
     items/cube.cpp
     items/drops.cpp
     items/durability_alert.cpp
+    items/ground_expiry.cpp
     items/hand_pick.cpp
     items/replenish.cpp
     items/set_list.cpp
@@ -43,15 +46,18 @@ add_library(rules STATIC
     sound/sound_ids.cpp
     sound/sound_mix.cpp
     sound/sound_start.cpp
+    sound/voice_subtitle.cpp
     ui/automap_cells.cpp
     ui/automap_miniature.cpp
     ui/chat_commands.cpp
+    ui/class_anim.cpp
     ui/hire_list.cpp
     ui/hud_glide.cpp
     ui/overlays.cpp
     ui/show_items.cpp
     world/ambient_dip.cpp
     world/click_spot.cpp
+    world/clickables.cpp
     world/light.cpp
     world/player_relations.cpp
     world/shake.cpp

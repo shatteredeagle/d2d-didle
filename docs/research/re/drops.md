@@ -245,7 +245,8 @@ seed (FUN_00650e50 before them only reads it):
 
 - Unique: UniqueItems rows (`+0xc24`, stride 0x14c) with version < 100
   (or an expansion item), enabled (flag 1), not ladder (flag 8) outside a
-  ladder game (`game+0x6a` / `+0x74`), the item's code and lvl <= ilvl;
+  ladder game (`game+0x6a` / `+0x74`: refused only when both are 0, a closed realm
+  game; d2d takes ladder rows, a single player game's type being not 0, S), the item's code and lvl <= ilvl;
   weight rarity, at least 1. A forced index among them wins with no draw;
   else rand(total) (d2d: `generate_item`'s `special_wanted`). One found already (bit set in `game+0x1b24`) fails
   but for a quest item (Items `+0x12a`); FUN_00556530 sets the bit unless
@@ -338,9 +339,24 @@ the count:
   rolls its stack (above); a new character's comes full, so the Amazon's
   javelins (Weapons.txt maxstack 60) come as 60.
 - A belt item (ItemTypes Beltable, `+0x19`, FUN_0062bad0) goes to the belt
-  (FUN_0055e9b0).
-- Else one with a loc is put there (FUN_00534bb0), or in the inventory
-  when that fails (FUN_00534b30). One with no loc goes to the inventory.
+  (FUN_0055e9b0 with its 5th argument 1, `0x534e17` -> FUN_0063c790 ->
+  FUN_0063c600: a box over a bottom item it matches, else, autobelt, the
+  first empty bottom box, within the worn belt's boxes; none worn, belts
+  row 2), or to the inventory when there's no box (FUN_00534b30,
+  `0x534e31`). Its loc isn't looked at.
+- Else one with a loc is put there (FUN_00534bb0 -> FUN_005606b0 with its
+  5th argument 1, requirements skipped -> FUN_0063de60: its type's
+  BodyLoc1 / 2 is the slot (FUN_0062ed50), nothing is worn there, and a
+  hand's item pairs with the other hand's (FUN_0063dd90 -> FUN_0063dbc0)),
+  or in the inventory when that fails (FUN_00534b30). One with no loc goes
+  to the inventory.
+- The inventory (FUN_00534b30 -> FUN_00560200 in its auto-place mode ->
+  FUN_0063b950): the best free spot of page 0's grid, the class's
+  Inventory.txt row (FUN_00621050 -> the class table at 0x744544), by the
+  search every player's grid uses (FUN_0063b850). Each item is placed
+  before the next is made, so a 1-high one starts from the bottom right
+  (1.14d's scrolls: `tsc` at column 9 row 3, `isc` above it). No room:
+  the item isn't placed (FUN_00534b30's result isn't read).
 - Then an arrow quiver (ItemTypes row 5, `bowq`, FUN_00629bb0) gets
   quantity 250 (`0x534e6b`), or 100 when it has no loc (250 at `0x534e98`,
   then 100 at `0x534ebe`). Any other item gets stat 0x48 (durability) set
@@ -349,7 +365,12 @@ the count:
 
 d2d: `new_character` (components/game/character/character_store.hpp) gives
 a stackable start item its maxstack and a `bowq` 250 / 100, after
-`generate_item`'s roll; `World::start_items` makes them again in the first
+`generate_item`'s roll, and places each as above (`place_start_item`:
+`rules::belt_box`, the slot check, `rules::free_spot` on the class's
+`inv_layout`; `tests/game/test_new_character_places.cpp`). It used to put
+every hp / mp code in the belt (one box each), only `rarm` / `larm` on the
+body and the rest across row 0 one column apiece, and to make one of a
+count of 0; `World::start_items` makes them again in the first
 game, on the game seed with those two record bits
 (`tests/game/test_start_items.cpp`); and each item of the first slot item_singleskill
 at 1 with the start skill as its param: FUN_00534c70 calls FUN_00627150
@@ -509,100 +530,30 @@ FUN_00557450's tail need the unit seed. Before, a rare with no unit seed was
 column, a magic item 1/4 prefix, 1/4 suffix, 1/2 both. The ponytail note
 that tied this to FUN_0065e8e0 was wrong: that is an elixir's base roll.
 
-## Rare — FUN_005c21a0, FUN_005c1bf0 (2026-11-28)
+## Crafted — FUN_005c21d0
 
-FUN_00557450 case 6 clears the rare names, keeps the own seed's low
-(FUN_00650e50) and calls FUN_005c21a0: not a rare-capable type
-(FUN_0062e990) fails; an expansion item (version ≥ 1) goes to
-FUN_005c1bf0 (classic FUN_005c1e80, not ported). Read with capstone:
+FUN_00557450 case 8 (an expansion item; cubemain's crafted rows are
+version 100) calls FUN_005c21d0, all on the item's own seed:
 
-- Names (FUN_005c1ab0, ECX 1 prefix then 0 suffix): RarePrefix /
-  RareSuffix rows (0x48 bytes, one list: suffixes, then prefixes) whose
-  itype1..7 take the item and no etype1..4 does (FUN_0065e710), at most
-  0x1ff; rand(count) on the own seed, none without a draw. Id = row in
-  the list + 1 (data +0x32 / +0x34). Either 0: no rare.
-- Count: a jewel (type 0x3a) FUN_00472280 3 + rand(2); else one step,
-  {3,4,4,5,5,5,6,6}[low & 7] (0x6e3014).
-- Each pick: once both sides are closed, stop; one closed, the other;
-  else one step, odd a suffix, even a prefix. FUN_005c1560 (item, 1, 1,
-  0, prefix?, forced row args +0x68 / +0x74, 0): the coin still steps,
-  forced on; mods held back. A row: in slot n of its side (data +0x38 /
-  +0x3e), the side closed at 3. None: the side closed, the pick not
-  counted.
-- No affix at all fails. Else the mods slot by slot (prefix 1, suffix 1,
-  prefix 2, ...; FUN_0065fec0 kind 0) and the staff mods (FUN_005c1260).
+- the two names as a rare's (FUN_005c1ab0, ECX 1 then 0); no pair: the
+  roll fails and FUN_00557250 / FUN_005572a0 clear it and remake it normal
+  from the saved own seed;
+- the count: one step, low % 5, raised to 1 / 2 / 3 / 4 when the item
+  level is above 0 / 30 / 50 / 70;
+- each pick: one step (drawn every time), a suffix when the prefixes have
+  3, a prefix when the suffixes have, else odd a suffix; FUN_005c1560
+  forced (mods held back) with the slot's `+0x68` / `+0x74` row; the
+  item's groups for the pick are each side's slots up to the first empty
+  one (FUN_005c1500). A pick that repeats a row or a group of its side is
+  redrawn, up to 251 times, then the slot stays empty and the count is
+  spent; a pick that finds no row takes its slot too;
+- the mods slot by slot (prefix 1, suffix 1, ...), the staff mods and
+  FUN_00557450's tail.
 
-A failed rare (FUN_00557380): affixes, names and the unique id cleared,
-the own seed back to the kept low (FUN_00650e40: {low, 666}, data +0x10
-too), magic (FUN_005565e0), then FUN_00557320 superior, then normal. A
-failed unique does the same and goes rare first (FUN_005573f0); a failed
-set goes magic. The tail (ethereal, the class affix) runs for rare.
-
-The class affix (FUN_005c1940 → FUN_005c1560 (item, 0, 1, 0, 1, 0,
-group)): the first flag 0 skips the spawnable test; the rest is a pick's:
-rare-capable on a rare / crafted / tempered item, the class, the groups
-the item's affixes have.
-
-d2d: `generate_item` quality 6 (and the unique / set fallbacks). `drops.py
-igo CODES QUALITY ILVL FIRST-LAST` diffs `drop-dump igo` line for line
-(names, the class affix, the six affix ids, ethereal, sockets, defence,
-durability, mods, the own seed after). All equal: rare rin, jew, aar,
-ob1, sst, am1, dr1 at ilvl 30 and 85, 10000 seeds each; magic amu, ob1,
-dr1 at 30 / 85, 5000 each; unique and set asks (their fallbacks) on rin,
-aar, cap at ilvl 1 / 30 and 8cb, hax, aar at 5, 1500 to 3000 each. The
-unique / set durability x3 / x2 asks FUN_00629930 (not nodurability, a
-durability, not indestructible). `drops.py items` now runs FUN_00557450
-for every quality above magic: 9994 / 9995 (the elixir).
-
-## Crafted, forced rows, creation flags (2026-11-28)
-
-Read with capstone (V read), proved by `drops.py cube` (below).
-
-- **Crafted** (FUN_00557450 case 8 clears the names, keeps the own seed's
-  low, FUN_005c21d0; fails to normal, FUN_005572a0): two rare names as a
-  rare's (either 0 fails); the floor 1, 2 above ilvl 30 (args +0xc), 3
-  above 50, 4 above 70; the count one step's low % 5, raised to the floor.
-  Each pick: one step (every pick), a suffix when the prefixes are full,
-  a prefix when the suffixes are, else odd a suffix; FUN_005c1560 (item,
-  1, 1, 0, prefix?, the slot's forced row +0x68 / +0x74, 0). A row equal
-  to, or of the group of, a filled slot of its side is redrawn, up to 251
-  times, then the slot is set 0 and not counted; a 0 pick takes its slot.
-  No "no affix fails" check. Then the mods slot by slot and the staff
-  mods. The tail (ethereal, the class affix) runs.
-- **FUN_005c1500** (the groups a pick avoids): each side's slots up to the
-  first empty one.
-- **Forced rows** in FUN_005c1560: a row whose index + 1 is the forced
-  value skips the level window and is returned at once (no draw, the
-  coin still steps) when it passes the other filters; one that fails is
-  passed over. Magic (FUN_005565e0): prefix forced > 0 makes the pick a
-  must, < 0 skips it; no prefix forces the suffix; a prefix and suffix
-  forced < 0 skip the suffix. Rare: the slot's forced row per side, the
-  slot moving on only with a pick.
-- **Creation flags** (args +0x80): 2 never ethereal (FUN_00556ca0 returns
-  before its draw), 4 ethereal for sure (the rand(100) still drawn); 8 no
-  sockets (FUN_00556b60 draws, then returns), 0x10 sockets for sure (the
-  roll taken as 0).
-- **The cube's args** (FUN_00565ab0 0x565fee..0x5660c0, 0x84 bytes
-  zeroed): +0 the player, +8 the game, +0xc the level, +0x14 the class,
-  +0x18 4, +0x28 1, +0x2a the game's version, +0x30 the quality, +0x40
-  the named row + 1, +0x68 / +0x74 the three pre= / suf=, +0x80 `sock`
-  without a count 0x10 else 8 (so no drop sockets on any cube output
-  without `sock`), `eth` 4 else 2 (never ethereal).
-
-d2d: `generate_item(..., int record_flags, const ForcedAffixes*)` (creation flags, forced rows),
-quality 8; `cube_make` fills the request. `drops.py cube ROWS CLVL CODES
-ILVL FIRST-LAST` runs FUN_00565ab0 on game.exe's compiled row against
-`drop-dump cube` (rules::cube_make), the item's ids, sockets, defence,
-durability, mods and the own, unit and game seed lows after. Hooked
-there: the item unit (FUN_00555230, its seeds as FUN_00552df0 /
-FUN_00552e90 draw them), the copy (FUN_0055a2a0, cube.md "Base
-upgrade"), the inventory and the event. useitem rows copy an input made
-first as a normal item without sockets. Equal line for line (2026-11-28): socket
-rows 123..126 (two bases, input ilvl 20 / 50) and 15, 16, 147, 5000
-each; forced rows 6, 7..10, 17, 18, 19 (16000); the 36 crafted rows at
-item level 20 / 40 / 60 / 90, 300 each; `drops.py igo` crafted asks on
-rin, amu, aar, sst at the four bands, 3000 each; the rare, magic,
-unique / set cells above again equal, `drops.py items` 9994 / 9995.
+d2d: `roll_item` quality 8; `cube_make` asks 8 directly (`made_quality`).
+`tools/emu/drops.py igo <codes> 8 <ilvl>` and `drops.py cube <64..99>`
+run game.exe's. Not seen: a pick of no row next to a filled slot (d2d
+takes the slot).
 
 ## Chests — FUN_00585b90
 

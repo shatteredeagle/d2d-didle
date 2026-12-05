@@ -11,6 +11,7 @@
 #include "ui.hpp"
 
 #include <button_label.hpp>
+#include <class_anim.hpp>
 #include <d2s.hpp>
 #include <font.hpp>
 #include <palette.hpp>
@@ -154,14 +155,14 @@ int charselect_max_scroll(int count) {
 
 std::string class_name(const Scene& scene, int save_cls) {
     const int class_index = kSaveClassToUi[std::clamp(save_cls, 0, 6)];
-    if (auto found = lookup_string(scene, kClassKey[class_index])) return u16_to_latin1(*found);
+    if (auto found = lookup_string(scene, kClassKey[class_index])) return u16_to_utf8(*found);
     return kClassKey[class_index];
 }
 
 std::string level_class_line(const Scene& scene, const d2d::d2s::Header& header) {
     const std::string cls = class_name(scene, header.cls);
     std::string level = "Level";
-    if (auto found = lookup_string(scene, std::uint16_t(0xfd9))) level = u16_to_latin1(*found);
+    if (auto found = lookup_string(scene, std::uint16_t(0xfd9))) level = u16_to_utf8(*found);
     return level + " " + std::to_string(header.level) + " " + cls;
 }
 
@@ -237,14 +238,14 @@ void render_charselect(std::vector<std::uint8_t>& framebuffer,
         // line, colour 0; 0x58cb, colour 2. FUN_004fcff0 reads its text as
         // UTF-8 into 0x400 units (FUN_00526e40).
         const auto& name_rgb = header.hardcore() ? kTextRed : kTextGold;
-        const auto as_utf8 = [](std::string_view text) { return u16_to_latin1(tbl::copy_utf8(text, 0x400)); };
+        const auto as_utf8 = [](std::string_view text) { return u16_to_utf8(tbl::copy_utf8(text, 0x400)); };
         std::vector<std::pair<std::string, const std::uint8_t*>> lines;
         lines.emplace_back(as_utf8(char_title(header)), name_rgb);
         lines.emplace_back(as_utf8(header.name), name_rgb);
         lines.emplace_back(level_class_line(scene, header), nullptr);
         if (header.expansion()) {
             std::string exp = "EXPANSION CHARACTER";
-            if (auto found = lookup_string(scene, std::uint16_t(0x58cb))) exp = u16_to_latin1(*found);
+            if (auto found = lookup_string(scene, std::uint16_t(0x58cb))) exp = u16_to_utf8(*found);
             lines.emplace_back(std::move(exp), kTextGreen);
         }
         std::vector<std::string_view> texts;
@@ -280,17 +281,7 @@ void render_charselect(std::vector<std::uint8_t>& framebuffer,
         blit_sprite(framebuffer, sprite.frame(0, 4), pal, kScrollX, rec_top(thumb_bottom, kScrollArrow));
     }
 
-    if (scene.saves.empty()) {
-        // Empty-list placeholder text — centred on the panel.
-        constexpr const char* empty1 = "NO CHARACTERS YET";
-        constexpr const char* empty2 = "click CREATE NEW CHARACTER to start";
-        const int width1 = scene.font.measure(empty1);
-        const int width2 = scene.font.measure(empty2);
-        scene.font.draw_tinted(framebuffer, kScreenWidth, kScreenHeight, pal, int(kScreenWidth)/2 - width1/2, 260,
-                           empty1, 255, 208, 80);
-        scene.font.draw_tinted(framebuffer, kScreenWidth, kScreenHeight, pal, int(kScreenWidth)/2 - width2/2, 280,
-                           empty2, 200, 200, 200);
-    }
+    // No saves: the panel stays empty. FUN_0043ae30 adds no text for an empty list and FUN_004380f0 draws only saves.
 
     // Buttons. TallButtonBlank is single-piece 168x60 (frames 0/1 for
     // normal/pressed); the medium OK/EXIT chrome uses blit_button_chrome.
@@ -414,28 +405,24 @@ void render_credits(std::vector<std::uint8_t>& framebuffer,
     }
 }
 
+// Each class's step before its draw (FUN_00500480, rules::class_anim_step) on the frame it showed, then the
+// frame it shows now (FUN_005005b0, rules::class_anim_frame): idle and hovered follow the mouse, a step that
+// reached its frames - 2 goes on to the next state from frame 0.
 void advance_char_states(CharCreateUI& create_ui,
                          const Scene& scene,
                          std::uint32_t elapsed_ms) {
     for (std::size_t i = 0; i < 7; ++i) {
         auto& class_ui = create_ui.classes[i];
-        if (class_ui.state == ClassState::Selecting) {
-            const auto& forward = scene.class_anims[i][2];
-            const auto frames = forward.frames_per_direction();
-            const auto elapsed = elapsed_ms - class_ui.state_start_ms;
-            if (frames == 0 || elapsed / kBaseFrameMs >= frames) {
-                class_ui.state = ClassState::Selected;
-                class_ui.state_start_ms = elapsed_ms;
-            }
-        } else if (class_ui.state == ClassState::Deselecting) {
-            const auto& backward = scene.class_anims[i][4];
-            const auto frames = backward.frames_per_direction();
-            const auto elapsed = elapsed_ms - class_ui.state_start_ms;
-            if (frames == 0 || elapsed / kBaseFrameMs >= frames) {
-                class_ui.state = ClassState::Idle;
-                class_ui.state_start_ms = elapsed_ms;
-            }
+        const auto shown_frames = int(scene.class_anims[i][class_ui.state].frames_per_direction());
+        const auto step = d2d::rules::class_anim_step(class_ui.state, class_ui.frame, shown_frames, create_ui.hovered == int(i));
+        class_ui.state = step.state;
+        if (step.restart) {
+            class_ui.state_start_ms = elapsed_ms;
+            class_ui.frame = 0;
         }
+        class_ui.frame = d2d::rules::class_anim_frame(class_ui.state, elapsed_ms - class_ui.state_start_ms,
+                                                      int(scene.class_anims[i][class_ui.state].frames_per_direction()),
+                                                      d2d::rules::kClassAnims[i][class_ui.state].delay);
     }
 }
 
@@ -446,7 +433,7 @@ static int class_under(const CharCreateUI& create_ui, const Scene& scene, const 
     for (int i = 0; i < 7; ++i) {
         const auto position = kClassPos[i];
         const auto& class_ui = create_ui.classes[std::size_t(i)];
-        const auto& anim = scene.class_anims[std::size_t(i)][class_ui.state == ClassState::Idle ? 0 : class_ui.state == ClassState::Selecting ? 2 : class_ui.state == ClassState::Selected ? 3 : 4];
+        const auto& anim = scene.class_anims[std::size_t(i)][class_ui.state];
         if (anim.frames_per_direction() == 0) continue;
         const auto& frame = anim.frame(0, 0);
         const int left = position.x + frame.offset_x, bottom = position.y + frame.offset_y;
@@ -479,17 +466,31 @@ void handle_charcreate_click(CharCreateUI& create_ui,
         create_ui.hardcore = !create_ui.hardcore;
         return;
     }
+    // A class click (FUN_00433bf0, then the control's push, FUN_00500790): refused while any class steps
+    // (d2d_anim_advance returns 0 for fw and bw); else every selected class steps back, and the clicked one steps
+    // forward from hovered and is picked, or, when it was the one picked, nothing is.
     const int picked = create_ui.hovered;
-    if (picked < 0 || create_ui.selected == picked) return;   // clicked selected class → no-op
-    // Deselect old.
-    if (create_ui.selected >= 0) {
-        auto& prev = create_ui.classes[create_ui.selected];
-        prev.state = ClassState::Deselecting;
-        prev.state_start_ms = elapsed_ms;
+    if (picked < 0) return;
+    if (std::ranges::any_of(create_ui.classes, [](const ClassUI& class_ui) {
+            return class_ui.state == d2d::rules::kClassForward || class_ui.state == d2d::rules::kClassBack;
+        }))
+        return;
+    for (auto& class_ui : create_ui.classes)
+        if (class_ui.state == d2d::rules::kClassSelected) {
+            class_ui.state = d2d::rules::kClassBack;
+            class_ui.state_start_ms = elapsed_ms;
+            class_ui.frame = 0;
+        }
+    if (create_ui.selected == picked) {
+        create_ui.selected = -1;
+        return;
     }
     auto& cur = create_ui.classes[std::size_t(picked)];
-    cur.state = ClassState::Selecting;
-    cur.state_start_ms = elapsed_ms;
+    if (cur.state == d2d::rules::kClassIdle || cur.state == d2d::rules::kClassHovered) {
+        cur.state = d2d::rules::kClassForward;
+        cur.state_start_ms = elapsed_ms;
+        cur.frame = 0;
+    }
     create_ui.selected = picked;
     create_ui.expansion = true;   // each pick ticks it again (status |= 0x20)
 }
@@ -516,33 +517,23 @@ void render_charcreate(std::vector<std::uint8_t>& framebuffer,
         blit_additive(framebuffer, scene.fire.frame(0, fire_frame), pal, &scene.fechar_pl2, 345 - first.offset_x, 470 - first.offset_y);
     }
 
-    // Per-class draw: pick anim + frame based on state, place at the RE'd
-    // rect's centre-bottom (matches D2's per-class positioning).
+    // Per-class draw (FUN_005005b0): the state's frame at the record's (x, y), each frame's own DC6 offset placing
+    // its pixels, then the state's overlay at the same frame in its own draw mode (3 additive: the Sorceress's
+    // and the Necromancer's glow; 5 opaque: the Barbarian's axe, the Paladin's sword). advance_char_states
+    // picked the state and the frame.
     for (std::size_t i = 0; i < 7; ++i) {
         const auto& class_ui = create_ui.classes[i];
         const auto position = kClassPos[i];
-        int anim = 0;
-        std::uint32_t elapsed_for_frame = elapsed_ms + std::uint32_t(i) * 7;
-        bool one_shot = false;
-        switch (class_ui.state) {
-        case ClassState::Idle:        anim = 0; break;
-        case ClassState::Selecting:   anim = 2; one_shot = true; break;
-        case ClassState::Selected:    anim = 3; break;
-        case ClassState::Deselecting: anim = 4; one_shot = true; break;
-        }
-        const auto& spr = scene.class_anims[i][anim];
-        const auto frames = spr.frames_per_direction();
-        if (frames == 0) continue;
-        std::uint32_t frame_index;
-        if (one_shot) {
-            const auto elapsed = elapsed_ms - class_ui.state_start_ms;
-            frame_index = std::min<std::uint32_t>(elapsed / kBaseFrameMs, frames - 1);
-        } else {
-            frame_index = std::uint32_t((elapsed_for_frame / kBaseFrameMs) % frames);
-        }
-        // The record's (x, y) is the anchor; each frame's own DC6 offset
-        // places its pixels.
+        const auto& spr = scene.class_anims[i][class_ui.state];
+        const auto frame_index = std::uint32_t(class_ui.frame);
+        if (spr.frames_per_direction() <= frame_index) continue;
         blit_at_anchor(framebuffer, spr.frame(0, frame_index), pal, position.x, position.y);
+        const auto& overlay = scene.class_overlays[i][class_ui.state];
+        if (overlay.frames_per_direction() <= frame_index) continue;
+        if (d2d::rules::kClassAnims[i][class_ui.state].overlay_mode == 3)
+            blit_additive(framebuffer, overlay.frame(0, frame_index), pal, &scene.fechar_pl2, position.x, position.y);
+        else
+            blit_at_anchor(framebuffer, overlay.frame(0, frame_index), pal, position.x, position.y);
     }
 
     // Selected class name — big warm-gold caption above the panel area.
@@ -551,11 +542,13 @@ void render_charcreate(std::vector<std::uint8_t>& framebuffer,
     std::string caption;
     if (create_ui.selected >= 0) {
         if (auto found = lookup_string(scene, kClassKey[create_ui.selected]))
-            caption = u16_to_latin1(*found);
+            caption = u16_to_utf8(*found);
         else
             caption = kClassKey[create_ui.selected];
+    } else if (auto found = lookup_string(scene, std::uint16_t(0x1407))) {   // FUN_00435580 0x4355ed: box 0xae's text
+        caption = u16_to_utf8(*found);
     } else {
-        caption = "SELECT HERO CLASS";
+        caption = "Select Hero Class";
     }
     {
         const int width = scene.font.measure(caption);
@@ -565,10 +558,12 @@ void render_charcreate(std::vector<std::uint8_t>& framebuffer,
 
     // Before a class is picked, the one under the mouse shows its name and
     // what it is (FUN_004307a0 from the classes' hover handlers, e.g.
-    // FUN_00430870): text boxes 0xc5 (0, 80, 800 x 100; font30) and
-    // 0xc6 (250, 110, 300 x 100; font16), both centred, the second
-    // wrapped. Names 0xfa7.. / patchstring 0x2771..; descriptions string.tbl
-    // 0x1408.. / expansionstring 0x57f6 (Druid), 0x57f7 (Assassin).
+    // FUN_00430870): text boxes 0xc5 (0, bottom 180, 800 x 100; font30)
+    // and 0xc6 (250, bottom 210, 300 x 100; font16), records 0x70b200 /
+    // 0x70b230, both centred and wrapped by FUN_004fc9b0 (text_box_rows,
+    // which cuts a spaceless CJK line between units). Names 0xfa7.. /
+    // patchstring 0x2771..; descriptions string.tbl 0x1408.. /
+    // expansionstring 0x57f6 (Druid), 0x57f7 (Assassin).
     // The record's +0x28 pair {font, word} (0x7089b4: 2, 0; 0x7089c4: 1, 0)
     // goes to the box's +0x94 / +0x98 (FUN_004fc7a0); the draw sets font
     // +0x94 (0x4fbfdb) and never reads +0x98. Each line's colour is the
@@ -579,29 +574,10 @@ void render_charcreate(std::vector<std::uint8_t>& framebuffer,
         static constexpr std::uint16_t kDesc[7] = { 0x140a, 0x1409, 0x140c, 0x1408, 0x140b, 0x57f6, 0x57f7 };
         const auto hovered = std::size_t(create_ui.hovered);
         const auto& name_font = scene.font30.line_height() > 0 ? scene.font30 : scene.font;
-        if (const auto name = lookup_string(scene, kName[hovered])) {
-            const auto text = u16_to_latin1(*name);
-            name_font.draw(framebuffer, kScreenWidth, kScreenHeight, pal, int(kScreenWidth) / 2 - name_font.measure(text) / 2, 80, text);
-        }
-        if (const auto desc = lookup_string(scene, kDesc[hovered])) {
-            const auto text = u16_to_latin1(*desc);
-            std::vector<std::string> lines(1);
-            std::size_t word_start = 0;
-            while (word_start < text.size()) {
-                const auto space = text.find(' ', word_start);
-                const auto word = text.substr(word_start, space == std::string::npos ? std::string::npos : space - word_start);
-                const auto joined = lines.back().empty() ? word : lines.back() + ' ' + word;
-                if (!lines.back().empty() && scene.font.measure(joined) > 300) lines.push_back(word);
-                else lines.back() = joined;
-                if (space == std::string::npos) break;
-                word_start = space + 1;
-            }
-            int line_y = 110;
-            for (const auto& line : lines) {
-                scene.font.draw(framebuffer, kScreenWidth, kScreenHeight, pal, 400 - scene.font.measure(line) / 2, line_y, line);
-                line_y += scene.font.line_height();
-            }
-        }
+        if (const auto name = lookup_string(scene, kName[hovered]))
+            draw_text_box(framebuffer, scene, name_font, u16_to_utf8(*name), 0, 180, 800, 100);
+        if (const auto desc = lookup_string(scene, kDesc[hovered]))
+            draw_text_box(framebuffer, scene, scene.font, u16_to_utf8(*desc), 250, 210, 300, 100);
     }
 
     // Name-entry field — per RE record 0x70b290: (319, 519, 169, 26)
@@ -613,7 +589,7 @@ void render_charcreate(std::vector<std::uint8_t>& framebuffer,
         std::string np_owned;
         const char* nprompt = "CHARACTER NAME";
         if (auto found = lookup_string(scene, std::uint16_t(0x1405))) {
-            np_owned = u16_to_latin1(*found);
+            np_owned = u16_to_utf8(*found);
             if (!np_owned.empty()) nprompt = np_owned.c_str();
         }
         const int npw = scene.font.measure(nprompt);
@@ -697,7 +673,7 @@ CinematicsUI cinematics_ui(const Scene& scene, int unlocked) {
     cinematics.unlocked = unlocked;
     auto str = [&](std::uint16_t id, const char* fallback) {
         const auto found = lookup_string(scene, id);
-        return found ? u16_to_latin1(*found) : std::string(fallback);
+        return found ? u16_to_utf8(*found) : std::string(fallback);
     };
     static constexpr int kBottom[7] = { 181, 224, 268, 310, 353, 396, 439 };
     for (int i = 0; i < 7; ++i) {
@@ -750,7 +726,7 @@ EndgameUI endgame_ui(const Scene& scene, const d2d::d2s::Header& header) {
     endgame.pal = d2d::palette::Palette(scene.mpqs.read(R"(data\global\palette\endgame\pal.dat)"));
     auto str = [&](std::uint16_t id) {
         const auto found = lookup_string(scene, id);
-        return found ? u16_to_latin1(*found) : std::string{};
+        return found ? u16_to_utf8(*found) : std::string{};
     };
     endgame.lines = { str(0x13ea), str(0x13eb), str(0x13ec) };
     endgame.ok_label = str(0x13ee);
@@ -806,7 +782,7 @@ TitleUI other_multiplayer_ui(const Scene& scene) {
                                           { 568, 0x13ef, "CANCEL", Screen::Title } };
     for (const auto& [top, tbl_id, fallback, target] : kEntries) {
         const auto found = lookup_string(scene, std::uint16_t(tbl_id));
-        menu.labels.push_back(found ? u16_to_latin1(*found) : std::string(fallback));
+        menu.labels.push_back(found ? u16_to_utf8(*found) : std::string(fallback));
         menu.buttons.push_back(Button{ 264, rec_top(top, 35), 272, 35, menu.labels.back().c_str(), &scene.btn_wide,
                                        target, target != Screen::OtherMultiplayer });
     }
@@ -816,7 +792,7 @@ TitleUI other_multiplayer_ui(const Scene& scene) {
 TcpIpUI tcpip_ui(const Scene& scene, const std::string& own_ip) {
     auto str = [&](std::uint16_t id, const char* fallback) {
         const auto found = lookup_string(scene, id);
-        return found ? u16_to_latin1(*found) : std::string(fallback);
+        return found ? u16_to_utf8(*found) : std::string(fallback);
     };
     TcpIpUI tcpip;
     tcpip.heading = str(0x13fd, "TCP/IP Options");
@@ -895,7 +871,7 @@ void render_connecting(std::vector<std::uint8_t>& framebuffer, const Scene& scen
     blit_dc6_grid(framebuffer, scene.popup_ok, scene.pal, layout.box_x,
                   rec_top(layout.box_bottom, layout.box_height), 2);
     const auto found = lookup_string(scene, layout.string_id);
-    const std::string text = found ? u16_to_latin1(*found) : "PLEASE WAIT";
+    const std::string text = found ? u16_to_utf8(*found) : "PLEASE WAIT";
     draw_text_box(framebuffer, scene, scene.font24, text, layout.text_x,
                   layout.text_bottom, layout.text_width, layout.text_height,
                   255, 10, 8);
@@ -934,7 +910,7 @@ TitleUI title_ui(const Scene& scene, bool coop) {
     for (const auto& spec : specs) {
         std::string label;
         if (spec.tbl_id) {
-            if (auto found = lookup_string(scene, spec.tbl_id)) label = u16_to_latin1(*found);
+            if (auto found = lookup_string(scene, spec.tbl_id)) label = u16_to_utf8(*found);
         }
         if (label.empty() && spec.fallback) label = spec.fallback;
         if (coop && spec.tbl_id == 0x13f2) label += " / COOP";   // d2d: local co-op starts here too (deviations.md)

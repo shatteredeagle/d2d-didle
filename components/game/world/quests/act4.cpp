@@ -262,7 +262,7 @@ auto World::act4_update(std::uint32_t now_ms) -> void {
         if (hosted_quests) return;
         // Izual's first think (FUN_005b4390): the Fallen Angel's log sent again.
         for (auto& monster : fight.monsters)
-            if (std::exchange(monster.greeted, false)) {
+            if (monster.type == d2d::rules::IzualQuest::kIzual && std::exchange(monster.greeted, false)) {
                 izual.greet();
                 d2d::log::info("The Fallen Angel: Izual's first think, the log at {}", izual.log);
             }
@@ -281,8 +281,8 @@ auto World::act4_update(std::uint32_t now_ms) -> void {
         }
         // A log moved with flag 1 (FUN_00544300): sent again (S->C 0x5d) to
         // each player its record's callback passes (FUN_005b3940, FUN_005b4e40, FUN_005b59c0).
-        for (auto [news, quest, log] : { std::tuple{ &izual.news, d2d::rules::IzualQuest::kQuest, &izual.log }, { &hellforge.news, d2d::rules::HellforgeQuest::kQuest, &hellforge.log },
-                                    { &terror.news, d2d::rules::TerrorQuest::kQuest, &terror.log } })
+        for (auto [news, quest, log] : { std::tuple{ &izual.news, d2d::rules::IzualQuest::kQuest, &izual.log }, std::tuple{ &hellforge.news, d2d::rules::HellforgeQuest::kQuest, &hellforge.log },
+                                    std::tuple{ &terror.news, d2d::rules::TerrorQuest::kQuest, &terror.log } })
             if (std::exchange(*news, false))
                 for (auto& player : players) {
                     const auto difficulty = std::size_t(std::clamp(player->character.header.active_difficulty(), 0, 2));
@@ -452,7 +452,7 @@ auto World::act4_operate(int npc_index, std::uint32_t now_ms) -> bool {
         }
         // Tyrael's portal (OperateFn 73, FUN_005b5880): LoD, Terror's End done or
         // in this game: word 0x1c bits 0 and 13, then to Harrogath (FUN_0054b830(0x6d, 5):
-        // its start, its waypoint).
+        // its start; FUN_005b4ff0: level 0x6d's waypoint, this difficulty's).
         // The first time, the client not busy: S->C 0x61 {5} (ACT04END, then
         // in LoD D2X_INTRO).
         if (object.operate_fn == kLastPortal) {

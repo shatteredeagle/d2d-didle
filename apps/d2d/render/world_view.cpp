@@ -18,6 +18,7 @@
 #include <missiles.hpp>
 #include <overlays.hpp>
 #include <palette.hpp>
+#include <roof_pops.hpp>
 #include <room_tiles.hpp>
 #include <rules.hpp>
 #include <stars.hpp>
@@ -203,8 +204,10 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
     // +0x10 stays 0), so no town's do. Roofs (15) and lower walls (16..19)
     // never fade.
     // A tile with flag 4 (Level::never_fades) never fades (FUN_004dd180).
-    // ponytail: the blend is linear in RGB, not the driver's alpha table;
-    // a wall on a room's far edge takes the room it opens (room_of).
+    // The area is that of the room whose wall list holds the tile
+    // (FUN_004dd180's room, Level::room_tiles: the first room listing a shared
+    // edge tile), not the room the cell opens onto; a DS1-only wall, its cell's.
+    // The fade's blend is the driver's (tile_blit.cpp: FUN_004f84f0's tables).
     struct Fade { int from = 255, target = 255; std::uint32_t changed_at = 0; };
     static std::unordered_map<std::uint64_t, Fade> fades;
     // The players (a player's Height2 units; the camera's point without one):
@@ -219,8 +222,8 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
     }
     // The area record at a cell (FUN_0066ce30's grid): null in a room
     // without Logicals (its one area has no rect).
-    auto area_at = [](const Level& holder, int x, int y) -> const d2d::drlg::Area* {
-        const int room = d2d::game::room_of(holder, float(x) + 0.5f, float(y) + 0.5f);
+    auto area_at = [](const Level& holder, int x, int y, int room = -1) -> const d2d::drlg::Area* {
+        if (room < 0) room = d2d::game::room_of(holder, float(x) + 0.5f, float(y) + 0.5f);
         if (room < 0 || std::size_t(room) >= holder.room_areas.size()) return nullptr;
         for (const auto& area : holder.room_areas[std::size_t(room)])
             if (x >= area.full_left && y >= area.full_top && x < area.full_right && y < area.full_bottom) return &area;
@@ -233,14 +236,31 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
         const auto* area = area_at(level, pcx, pcy);
         standing.push_back({ pcx, pcy, area ? area->id : 1u });
     }
+    // The room whose wall list holds a pick (cell offset, its index in the cell), by level; rebuilt when the
+    // lists change (a relevel).
+    struct WallRooms { std::size_t count = 0; std::unordered_map<std::uint64_t, int> rooms; };
+    static std::unordered_map<const Level*, WallRooms> wall_rooms;
+    auto wall_room = [&](const Level& holder, std::size_t off, std::size_t pick) {
+        std::size_t count = 0;
+        for (const auto& lists : holder.room_tiles) count += lists[1].size();
+        auto& known = wall_rooms[&holder];
+        if (known.count != count || (count && known.rooms.empty())) {
+            known.count = count;
+            known.rooms.clear();
+            for (std::size_t room = holder.room_tiles.size(); room-- > 0;)          // the first room listing it stands
+                for (const auto& listed : holder.room_tiles[room][1]) known.rooms[std::uint64_t(listed.cell) << 16 | listed.pick] = int(room);
+        }
+        const auto found = known.rooms.find(std::uint64_t(off) << 16 | pick);
+        return found == known.rooms.end() ? -1 : found->second;
+    };
     // A wall's alpha now and the target it fades to (Fade::target).
     struct WallFade { int alpha = 255, target = 255; };
-    auto wall_alpha = [&](const Level* wall_level, int off, int type, int wall_index, int cell_x, int cell_y) -> WallFade {
+    auto wall_alpha = [&](const Level* wall_level, int off, int type, int wall_index, int cell_x, int cell_y, int room) -> WallFade {
         const void* level_key = wall_level;
         int shift_x = 0, shift_y = 0;                     // a neighbour level's cells from this one's
         for (const auto& neighbour : level.nearby)
             if (neighbour.level == wall_level) { shift_x = neighbour.dx; shift_y = neighbour.dy; }
-        const auto* area = type < 16 ? area_at(*wall_level, cell_x - shift_x, cell_y - shift_y) : nullptr;
+        const auto* area = type < 16 ? area_at(*wall_level, cell_x - shift_x, cell_y - shift_y, room) : nullptr;
         const bool see = area && std::ranges::any_of(standing, [&](const Standing& player) {
             return area->id != player.id && (player.x < area->full_left + shift_x || player.y < area->full_top + shift_y);
         });
@@ -298,6 +318,34 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
         }
         stars.step(elapsed_ms, screen_w, screen_h);
     }
+    // Roof pops (game::RoofPops; walls.md "Roofs pop"): game.exe runs them as the controlled player moves
+    // (FUN_004654c0 -> FUN_0061acd0), its room changed or not; here when its subtile or room changed since the
+    // last frame. The player: the player-drawn unit with npc -1 (a missile has npc -1 too; a dead player isn't
+    // drawn, and its pops stay as they were). Another level starts the state afresh (no pointer kept to one that
+    // may be gone). Rooms laid again (Level::lays, relevel) come up with their tiles fresh, the player maybe
+    // standing still: that runs it again as a new room, so the player's zone hides its roofs again.
+    static d2d::game::RoofPops pops;
+    struct PopsAt { const Level* level = nullptr; int room = -2, x = 0, y = 0; std::uint64_t lays = 0; };
+    static PopsAt pops_at;
+    if (const auto player = std::ranges::find_if(units, [](const Unit& unit) { return unit.npc == -1 && unit.overlay_class == 1; });
+        player != units.end()) {
+        const int sub_x = int(std::floor(player->x * 5)), sub_y = int(std::floor(player->y * 5));
+        const int room = d2d::game::room_of(level, player->x, player->y);
+        std::vector<std::pair<const Level*, int>> around;
+        if (room >= 0) around = near_rooms(scene, level, player->x, player->y);
+        std::uint64_t lays = level.lays;                 // grows when any of these levels lays its rooms again
+        for (const auto& [near_level, near_room] : around)
+            if (near_level && near_level != &level) lays += near_level->lays;
+        if (pops_at.level != &level) pops = {};
+        const bool new_room = pops_at.level != &level || pops_at.room != room || pops_at.lays != lays;
+        if (new_room || pops_at.x != sub_x || pops_at.y != sub_y) {
+            pops.moved(level, room, sub_x, sub_y, around, new_room, elapsed_ms);
+            pops_at = { &level, room, sub_x, sub_y, lays };
+        }
+    }
+    const auto popped = [&](const Level& tile_level, std::size_t off, std::size_t index, const Level::Pick& pick) {
+        return pops.hidden(tile_level, std::uint32_t(off), index, pick, elapsed_ms);
+    };
     // Lower walls (16..19: cliff faces hanging below their cell) go first,
     // under every floor (FUN_004df480 before the floors' FUN_004ded10).
     for (int dy = -kReach; dy <= kReach; ++dy)
@@ -309,7 +357,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 const auto& cell_picks = cell_level->shown()[off];
                 for (std::size_t index = 0; index < cell_picks.size(); ++index) {
                     const auto& pick = cell_picks[index];
-                    if (pick.layer == 0 && pick.orient >= 16 && !pick.hidden)
+                    if (pick.layer == 0 && pick.orient >= 16 && !pick.hidden && !popped(*cell_level, off, index, pick))
                         if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms)) blit_cell(cell_x, cell_y, *tile, 0, &pick);
                 }
                 continue;
@@ -327,6 +375,47 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
         rain->floors(level.mud);                         // FUN_004de730: this pass's splash / bubble gates
         if (!level.rain) rain->splash_pass = false;      // outside a rain level the volume is 0 (FUN_00473f50 zeroes 0x7a89a0): no splash pass
     }
+    // A floor drawn whose DT1 material flags have 2 may splash in the rain or bubble in the mud (FUN_004de410),
+    // from the y the tile is drawn at (a 128-high water tile: 48 above its cell's).
+    auto splash_at = [&](int cell_x, int cell_y, const d2d::dt1::Tile& tile, bool drawn) {
+        if (rain && drawn && (tile.material_flags & 2)) {
+            const auto [splash_x, splash_y] = iso(cell_x, cell_y);
+            rain->floor(rain->rng, splash_x, splash_y - (std::abs(tile.height) - kIsoH));
+        }
+    };
+    // game.exe's floor pass (FUN_004de730): the near list of the player's room (FUN_004646a0, d2d_act5_rooms_near)
+    // room by room, each room's floor array (FUN_00619660) in index order, group (flags >> 14 & 7) 1 then 2, a tile
+    // at a time (FUN_004de410, which skips flags & 0x408: hidden, an animated preset's hidden frame). So a tile over
+    // its cell's edge draws in its room's order, not by cells. A cell its rooms drew is done; the cells past them
+    // (d2d's view reaches further than a 640 or 800 screen) are drawn cell by cell below.
+    std::vector<std::tuple<const Level*, std::uint32_t, std::uint16_t>> room_drawn;   // (level, cell, pick) a near room listed
+    const auto hero = std::ranges::find_if(units, [](const Unit& unit) { return unit.npc == -1 && unit.overlay_class == 1; });   // the player, not a missile (npc -1 too)
+    if (!level.room_tiles.empty() && hero != units.end())
+        for (const auto& [room_level, room] : near_rooms(scene, level, hero->x, hero->y)) {
+            if (room < 0 || std::size_t(room) >= room_level->room_tiles.size() || room_level->picks.empty()) continue;
+            int off_x = 0, off_y = 0;                                    // its cells in this level's
+            if (room_level != &level) {
+                const auto beside = std::ranges::find(level.nearby, room_level, &Level::Near::level);
+                if (beside == level.nearby.end()) continue;
+                off_x = beside->dx; off_y = beside->dy;
+            }
+            const auto& room_floors = room_level->room_tiles[std::size_t(room)][0];
+            const int room_width = room_level->ds1.width();
+            const auto& shown = room_level->shown();
+            for (const std::uint8_t group : { std::uint8_t(1), std::uint8_t(2) })
+                for (const auto& listed : room_floors) {
+                    const int cell_x = int(listed.cell % std::uint32_t(room_width)) + off_x, cell_y = int(listed.cell / std::uint32_t(room_width)) + off_y;
+                    if (std::abs(cell_x - base_x) > kReach || std::abs(cell_y - base_y) > kReach || listed.cell >= shown.size()) continue;
+                    const auto& cell_picks = shown[listed.cell];
+                    if (listed.pick >= cell_picks.size()) continue;
+                    const auto& pick = cell_picks[listed.pick];
+                    if (pick.layer != 1 || pick.group != group || pick.hidden) continue;
+                    if (const auto* tile = game::animated_tile(cell_picks, listed.pick, elapsed_ms))
+                        splash_at(cell_x, cell_y, *tile, blit_cell(cell_x, cell_y, *tile, 1, &pick));
+                }
+            for (const auto& listed : room_floors) room_drawn.emplace_back(room_level, listed.cell, listed.pick);
+        }
+    std::ranges::sort(room_drawn);
     for (int dy = -kReach; dy <= kReach; ++dy) {
         for (int dx = -kReach; dx <= kReach; ++dx) {
             const int cell_x = base_x + dx;
@@ -334,19 +423,13 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
             const auto [cell_level, off] = cell_at(cell_x, cell_y);
             if (!cell_level) continue;
             const auto& cell_map = cell_level->ds1;
-            // A floor drawn whose DT1 material flags have 2 may splash in
-            // the rain or bubble in the mud (FUN_004de410), from the y the
-            // tile is drawn at (a 128-high water tile: 48 above its cell's).
-            auto splash = [&](const d2d::dt1::Tile& tile, bool drawn) {
-                if (rain && drawn && (tile.material_flags & 2)) {
-                    const auto [splash_x, splash_y] = iso(cell_x, cell_y);
-                    rain->floor(rain->rng, splash_x, splash_y - (std::abs(tile.height) - kIsoH));
-                }
-            };
+            auto splash = [&](const d2d::dt1::Tile& tile, bool drawn) { splash_at(cell_x, cell_y, tile, drawn); };
             if (!cell_level->picks.empty()) {                   // the floors game.exe picked
                 const auto& cell_picks = cell_level->shown()[off];
                 for (std::size_t index = 0; index < cell_picks.size(); ++index) {
                     const auto& pick = cell_picks[index];
+                    // A pick a near room listed was drawn above; another room's on the same cell still draws here.
+                    if (std::ranges::binary_search(room_drawn, std::tuple{ cell_level, std::uint32_t(off), std::uint16_t(index) })) continue;
                     if (pick.layer == 1 && !pick.hidden)
                         if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms)) splash(*tile, blit_cell(cell_x, cell_y, *tile, 1, &pick));
                 }
@@ -516,17 +599,21 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 if (unit.missile->clt_do == 5 && unit.missile_dies > unit.mode_ms) {
                     // Client do 5 (FUN_004d3540 / FUN_004d30c0): rise once, burn in SubStart..SubStop, sink at the end.
                     // The jump's draw on the client unit's seed (+0x20: FUN_00465fd0, client_unit_seed at its spot's room),
-                    // taken once as it's first drawn and kept for its life (a ground fire stands: its row, birth and
-                    // subtile name it); each frame draws from that one seed, not a fresh one off the room's stream.
-                    // ponytail: the draws other client missiles in the room took before it aren't counted.
+                    // the one it took as it was made, after every client missile made before it in that room
+                    // (missiles_update; View::Shot::client_seed); each frame draws from that one seed, not a fresh
+                    // one off the room's stream. A shot with none (the client's own effects) takes one as it's first
+                    // drawn and keeps it for its life (a ground fire stands: its row, birth and subtile name it).
                     using FireKey = std::tuple<const void*, std::uint32_t, int, int>;
                     static std::map<FireKey, std::pair<d2d::rules::Rng, std::uint32_t>> fire_seeds;   // the seed, and when it ends
                     std::erase_if(fire_seeds, [&](const auto& kept) { return kept.second.second < elapsed_ms; });
-                    const FireKey key{ unit.missile, unit.mode_ms, int(std::floor(unit.x * 5)), int(std::floor(unit.y * 5)) };
-                    auto kept = fire_seeds.find(key);
-                    if (kept == fire_seeds.end())
-                        kept = fire_seeds.emplace(key, std::pair{ d2d::game::client_unit_seed(level, d2d::game::room_of(level, unit.x, unit.y)), unit.missile_dies }).first;
-                    d2d::rules::Rng seed = kept->second.first;
+                    const auto own_seed = [&] {
+                        const FireKey key{ unit.missile, unit.mode_ms, int(std::floor(unit.x * 5)), int(std::floor(unit.y * 5)) };
+                        auto kept = fire_seeds.find(key);
+                        if (kept == fire_seeds.end())
+                            kept = fire_seeds.emplace(key, std::pair{ d2d::game::client_unit_seed(level, d2d::game::room_of(level, unit.x, unit.y)), unit.missile_dies }).first;
+                        return kept->second.first;
+                    };
+                    d2d::rules::Rng seed = unit.missile_seed ? *unit.missile_seed : own_seed();
                     const int ticks = int((elapsed_ms - unit.mode_ms) / 40u), life = int((unit.missile_dies - unit.mode_ms) / 40u);
                     frame = std::uint32_t(d2d::rules::ground_fire_frame(std::min(ticks, life), life, unit.missile->anim_len, unit.missile->sub_start,
                                                                         unit.missile->sub_stop, unit.missile->sub_loop != 0 && unit.missile->loop_anim != 0, int(per_256), seed)) % frames;
@@ -573,7 +660,8 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                     *hovered = { &unit, bounds };
                 // An object's name doesn't follow its frames (a waypoint's
                 // flames): FUN_00454f30 puts its box's bottom at the feet
-                // + 8 + NameOffset + 2; the label draw takes 2 off box[1].
+                // + 8 + NameOffset (objects.txt +0x168, FUN_00622270) + 2; the label
+                // draw takes 2 off box[1].
                 if (hovered->first == &unit && unit.name_offset) hovered->second[1] = anchor_y + 8 + *unit.name_offset + 2 + 2;
             }
         }
@@ -588,9 +676,9 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
             const auto [cell_level, off] = cell_at(cell_x, cell_y);
             if (!cell_level) continue;
             const auto& cell_map = cell_level->ds1;
-            auto draw_wall = [&](int type, const d2d::dt1::Tile& tile, int wall_index, const void* source, bool no_fade) {
+            auto draw_wall = [&](int type, const d2d::dt1::Tile& tile, int wall_index, const void* source, bool no_fade, int room = -1) {
                 if (type != 15) {
-                    const WallFade wall_fade = no_fade ? WallFade{} : wall_alpha(cell_level, int(off), type, wall_index, cell_x, cell_y);
+                    const WallFade wall_fade = no_fade ? WallFade{} : wall_alpha(cell_level, int(off), type, wall_index, cell_x, cell_y, room);
                     blit_cell(cell_x, cell_y, tile, 0, source, wall_fade.alpha, wall_in_front(wall_fade.target));
                     return;
                 }
@@ -601,8 +689,9 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 const auto& cell_picks = cell_level->shown()[off];
                 for (std::size_t index = 0; index < cell_picks.size(); ++index) {
                     const auto& pick = cell_picks[index];
-                    if (pick.layer == 0 && pick.orient != 13 && pick.orient < 16 && !pick.hidden)
-                        if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms)) draw_wall(pick.orient, *tile, wall_index++, &pick, pick.no_fade);
+                    if (pick.layer == 0 && pick.orient != 13 && pick.orient < 16 && !pick.hidden && !popped(*cell_level, off, index, pick))
+                        if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms))
+                            draw_wall(pick.orient, *tile, wall_index++, &pick, pick.no_fade, wall_room(*cell_level, std::size_t(off), index));
                 }
                 draw_units_through({ dy, dx });
                 continue;

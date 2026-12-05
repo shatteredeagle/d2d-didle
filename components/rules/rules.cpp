@@ -411,7 +411,8 @@ int charges_repair_cost(const Tables& tables, const d2d::d2s::Item& item) {
 
 // game.exe lists a stat's entries with FUN_006261d0, which reads only a
 // list with the expanded flag 0x80000000 (tools/emu/stats_unit_list.py);
-// d2d keeps every prop, so it has no such gate.
+// d2d keeps every prop, so it has no such gate. The walk itself is
+// FUN_00626110's: every entry whose stat id (key >> 16) is the one asked.
 bool recharge(d2d::d2s::Item& item) {
     bool any = false;
     for (auto& prop : item.props)
@@ -611,13 +612,18 @@ std::optional<int> store_repair_all(const Tables& tables, const Store& store, st
     return mended;
 }
 
-// A scroll's tome (Books.txt pairs tsc / tbk, isc / ibk) for `scroll`:
-// true when `book` is one with room (FUN_0055ef20: quantity, stat 70,
+// A scroll's tome (Books.txt pairs tsc / tbk, isc / ibk) for `scroll`. The
+// client's click asks only this (FUN_0048ffe0: ItemTypes 0x16 / 0x12 and one
+// book kind, FUN_00627f80, at 0x4904da..0x490516), not the room.
+bool tome_of(const d2d::d2s::Item& scroll, const d2d::d2s::Item& book) {
+    return (scroll.code == "tsc" && book.code == "tbk") || (scroll.code == "isc" && book.code == "ibk");
+}
+
+// tome_of, and `book` stored with room (FUN_0055ef20: quantity, stat 70,
 // under its max).
 bool tome_takes(const Tables& tables, const d2d::d2s::Item& scroll, const d2d::d2s::Item& book) {
-    const std::string tome = scroll.code == "tsc" ? "tbk" : scroll.code == "isc" ? "ibk" : "";
     const auto base = tables.item_base.find(book.code);
-    return !tome.empty() && book.code == tome && book.location == d2d::d2s::item_location::kStored && base != tables.item_base.end() && book.quantity < base->second.max_stack;
+    return tome_of(scroll, book) && book.location == d2d::d2s::item_location::kStored && base != tables.item_base.end() && book.quantity < base->second.max_stack;
 }
 
 // The vendor's perm items (FUN_00576ed0): its PermStoreItems, and in an
@@ -627,8 +633,10 @@ bool store_perm(const Store& store, const std::string& code) {
     return std::ranges::find(store.perm, code) != store.perm.end() || (store.header.expansion() && std::ranges::find(kStrongPotions, code) != kStrongPotions.end());
 }
 
+// What goes in the inventory takes the buyer's grid (FUN_00577830 -> FUN_00560200 -> FUN_0063b950: the
+// class's Inventory.txt row, FUN_00621050's page 0), not a fixed 10 x 4.
 Trade store_buy(const Tables& tables, Store& store, int index, std::vector<d2d::d2s::Item>& items, d2d::d2s::Stats& stats, int boxes,
-                bool fill, const Wearer* wearer, int required_level) {
+                bool fill, const Wearer* wearer, int required_level, int cols, int rows) {
     using d2d::d2s::Item;
     auto& tab = store.tabs[std::size_t(store.tab)];
     const Item item = tab[std::size_t(index)];   // a copy: the loop below erases tab[index], then reads it again
@@ -709,7 +717,7 @@ Trade store_buy(const Tables& tables, Store& store, int index, std::vector<d2d::
             std::vector<const Item*> inv;
             for (const auto& carried : items) if (in_inventory(carried)) inv.push_back(&carried);
             const auto [width, height] = item_size(tables, item.code);
-            const auto [column, row] = free_spot(tables, inv, 10, 4, width, height, true);
+            const auto [column, row] = free_spot(tables, inv, cols, rows, width, height, true);
             if (column < 0) return Trade::no_room;
             copy.column = column; copy.row = row; copy.location = d2d::d2s::item_location::kStored; copy.panel = d2d::d2s::item_panel::kInventory;
         }
@@ -836,6 +844,43 @@ bool blocks_other_hand(const Tables& tables, const d2d::d2s::Item& item, const W
     return info && info->two_handed && !(wearer.cls == d2d::d2s::kBarbarian && info->one_or_two);
 }
 
+// FUN_0063d340 on the unit's two hand slots (+0x14 and +0x10 of its body page, FUN_0063add0): both full, 1 when
+// FUN_0062a1e0 holds for either (a player Barbarian, class 4, and the item's Items +0x13d, 1or2handed), else 2
+// when FUN_006289c0 does for either (Items +0x11c, 2handed), else -1; one, 2 when it's 2handed or FUN_0062a1e0
+// holds; none, -1. FUN_0057b420 and Vengeance's FUN_005cfd20 take stats 23 / 24 at 2, 21 / 22 otherwise.
+// tools/emu/weapon_wield.py runs it against game.exe (tests/game/test_weapon_wield.cpp).
+int hands_wield(const Tables& tables, const d2d::d2s::Item* first, const d2d::d2s::Item* second, bool barbarian) {
+    const auto two_handed = [&](const d2d::d2s::Item* item) { const auto* info = item ? info_of(tables, *item) : nullptr; return info && info->two_handed; };
+    const auto one_handed_barbarian = [&](const d2d::d2s::Item* item) { const auto* info = item ? info_of(tables, *item) : nullptr; return barbarian && info && info->one_or_two; };
+    if (first && second) {
+        if (one_handed_barbarian(first) || one_handed_barbarian(second)) return 1;
+        return two_handed(first) || two_handed(second) ? 2 : -1;
+    }
+    const auto* held = first ? first : second;
+    return held && (two_handed(held) || one_handed_barbarian(held)) ? 2 : -1;
+}
+
+// FUN_00487230 (the inventory panel's body-slot hover, its box index from
+// FUN_004873a0's walk of the box table at 0x7bcc58): on box 4 or 5 with
+// FUN_0063d340 == 2 and an item in either hand, `first` is the right
+// hand's (FUN_0063bde0 slot 4), else the left's. A full box picks `first`
+// unless `first` or its own item is of type xbow (FUN_00629bb0 0x23) or bow
+// (0x1b); an empty one picks `first` only in panel mode 4 (0x7bcbf0: a
+// store's repair button on), else nothing (0x7bcbf4 = 0).
+// tools/emu/arm_box.py runs it.
+const d2d::d2s::Item* arm_box_item(const Tables& tables, int slot, const d2d::d2s::Item* in_slot, const d2d::d2s::Item* right,
+                                   const d2d::d2s::Item* left, bool barbarian, bool repairing) {
+    namespace body = d2d::d2s::body_location;
+    if ((slot != body::kRightArm && slot != body::kLeftArm) || (!right && !left) || hands_wield(tables, right, left, barbarian) != 2) return in_slot;
+    const auto* first = right ? right : left;
+    const auto shooter = [&](const d2d::d2s::Item* item) {
+        const auto* info = item ? info_of(tables, *item) : nullptr;
+        return info && (type_is(tables, info->type, "xbow") || type_is(tables, info->type, "bow"));
+    };
+    if (in_slot) return shooter(first) || shooter(in_slot) ? in_slot : first;
+    return repairing ? first : nullptr;
+}
+
 // Can a and b be held in the two hands together (FUN_0063dbc0)? A bow or
 // crossbow with what its type Shoots (bowq / xboq); any other pair with a
 // quiver or a two-hander, never; two weapons only for a Barbarian (or an
@@ -904,16 +949,159 @@ bool put_in_grid(const Tables& tables, std::vector<d2d::d2s::Item>& items, std::
     return true;
 }
 
+// The held item into a stored cube (C->S 0x2a, FUN_0054b790 -> FUN_005628c0):
+// the cube is the player's, stored (mode 0) and a `box `; the item goes to
+// page 3 by FUN_00560200 with automatic coordinates (FUN_0063b950: free_spot,
+// a player's best fit), and with no spot there it stays in the hand. Neither
+// FUN_005628c0 nor the client's click (0x4905a4) asks whether the held item is
+// a cube itself.
+// While the player interacts with another player (FUN_005678a0: interaction
+// type 0, a trade's start, collision.md) a cube not on page 0 (FUN_00628250:
+// the inventory; the stash's or the cube's own page) is refused: the item
+// stays in the hand and the host resends the player (FUN_00553380).
+bool put_in_cube(const Tables& tables, std::vector<d2d::d2s::Item>& items, std::optional<d2d::d2s::Item>& held,
+                 int cube, int cols, int rows, bool with_player) {
+    if (!held) return false;
+    const auto box = std::ranges::find(items, cube, &d2d::d2s::Item::id);
+    if (box == items.end() || box->location != d2d::d2s::item_location::kStored || box->code != "box") return false;
+    if (with_player && box->panel != d2d::d2s::item_panel::kInventory) return false;
+    std::vector<const d2d::d2s::Item*> placed;
+    for (const auto& item : items)
+        if (item.location == d2d::d2s::item_location::kStored && item.panel == d2d::d2s::item_panel::kCube) placed.push_back(&item);
+    const auto [width, height] = item_size(tables, held->code);
+    const auto [column, row] = free_spot(tables, placed, cols, rows, width, height, true);
+    if (column < 0) return false;
+    auto put = std::move(*held);
+    held.reset();
+    put.location = d2d::d2s::item_location::kStored; put.panel = d2d::d2s::item_panel::kCube; put.column = column; put.row = row; put.slot = 0;
+    items.push_back(std::move(put));
+    return true;
+}
+
+// The host put a pick-up on our cursor (S->C 0x9c action 1, FUN_004c2650): it
+// sets the cursor without asking what it held (FUN_0063c180, 0x4c26cc). An item
+// a joined d2d moved into the hand meanwhile was a move the host refused (its
+// cursor held the pick-up: 0x19's FUN_00560420), so it goes back where the host
+// has it.
+void put_back_held(std::vector<d2d::d2s::Item>& items, std::optional<d2d::d2s::Item>& held, const d2d::d2s::Item* host_copy) {
+    if (!held) return;
+    auto back = std::move(*held);
+    held.reset();
+    if (host_copy) {
+        back.location = host_copy->location;
+        back.panel = host_copy->panel;
+        back.column = host_copy->column;
+        back.row = host_copy->row;
+        back.slot = host_copy->slot;
+    }
+    items.push_back(std::move(back));
+}
+
+// The client's grid click with an item held (FUN_0048ffe0, from 0x490358),
+// over the clicked grid's cells (cols x rows; tools/emu/held_drop.py runs it).
+// FUN_0063b9d0 first: with (col, row) not negative, it reads the footprint row
+// by row; a cell past the grid's right edge ends that row, one past its bottom
+// ends the read; an item counts when it isn't the one counted last, and one
+// that is ends that row's read (an item two rows tall hides what lies right
+// of it on its second row). It fits when the read found no item and stayed in
+// the grid.
+// - Two or more counted: FUN_0063bb20 with flag 1 (the footprint wholly in
+//   the grid, every cell row by row, the first `box ` ends it) gives the
+//   cube's branch (0x4903c2).
+// - One: a stack it joins (FUN_0062c850, C->S 0x21, 0x490439); else an item
+//   with a socket free, FUN_004843e0 (0x28, 0x4904a7); else a scroll onto its
+//   tome (tome_of, 0x29, 0x49054d: not its room, so a full tome is asked and
+//   the host refuses); else a cube (0x490598); else the swap, when
+//   FUN_0063bb20 with flag 0 passes (wholly in the grid, one item: 0x1f,
+//   0x490693), else nothing.
+// - The cube's branch: with room for the item in the cube's grid
+//   (FUN_0063b850 on page 3) C->S 0x2a (0x4905f2), else FUN_004cb9c0's 0x13
+//   and nothing sent.
+// - Otherwise (none, or two or more without a cube: 0x4903e8): a cube held
+//   over the cube's own grid sends nothing (0x4906cb); else C->S 0x18 when it
+//   fits (FUN_0063b9d0 again, 0x490716), else nothing.
+HeldDrop held_on_grid(const Tables& tables, const std::vector<d2d::d2s::Item>& items, const d2d::d2s::Item& held,
+                      int panel, int cols, int rows, int col, int row, int cube_cols, int cube_rows) {
+    const auto [width, height] = item_size(tables, held.code);
+    std::vector<const d2d::d2s::Item*> cells(std::size_t(std::max(cols, 0) * std::max(rows, 0)), nullptr);
+    for (const auto& item : items) {
+        if (item.location != d2d::d2s::item_location::kStored || item.panel != panel) continue;
+        const auto [item_width, item_height] = item_size(tables, item.code);
+        for (int cell_row = std::max(item.row, 0); cell_row < std::min(item.row + item_height, rows); ++cell_row)
+            for (int cell_col = std::max(item.column, 0); cell_col < std::min(item.column + item_width, cols); ++cell_col)
+                cells[std::size_t(cell_row * cols + cell_col)] = &item;
+    }
+    const auto cell_at = [&](int cell_col, int cell_row) { return cells[std::size_t(cell_row * cols + cell_col)]; };
+    // FUN_0063b9d0: the count, the item counted last, and whether it fits.
+    int count = 0;
+    const d2d::d2s::Item* covered = nullptr;
+    bool fits = false;
+    if (col >= 0 && row >= 0) {
+        fits = true;
+        for (int cell_row = row; cell_row < row + height; ++cell_row) {
+            if (cell_row >= rows) { fits = false; break; }
+            for (int cell_col = col; cell_col < col + width; ++cell_col) {
+                if (cell_col >= cols) { fits = false; break; }
+                const auto* there = cell_at(cell_col, cell_row);
+                if (!there) continue;
+                fits = false;
+                if (there == covered) break;
+                covered = there;
+                ++count;
+            }
+        }
+    }
+    // FUN_0063bb20: the item it hands back (null: none), wholly in the grid.
+    const auto scan = [&](bool stop_at_cube) -> const d2d::d2s::Item* {
+        if (col < 0 || row < 0 || row + height > rows || col + width > cols) return nullptr;
+        const d2d::d2s::Item* last = nullptr;
+        const d2d::d2s::Item* seen = nullptr;
+        int distinct = 0;
+        for (int cell_row = row; cell_row < row + height; ++cell_row)
+            for (int cell_col = col; cell_col < col + width; ++cell_col) {
+                const auto* there = cell_at(cell_col, cell_row);
+                if (!there) continue;
+                last = there;
+                if (stop_at_cube && there->code == "box") return there;
+                if (there != seen) { ++distinct; seen = there; }
+            }
+        return distinct > 1 ? nullptr : last;
+    };
+    const auto into_cube = [&](const d2d::d2s::Item& cube) -> HeldDrop {
+        std::vector<const d2d::d2s::Item*> placed;
+        for (const auto& item : items)
+            if (item.location == d2d::d2s::item_location::kStored && item.panel == d2d::d2s::item_panel::kCube) placed.push_back(&item);
+        const bool room = free_spot(tables, placed, cube_cols, cube_rows, width, height, true).first >= 0;
+        return { room ? HeldDrop::kCube : HeldDrop::kCubeFull, cube.id };
+    };
+    if (count >= 2)
+        if (const auto* found = scan(true); found && found->code == "box") return into_cube(*found);
+    if (count == 1) {
+        if (stack_takes(tables, held, *covered)) return { HeldDrop::kStack, covered->id };
+        if (takes_socket(tables, held, *covered)) return { HeldDrop::kSocket, covered->id };
+        if (tome_of(held, *covered)) return { HeldDrop::kTome, covered->id };
+        if (covered->code == "box") return into_cube(*covered);
+        const auto* swapped = scan(false);
+        return swapped ? HeldDrop{ HeldDrop::kPlace, swapped->id } : HeldDrop{ HeldDrop::kNone };
+    }
+    if (panel == d2d::d2s::item_panel::kCube && held.code == "box") return { HeldDrop::kNone };
+    return fits ? HeldDrop{ HeldDrop::kPlace } : HeldDrop{ HeldDrop::kNone };
+}
+
+// FUN_0062c850: the held item's base Stackable (FUN_006289f0), then stacks_with.
+// The stack onto a stored or worn item (C->S 0x21, FUN_0054b300 -> FUN_0055e7c0)
+// asks it of the two, the target off page 2 (a trade's: d2d has none).
+bool stack_takes(const Tables& tables, const d2d::d2s::Item& held, const d2d::d2s::Item& target) {
+    const auto base = tables.item_base.find(held.code);
+    return base != tables.item_base.end() && base->second.stackable && stacks_with(target, held);
+}
+
 // A hand's stack `held` joins (FUN_0063dd90's first test, code 6, C->S
 // 0x21 -> FUN_0055e7c0): its index in `items`, -1 none.
-
-// FUN_0062c850 (a Stackable base, FUN_006289f0, and stacks_with).
 int hand_stack(const Tables& tables, const std::vector<d2d::d2s::Item>& items, const d2d::d2s::Item& held, int slot) {
     if (slot != d2d::d2s::body_location::kRightArm && slot != d2d::d2s::body_location::kLeftArm) return -1;
-    const auto base = tables.item_base.find(held.code);
-    if (base == tables.item_base.end() || !base->second.stackable) return -1;
     for (std::size_t i = 0; i < items.size(); ++i)
-        if (items[i].location == d2d::d2s::item_location::kEquipped && items[i].slot == slot && stacks_with(items[i], held)) return int(i);
+        if (items[i].location == d2d::d2s::item_location::kEquipped && items[i].slot == slot && stack_takes(tables, held, items[i])) return int(i);
     return -1;
 }
 
@@ -1293,11 +1481,19 @@ void respec(d2d::d2s::Stats& stats, const std::array<int, 4>& base, const ClassG
 // character level, and every prerequisite learned? (FUN_004ac200 greys
 // out the icons that can't.)
 // The base levels (points spent), no item +skills: its max test reads
-// FUN_006442a0(.., 0) (+0x28 alone), a prerequisite +0x28 >= 1 (FUN_006447d0).
+// FUN_006442a0(.., 0) (+0x28 alone), a prerequisite +0x28 >= 1 (FUN_006447d0,
+// FUN_006447b0). The server's check (FUN_00549490: FUN_006447d0 and
+// FUN_00644920) wants the character level (stat 0xc) at least FUN_00644750's
+// reqlevel (+0x174) plus the points already in the skill, so one point a level
+// past reqlevel.
+// ponytail: FUN_00644920's reqstr / reqdex / reqint / reqvit (+0x176..+0x17c) and
+// its row +5 bit 2 test (which column, not traced) aren't read; no 1.14d
+// Skills.txt row has a stat requirement.
 bool can_learn(const Tables& tables, int cls, int skill_index, const std::array<std::uint8_t, 30>& levels, int clvl) {
     if (cls < 0 || cls > 6 || skill_index < 0 || std::size_t(skill_index) >= tables.class_skills[std::size_t(cls)].size()) return false;
     const auto& class_skill = tables.class_skills[std::size_t(cls)][std::size_t(skill_index)];
-    if (levels[std::size_t(skill_index)] >= class_skill.max_level || clvl < class_skill.req_level) return false;
+    const int points = levels[std::size_t(skill_index)];
+    if (points >= class_skill.max_level || clvl < class_skill.req_level + points) return false;
     for (const int required : class_skill.req) if (required >= 0 && levels[std::size_t(required)] == 0) return false;
     return true;
 }
@@ -1348,7 +1544,9 @@ void apply_mod(const Tables& tables, const Mod& mod, std::vector<d2d::d2s::ItemP
     if (found == tables.properties.end()) return;
     auto skill = [&](const std::string& name) {
         if (!name.empty() && name[0] >= '0' && name[0] <= '9') return std::atoi(name.c_str());
-        const auto skill_found = tables.skill_id.find(name);
+        auto skill_found = tables.skill_id.find(name);
+        if (skill_found == tables.skill_id.end())   // UniqueItems writes `feral rage` for Skills.txt's `Feral Rage`
+            skill_found = std::ranges::find_if(tables.skill_id, [&](const auto& row) { return lower_case(row.first) == lower_case(name); });
         return skill_found != tables.skill_id.end() ? skill_found->second : 0;
     };
     const int par = mod.param.empty() ? 0 : (mod.param[0] >= '0' && mod.param[0] <= '9') || mod.param[0] == '-'
@@ -1618,6 +1816,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     if (found != tables.item_base.end() && unit_seed) {
         const auto& base = found->second;
         auto& seed = *unit_seed;
+        // minstack: Items +0xe4 (FUN_006296f0 -> FUN_006296b0).
         auto stack = [&](int bound) { item.quantity = std::max(base.min_stack + seed(bound - base.min_stack), 1); };
         auto durability = [&] {
             item.durability = std::min(seed(base.durability >> 1) + (base.durability >> 1), 255);
@@ -1636,6 +1835,8 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     const ItemType* item_type = type_found != tables.types.end() ? &type_found->second : nullptr;
     const int kind = info ? info->kind : 0;                // 1 armor, 2 weapon
     const std::uint32_t start = rng.low;                   // data+0x10 (FUN_00627df0): the socket count
+    // The picture (FUN_00557a70's steps, inline in FUN_00557ab0): VarInvGfx, ItemTypes +0x23 (FUN_0062e8d0),
+    // drawn off the unit seed (FUN_00472280) into item data +0x49 (FUN_00628420).
     if (unit_seed && item_type && item_type->var_inv_gfx > 0) item.picture = (*unit_seed)(item_type->var_inv_gfx);
     auto stat_total = [&](int stat) {
         int total = 0;
@@ -1696,9 +1897,9 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         const int most = std::min(base->gem_sockets, by_ilvl);                             // FUN_0062bc20
         const int capped = std::min(most, std::array{ 3, 4, 6 }[std::size_t(std::clamp(difficulty, 0, 2))]);
         if (capped <= 0 || (classic && type_is(tables, type, "tors"))) return;
-        // FUN_00556b60 draws, then a record with no sockets (+0x80 bit 8) stops there: the draw is spent; one with
-        // sockets for sure (0x10) takes any draw as a hit.
-        if (const bool under = rng(100) < 33; (record_flags & kNoSockets) || (!under && !(record_flags & kForceSockets))) return;
+        // FUN_00556b60 draws, then a record with no sockets (+0x80 bit 8) stops there: the draw is spent;
+        // one with sockets for sure (bit 0x10) takes the draw as a hit.
+        if (const bool under = rng(100) < 33; (record_flags & kNoSockets) || (!under && !(record_flags & kSockets))) return;
         const int count = !classic ? int(start % std::uint32_t(capped)) + 1 : std::min(capped, type_is(tables, type, "helm") ? 2 : 3);
         item.socketed = true;                              // FUN_0062bcb0: at most the grid, 6
         item.sockets = std::min({ count, info->width * info->height, 6 });
@@ -1824,7 +2025,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     };
     if (quality <= 3) return plain(quality);
     auto special = [&](const std::vector<Special>& list) {
-        auto fits = [&](const Special& row) { return row.enabled && !row.ladder && row.code == code && row.level <= item.ilvl && (row.set != 29 || bovine); };
+        auto fits = [&](const Special& row) { return row.enabled && row.code == code && row.level <= item.ilvl && (row.set != 29 || bovine); };
         int total = 0, pick = -1;
         for (const auto& row : list) if (fits(row)) total += std::max(1, row.rarity);
         if (total == 0) return -1;
@@ -1840,8 +2041,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     };
     // A classic item's (version 0) unique (FUN_005566b0's branch): its
     // durability x5 first, then the first row of version < 100, enabled,
-    // of its code, not ladder (outside a ladder game) and not found yet
-    // (but for a quest item), no draw and no level test; none marks it
+    // of its code, not found yet (a ladder row too, see Special) (but for a quest item), no draw and no level test; none marks it
     // found. Its set (d2d_set_pick_old, 0x5c2740): durability x2, then
     // rand(n) over the n leading Sets rows of version < 100, and from that
     // set on, round all n, each set's first member of the item's code: the
@@ -1857,7 +2057,7 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
             for (std::size_t row = 0; row < tables.uniques.size(); ++row) {
                 const auto& unique = tables.uniques[row];
                 const bool found_already = found_uniques && row < found_uniques->size() && (*found_uniques)[row];
-                if (unique.enabled && unique.version < 100 && !unique.ladder && unique.code == code && (!found_already || (base && base->quest))) return int(row);
+                if (unique.enabled && unique.version < 100 && unique.code == code && (!found_already || (base && base->quest))) return int(row);
             }
             return -1;
         }
@@ -1949,9 +2149,12 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         const auto property = tables.properties.find(lower_case(affix.mods.front().code));
         return property != tables.properties.end() && !property->second.empty() && property->second.front().stat == 0xc2;
     };
-    auto choose = [&](const std::vector<Affix>& list, bool forced, int wanted = 0) {
+    // A forced row (`wanted`, counted from 1) skips the level window and is
+    // taken at once, with no draw, when it passes the rest; one that fails is
+    // passed over and the pick goes on as usual (FUN_005c1560).
+    auto choose = [&](const std::vector<Affix>& list, bool must, int wanted = 0) {
         const auto coin = rng.next();
-        if (!(coin & 1) && !forced) return 0;
+        if (!(coin & 1) && !must) return 0;
         std::vector<std::pair<int, int>> fits;
         int total = 0;
         for (std::size_t row = 0; row < list.size(); ++row) {
@@ -1985,9 +2188,9 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
     // item: none on a stackable or throwable one), at most 0x1ff of them;
     // rand(count) over them, no weights, no max level, rare column, class
     // or group test.
-    auto choose_classic = [&](const std::vector<Affix>& list, bool forced) {
+    auto choose_classic = [&](const std::vector<Affix>& list, bool must) {
         const auto coin = rng.next();
-        if (!(coin & 1) && !forced) return 0;
+        if (!(coin & 1) && !must) return 0;
         const int most = std::min(item.ilvl + 2, 99);
         const bool takes_none = (base && base->stackable) || (item_type && item_type->throwable);
         std::vector<int> fits;
@@ -2001,26 +2204,25 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         }
         return fits.empty() ? 0 : fits[std::size_t(rng(int(fits.size())))];
     };
-    auto pick = [&](const std::vector<Affix>& list, bool forced) { return classic ? choose_classic(list, forced) : choose(list, forced); };
     auto apply_affix = [&](const std::vector<Affix>& list, int row) {   // FUN_0065fec0 with the item, as a unique's
         const ModItem target{ &item, base, kind, item_type && item_type->throwable, false };
         for (const auto& mod : list[std::size_t(row)].mods) apply_mod(tables, mod, item.props, rng, &target);
     };
-    // Crafted (FUN_00557450 case 8 -> FUN_005c21d0, an expansion item; V
-    // read): the two rare names (none: no crafted, made normal off the
-    // saved own seed, FUN_005572a0); the count rand(5) on one step, raised
-    // to 1 / 2 / 3 / 4 above ilvl 30 / 50 / 70; per pick a coin (one step,
-    // drawn every time): a suffix when the prefixes are full (3), a prefix
-    // when the suffixes are, else odd a suffix; FUN_005c1560 forced on
-    // (mods held back) with the slot's forced row. A pick that repeats a
-    // row or a group of its side's filled slots is redrawn, up to 251
-    // times, then the slot is left empty and the count spent; a pick that
-    // finds nothing (0) takes its slot too. The item's groups for the pick
-    // (FUN_005c1500) are each side's slots up to the first empty one. Then
-    // the mods slot by slot (prefix 1, suffix 1, ...), the staff mods and
-    // the tail.
-    // ponytail: a 0 pick next to a filled slot dereferences no row in
-    // game.exe (never seen); here it just takes the slot.
+    // Crafted (FUN_00557450 case 8 -> FUN_005c21d0, an expansion item): the
+    // two rare names (none: no crafted, made normal off the saved own seed,
+    // FUN_005572a0); the count rand(5) on one step, raised to 1 / 2 / 3 / 4
+    // above ilvl 30 / 50 / 70; per pick a coin (one step, drawn every time):
+    // a suffix when the prefixes are full (3), a prefix when the suffixes
+    // are, else odd a suffix; FUN_005c1560 forced on (mods held back). A
+    // pick that repeats a row or a group of its side's filled slots is
+    // redrawn, up to 251 times, then the slot is left empty and the count
+    // spent; a pick that finds nothing (0) takes its slot too. The item's
+    // groups for the pick (FUN_005c1500) are each side's slots up to the
+    // first empty one. Then the mods slot by slot (prefix 1, suffix 1, ...),
+    // the staff mods and the tail.
+    // A 0 pick next to a filled slot of its side reads a null record in
+    // game.exe (FUN_00633ee0(0) + 0x5c: bugs.md #143); here it takes the
+    // slot as with the side empty (deviations.md #22).
     if (quality == 8 && classic) quality = 6;              // no classic crafted (cubemain's crafted rows are version 100)
     if (quality == 8 && base) {
         item.quality = 8;
@@ -2167,15 +2369,13 @@ d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl
         // suffix (one at least: the suffix is forced when no prefix came),
         // each FUN_005c1560 (choose) with its mods at once. Then the staff
         // mods (FUN_005c1260) and the tail.
-        // A forced prefix or suffix (the cube's pre= / suf=) makes its pick
-        // a must; below 0 skips that side (FUN_005565e0: no prefix forces
-        // the suffix). A classic item takes no forced row.
+        // A forced prefix or suffix (the cube's pre= / suf=) makes its pick a
+        // must (FUN_005565e0). A classic item takes no forced row.
         item.quality = 4;
         const int forced_prefix = forced && !classic ? forced->prefixes[0] : 0, forced_suffix = forced && !classic ? forced->suffixes[0] : 0;
         auto magic_pick = [&](const std::vector<Affix>& list, bool must, int wanted) { return classic ? choose_classic(list, must) : choose(list, must, wanted); };
-        if (forced_prefix >= 0 && (item.prefix = magic_pick(tables.prefixes, forced_prefix > 0, forced_prefix))) apply_affix(tables.prefixes, item.prefix);
-        if ((!item.prefix || forced_suffix >= 0) && (item.suffix = magic_pick(tables.suffixes, !item.prefix || forced_suffix > 0, forced_suffix)))
-            apply_affix(tables.suffixes, item.suffix);
+        if ((item.prefix = magic_pick(tables.prefixes, forced_prefix > 0, forced_prefix))) apply_affix(tables.prefixes, item.prefix);
+        if ((item.suffix = magic_pick(tables.suffixes, item.prefix == 0 || forced_suffix > 0, forced_suffix))) apply_affix(tables.suffixes, item.suffix);
         // Neither (FUN_00557320): the affixes cleared, the own seed back to
         // its start, remade superior (and normal when that doesn't take).
         if (!item.prefix && !item.suffix) { rng = Rng(start); return plain(3); }
@@ -2451,7 +2651,7 @@ Store open_gamble(const Tables& tables, std::string npc_id, int clvl, int diffic
 // (FUN_00629370 on its code; carried gold, then the stash) and takes it
 // into the inventory, identified (C->S 37 -> FUN_00578640). False if it
 // can't be paid for or doesn't fit.
-Trade store_gamble(const Tables& tables, Store& store, int index, std::vector<d2d::d2s::Item>& items, d2d::d2s::Stats& stats) {
+Trade store_gamble(const Tables& tables, Store& store, int index, std::vector<d2d::d2s::Item>& items, d2d::d2s::Stats& stats, int cols, int rows) {
     auto& tab = store.tabs[std::size_t(store.tab)];
     auto item = tab[std::size_t(index)];
     const int price = gamble_price(tables, item.code, int(stats.get(d2d::d2s::kLevel)), store.reduced);
@@ -2459,7 +2659,7 @@ Trade store_gamble(const Tables& tables, Store& store, int index, std::vector<d2
     std::vector<const d2d::d2s::Item*> inv;
     for (const auto& x : items) if (x.location == d2d::d2s::item_location::kStored && x.panel == d2d::d2s::item_panel::kInventory) inv.push_back(&x);
     const auto [width, height] = item_size(tables, item.code);
-    const auto [column, row] = free_spot(tables, inv, 10, 4, width, height, true);
+    const auto [column, row] = free_spot(tables, inv, cols, rows, width, height, true);   // the buy's grid (store_buy)
     if (column < 0) return Trade::no_room;
     item.identified = true;
     item.location = d2d::d2s::item_location::kStored; item.panel = d2d::d2s::item_panel::kInventory; item.column = column; item.row = row;
@@ -2490,10 +2690,12 @@ std::vector<HireEntry> hire_entries(int names, Rng& game) {
 }
 
 // The seller's names (FUN_00575ff0: its first row's NameFirst..NameLast)
-// for act (0-based), difficulty and version.
-int hire_names(const Tables& tables, bool expansion, int act, int diff) {
+// for act (0-based) and version. FUN_00575ff0 asks FUN_006564d0 for the
+// row with difficulty 0 (0x575ff6 push 0): the Normal row's names in a
+// Nightmare or Hell game too; only the entries' types read the game's.
+int hire_names(const Tables& tables, bool expansion, int act) {
     for (const auto& hireling : tables.hirelings)
-        if (hireling.act == act + 1 && hireling.difficulty == diff + 1 && hireling.version == (expansion ? 100 : 0)) return hireling.names;
+        if (hireling.act == act + 1 && hireling.difficulty == 1 && hireling.version == (expansion ? 100 : 0)) return hireling.names;
     return 0;
 }
 
@@ -2794,16 +2996,27 @@ bool auto_belt(const Tables& tables, std::vector<d2d::d2s::Item>& items, int id,
 }
 
 bool stacks_with(const d2d::d2s::Item& one, const d2d::d2s::Item& other) {
+    using namespace d2d::d2s;
     const auto plain = [](int quality) { return quality != 0 && (quality < 4 || quality > 9); };
-    return one.code == other.code && one.quality == other.quality && one.qsub == other.qsub && one.ethereal == other.ethereal &&
-           plain(one.quality) && one.sockets == 0 && other.sockets == 0;
+    if (one.code != other.code || one.quality != other.quality || one.qsub != other.qsub || one.ethereal != other.ethereal
+        || !plain(one.quality) || one.sockets != 0 || other.sockets != 0)
+        return false;
+    const auto stat_sum = [](const Item& item, int stat) {
+        int sum = 0;
+        for (const auto& prop : item.props)
+            if (prop.stat == stat) sum += prop.value;
+        return sum;
+    };
+    // FUN_0062c850 (0x62c916..0x62c9c5): compare damage stats 0x15..0x18 and 0x9f..0xa0.
+    for (const int stat : { kMinDamage, kMaxDamage, kSecondaryMinDamage, kSecondaryMaxDamage, kThrowMinDamage, kThrowMaxDamage })
+        if (stat_sum(one, stat) != stat_sum(other, stat)) return false;
+    return true;
 }
 
 Pickup pick_up(const Tables& tables, std::vector<d2d::d2s::Item>& items, d2d::d2s::Item& item, int cols, int rows, int boxes,
                const Wearer* wearer, int required_level) {
     using d2d::d2s::Item;
     const auto in_inventory = [](const Item& carried) { return carried.location == d2d::d2s::item_location::kStored && carried.panel == d2d::d2s::item_panel::kInventory; };
-    const auto max_stack = [&](const std::string& code) { const auto found = tables.item_base.find(code); return found != tables.item_base.end() ? found->second.max_stack : 0; };
     const auto* info = info_of(tables, item);
     const std::string type = info ? info->type : std::string{};
     const auto type_row = tables.types.find(type);
@@ -2811,21 +3024,37 @@ Pickup pick_up(const Tables& tables, std::vector<d2d::d2s::Item>& items, d2d::d2
     const bool scroll = type_is(tables, type, "scro");
     if (scroll || type_is(tables, type, "book")) {
         const std::string tome = !scroll ? item.code : item.code == "tsc" ? "tbk" : item.code == "isc" ? "ibk" : "";
-        const auto book = std::ranges::find_if(items, [&](const Item& carried) { return in_inventory(carried) && carried.code == tome && carried.quantity < max_stack(tome); });
+        const auto book = std::ranges::find_if(items, [&](const Item& carried) { return in_inventory(carried) && carried.code == tome && carried.quantity < stack_most(tables, carried); });
         if (book != items.end()) {
             if (scroll) { ++book->quantity; return Pickup::kGone; }
-            const int total = book->quantity + item.quantity, cap = max_stack(tome);
+            const int total = book->quantity + item.quantity, cap = stack_most(tables, *book);
             if (total <= cap) { book->quantity = total; return Pickup::kGone; }
             book->quantity = cap; item.quantity = total - cap;
             return Pickup::kStays;
         }
     } else if (base != tables.item_base.end() && base->second.stackable && type_row != tables.types.end() && type_row->second.autostack) {
-        for (auto& stack : items) {
-            if (!in_inventory(stack) || !stacks_with(stack, item) || stack.quantity >= max_stack(stack.code)) continue;
-            const int moved = std::min(max_stack(stack.code) - stack.quantity, item.quantity);
-            stack.quantity += moved; item.quantity -= moved;
-            if (item.quantity <= 0) return Pickup::kGone;
-        }
+        const auto absorb = [&](Item& stack) -> bool {
+            const int cap = stack_most(tables, stack);
+            if (!stacks_with(stack, item) || stack.quantity >= cap) return false;
+            const int total = stack.quantity + item.quantity;
+            if (total > cap) {
+                item.quantity = total - cap;
+                stack.quantity = cap;
+                return false;
+            }
+            // FUN_0055d0d0 (0x55d257..0x55d281): full absorb carries the lower durability (stat 0x48).
+            if (has_durability(tables, item) && item.durability < stack.durability) stack.durability = item.durability;
+            stack.quantity = total;
+            item.quantity = 0;
+            return true;
+        };
+        // FUN_0055d0d0 (0x55d10e..0x55d12e): quivers (FUN_0062e740) refill equipped body
+        // stacks first (FUN_0063c2f0, grid 0 = slots 1..12), then inventory (FUN_0063c200).
+        if (!type_row->second.quiver.empty())
+            for (auto& stack : items)
+                if (stack.location == d2d::d2s::item_location::kEquipped && absorb(stack)) return Pickup::kGone;
+        for (auto& stack : items)
+            if (in_inventory(stack) && absorb(stack)) return Pickup::kGone;
     }
     if (const int slot = wearer ? auto_equip_slot(tables, items, item, *wearer, required_level) : -1; slot > 0) {
         item.location = d2d::d2s::item_location::kEquipped; item.slot = slot; item.panel = 0; item.column = 0; item.row = 0;

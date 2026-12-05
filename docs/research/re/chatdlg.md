@@ -2,7 +2,10 @@
 
 Traced from game.exe 1.14d: each function's disassembly and decompile,
 callers from `game-calls.tsv` and a byte scan of game.exe for rel32 calls
-and raw pointers. Not run in `tools/emu`. The functions use the assert
+and raw pointers. `FUN_0043e310`, `FUN_0043e5f0`, `FUN_0043e610`,
+`FUN_0043e630` and `FUN_0043e660` are checked by `tools/emu/chatdlg_helpers.py
+--exe /path/to/Game.exe --mutation-check` (12 synthetic cases, 11 mutations,
+callees hooked; the rest is not run in `tools/emu`). The functions use the assert
 path `.\Src\ChatDlg.cpp` (`0x6d5460`). d2d has no Battle.net screens, so
 none of this has a counterpart in d2d. frontier-ring.md already has
 `chatdlg_close_all` (`FUN_0043f8c0`) and `chatdlg_reopen` (`FUN_0043fb50`).
@@ -338,3 +341,4 @@ Rows run in address order.
 | `FUN_00446820` | ECX user name: the text after its `*` (`FUN_00413490`, 0x2a) when that isn't empty, else the name | `FUN_004428d0` (`0x442905`), `FUN_00445c70` (`0x445c7d`) |
 | `FUN_00446890`, `FUN_004468f0` | (arg; `ret 4`): the chat edit box `DAT_0077bd94`'s text, when it isn't empty, narrowed (0x100) and sent: `FUN_004428d0(text, 0)` (SEND) or `(text, 1)` (WHISPER); else 1 | none: the handlers of buttons 0 (`0x70ce70`) and 1 (`0x70cea0`) |
 | `FUN_00446970` | (arg; `ret 4`): the chat edit box's text, narrowed (0x12c), not starting with `/`, at least 1000 ms after `DAT_00798f50` (which it then sets): `/me %s` (`0x6d57e8`) through `FUN_004428d0(text, 0)`. Returns 1 | none: the handler of button 5 (`0x70cf60`) |
+| `FUN_004fe770` | (a, b, character; `ret 0xc`): 1 for '0'..'9' (0x30..0x39), else 0. Registered through editbox_set_filter (+0x268) as the filter of the MAX_PLAYER box `DAT_00798c38` (buffer `0x70ebd4`) and of the level-difference box `DAT_00798c3c` (buffer `0x70ebd0`, default 4) | no call: two data references from `FUN_00445ff0` (`0x446221`, `0x446296`; XrefsTo + byte scan measured 2026-12-04) |

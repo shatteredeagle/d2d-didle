@@ -81,7 +81,7 @@ struct LamEsenQuest {
         if (into == kLowerKurast && open && state == 0) state = 1;
         if (from != kDocks || state != 2 || quest::bit(quest_bits, kQuest, 0)) return;
         if (log != 1) { log = 1; news = true; }
-        state = 3;
+        quest::state_to(state, 3);
         told(quest_bits);
     }
     // FUN_005b73a0: told, while it's told or under way.
@@ -96,16 +96,16 @@ struct LamEsenQuest {
         if (!open || stand_taken || quest::bit(quest_bits, kQuest, 0)) return false;
         stand_taken = held = true;
         ++holders;
-        if (state != 3) state = 3;
+        if (state != 3) quest::state_to(state, 3);
         if (log != 1) log = 1;
         return true;
     }
     // The tome into a player's inventory (event 4, FUN_005b7970): with +9 only, log 2 (flag 1, 0x5b79ab),
     // state 4 and the player on the holders list (tools/emu/quest_item_events.py).
-    void picked_up(int player) { if (!open) return; log = 2; news = true; state = 4; holders_list.add(player); }
+    void picked_up(int player) { if (!open) return; log = 2; news = true; quest::state_to(state, 4); holders_list.add(player); }
     // Dropped (event 5, LAB_005b7a00): off the list always; with +9 state 3 and log 1 (flag 1, 0x5b7a4f),
     // whatever it was.
-    void dropped(int player) { holders_list.remove(player); if (open) { state = 3; log = 1; news = true; } }
+    void dropped(int player) { holders_list.remove(player); if (open) { quest::state_to(state, 3); log = 1; news = true; } }
     // What `npc` says (FUN_005b7400; blocks 0x73ecf0, state -> 0x73f188).
     struct E { int npc, string; bool greet; };
     static inline const std::vector<E> kBlocks[5] = {
@@ -140,7 +140,7 @@ struct LamEsenQuest {
     struct Heard { bool takes_tome = false; int stat_points = 0; bool first = false; };   // first: the others' share is due (hand_in_credit)
     Heard said(QuestBits& quest_bits, QuestBits& game_bits, int npc, int string, bool has_tome, bool in_act3, int player) {
         if (npc != kAlkor || quest::bit(quest_bits, kQuest, 0)) return {};
-        if (string == kInit) { state = 2; log = 1; news = true; told(quest_bits); return {}; }
+        if (string == kInit) { quest::state_to(state, 2); log = 1; news = true; told(quest_bits); return {}; }
         if (string != kSuccess) return {};
         Heard out;
         log = 0xd;
@@ -150,7 +150,7 @@ struct LamEsenQuest {
             out.first = true;
             out.stat_points = hand_in_credit(quest_bits, in_act3);
         }
-        if (quest::bit(quest_bits, kQuest, 13) && open) { quest::set(game_bits, kQuest, 13); state = 5; }
+        if (quest::bit(quest_bits, kQuest, 13) && open) { quest::set(game_bits, kQuest, 13); quest::state_to(state, 5); }
         return out;
     }
     // A player's share of the first hand-in (FUN_005b74e0 over the players,
@@ -229,7 +229,7 @@ struct GoldenBirdQuest {
         bound = -1;
         if (quest::bit(quest_bits, kQuest, 0)) return false;
         due = false;
-        if (state == 0) state = 1;
+        if (state == 0) quest::state_to(state, 1);
         if (log == 0) { log = 1; news = true; }
         return true;
     }
@@ -238,7 +238,8 @@ struct GoldenBirdQuest {
     // Returns whether to play the flourish.
     bool picked_up(QuestBits& quest_bits, bool bird) {
         if (quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 1)) return false;
-        state = log = bird ? 3 : 1;
+        quest::state_to(state, bird ? 3 : 1);
+        log = state;
         news = true;
         if (bird || quest::bit(quest_bits, kQuest, 6)) return false;
         quest::set(quest_bits, kQuest, 6);
@@ -284,12 +285,12 @@ struct GoldenBirdQuest {
     Heard said(QuestBits& quest_bits, QuestBits& game_bits, int npc, int string, bool has_figurine, bool has_bird, int player) {
         Heard out;
         if (quest::bit(quest_bits, kQuest, 0)) return out;
-        if (npc == kCain && string == kCainFigurine) { quest::set(quest_bits, kQuest, 2); if (state == 1) { state = 2; cain_told = closing = true; } }
+        if (npc == kCain && string == kCainFigurine) { quest::set(quest_bits, kQuest, 2); if (state == 1) { quest::state_to(state, 2); cain_told = closing = true; } }
         if (npc == kCain && string == kCainBird) { quest::set(quest_bits, kQuest, 4); cain_bird = true; }
-        if (npc == kMeshif && string == kMeshifSwap && has_figurine) { out.takes_figurine = out.gives_bird = true; state = 3; meshif_swapped = closing = true; }
+        if (npc == kMeshif && string == kMeshifSwap && has_figurine) { out.takes_figurine = out.gives_bird = true; quest::state_to(state, 3); meshif_swapped = closing = true; }
         if (npc == kAlkor && string == kAlkorTakes && has_bird && !quest::bit(quest_bits, kQuest, 1)) {
             out.takes_bird = true;
-            if (open && state != 4) state = 4;
+            if (open && state != 4) quest::state_to(state, 4);
             quest::set(quest_bits, kQuest, 1);
             alkor_took = closing = true;
         }
@@ -299,7 +300,7 @@ struct GoldenBirdQuest {
             quest::set(quest_bits, kQuest, 13);
             for (int bit = 2; bit < 12; ++bit) quest::set(quest_bits, kQuest, bit, false);
             quest::set(quest_bits, kQuest, 5);
-            if (open) state = 5;
+            if (open) quest::state_to(state, 5);
             out.gives_potion = true; rewarded.add(player);
             quest::set(game_bits, kQuest, 13);
         }
@@ -360,7 +361,9 @@ struct BladeQuest {
     bool told_pending = false;     // data+1: Hratli's told, marks on the talk's close
     bool spawned = false;          // data+2: the guardians came
     bool used = false;             // data+3: the altar used
-    bool altar_done = false;       // data+0x2c 2: the altar's mode
+    bool stand_done = false;       // data+0x2c 2: the Gidbinn stand's mode (object 251, InitFn 39 FUN_005b9d40)
+    bool ormus_took = false;       // data+7: Ormus took the Gidbinn (0x5b92cd)
+    bool to_stand = false;         // data+6: Ormus's walk to the stand (his talk's close, 0x5b8cb1)
     int guardian = -1;             // data+0x24: the unique's id
     bool news = false;             // the log sent to each player (FUN_00544300 flag 1, FUN_005b8bf0) since the World last took it
     quest::Players rewarded;         // +0x1c
@@ -378,10 +381,10 @@ struct BladeQuest {
     // resend d2d's per-player log has no need of.
     // The player joins (FUN_005b9700).
     void join(QuestBits& quest_bits, bool has_gidbinn) {
-        if (quest::bit(quest_bits, kQuest, 0)) { altar_done = true; return; }
+        if (quest::bit(quest_bits, kQuest, 0)) { stand_done = true; return; }
         if (has_gidbinn) { state = log = 4; return; }
         if (quest::bit(quest_bits, kQuest, 6)) {
-            altar_done = true; state = 5;
+            stand_done = true; state = 5;
             if (!quest::bit(quest_bits, kQuest, 7)) { log = 5; return; }
             if (quest::bit(quest_bits, kQuest, 8)) { quest::set(quest_bits, kQuest, 0); open = false; return; }
             log = 6;
@@ -394,13 +397,13 @@ struct BladeQuest {
     // A level change (LAB_005b9090).
     void enter(QuestBits& quest_bits, int from, int into, bool has_gidbinn) {
         if (into == kFlayerJungle && open && state == 0) state = 1;
-        if (from == kDocks && state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 15)) { state = 3; mark(quest_bits, has_gidbinn); }
+        if (from == kDocks && state == 2 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 15)) { quest::state_to(state, 3); mark(quest_bits, has_gidbinn); }
     }
-    // The altar used (OperateFn 31, FUN_005b9b40): one with bits 0, 7 or 8
-    // gets the flourish; else the first use starts the 7-tick timer.
-    // Returns whether the timer starts.
+    // The altar used in mode 0 (OperateFn 31, FUN_005b9b40; the mode is World's): one with bits
+    // 0, 7 or 8 gets the flourish, a shut record (+9) nothing; else the first use starts the
+    // 7-tick timer. It doesn't read data +0x2c. Returns whether the timer starts.
     bool use_altar(const QuestBits& quest_bits) {
-        if (altar_done || quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 7) || quest::bit(quest_bits, kQuest, 8) || !open) return false;
+        if (quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 7) || quest::bit(quest_bits, kQuest, 8) || !open) return false;
         if (state == 0) state = 1;
         const bool first = !used;
         used = true;
@@ -417,7 +420,7 @@ struct BladeQuest {
     // bit 9's flourish once.
     bool picked_up(QuestBits& quest_bits) {
         if (!open) return false;
-        state = 4;
+        quest::state_to(state, 4);
         log = 3;
         news = true;
         mark(quest_bits, true);
@@ -471,11 +474,11 @@ struct BladeQuest {
     Heard said(QuestBits& quest_bits, QuestBits& game_bits, int npc, int string, bool has_gidbinn, int player) {
         Heard out;
         if (quest::bit(quest_bits, kQuest, 0)) return out;
-        if (npc == kHratli && string == kHratliTells) { state = 2; told_pending = true; }
+        if (npc == kHratli && string == kHratliTells) { quest::state_to(state, 2); told_pending = true; }
         if (npc == kOrmus && string == kOrmusTakes) {
-            if (has_gidbinn && quest::bit(quest_bits, kQuest, 5) && !quest::bit(quest_bits, kQuest, 8)) { out.takes_gidbinn = true; quest::set(quest_bits, kQuest, 6); }
+            if (has_gidbinn && quest::bit(quest_bits, kQuest, 5) && !quest::bit(quest_bits, kQuest, 8)) { out.takes_gidbinn = true; ormus_took = true; quest::set(quest_bits, kQuest, 6); }
             log = 0xd;   // flag 0 (0x5b934b)
-            if (open) { quest::set(game_bits, kQuest, 13); state = 5; }
+            if (open) { quest::set(game_bits, kQuest, 13); quest::state_to(state, 5); }
         }
         auto both = [&] { if (quest::bit(quest_bits, kQuest, 7) && quest::bit(quest_bits, kQuest, 8)) { quest::set(quest_bits, kQuest, 13); quest::set(quest_bits, kQuest, 0); rewarded.add(player); } };
         if (npc == kOrmus && string == kOrmusRing && quest::bit(quest_bits, kQuest, 6) && !quest::bit(quest_bits, kQuest, 8)) { quest::set(quest_bits, kQuest, 8); out.ring = true; both(); }
@@ -483,9 +486,16 @@ struct BladeQuest {
         return out;
     }
     // The talk closed (LAB_005b8c50, set at init: always armed): Hratli's after his 571, log 2 (flag 1,
-    // 0x5b8c84), the told marks.
+    // 0x5b8c84), the told marks; Ormus's after he took the Gidbinn (0x5b8ca1): to the stand.
     void talk_closed(QuestBits& quest_bits, int npc, bool has_gidbinn) {
         if (npc == kHratli && told_pending) { told_pending = false; log = 2; news = true; mark(quest_bits, has_gidbinn); }
+        if (npc == kOrmus && std::exchange(ormus_took, false)) to_stand = true;
+    }
+    // Ormus at the stand (FUN_005b9cd0): the walk's over; `stand_found` (the
+    // stand's id at +0x28 looked up): its mode 1, event 1 on, data +0x2c 2.
+    void at_stand(bool stand_found) {
+        to_stand = false;
+        if (stand_found) stand_done = true;
     }
     // Its log (FUN_005b8cc0).
     [[nodiscard]] int log_state(const QuestBits& quest_bits, bool has_gidbinn) const {
@@ -531,12 +541,12 @@ struct KhalimQuest {
         if (quest::bit(quest_bits, kQuest, 7) || quest::bit(quest_bits, kQuest, 2) || any) { state = 2; log = 7; }
     }
     // A level change (LAB_005b7ff0): into the Great Marsh, given out.
-    void enter(int into) { if (into == kGreatMarsh && open && state < 3) state = 1; }
+    void enter(int into) { if (into == kGreatMarsh && open && state < 3) quest::state_to(state, 1); }
     // The player heard `string` from Cain (FUN_005b8060).
     void said(QuestBits& quest_bits, int npc, int string) {
         if (npc != kCain) return;
         switch (string) {
-        case kTells: state = 2; quest::set(quest_bits, kQuest, 2); told_pending = true; break;
+        case kTells: quest::state_to(state, 2); quest::set(quest_bits, kQuest, 2); told_pending = true; break;
         case kHeart: quest::set(quest_bits, kQuest, 6); break;
         case kEye: quest::set(quest_bits, kQuest, 3); break;
         case kBrain: quest::set(quest_bits, kQuest, 4); break;
@@ -669,7 +679,7 @@ struct BlackenedTempleQuest {
         if (into == kCauseway && open && state == 0) { state = 1; closing = true; }
         if (from != kDocks || state < 2 || state > 3 || quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 4)) return false;
         if (log < 3) log = 2;
-        state = tome_done ? 4 : 5;
+        quest::state_to(state, tome_done ? 4 : 5);
         return true;
     }
     // A Council member made (FUN_00545b50 -> FUN_005bb550, `unit_id`): data +5; a new one of up to 6, log 1
@@ -681,7 +691,7 @@ struct BlackenedTempleQuest {
         council_made.push_back(unit_id);
         const int shown = state <= 1 ? 1 : 3;
         if (log != shown) { log = shown; news = true; }
-        state = tome_done ? 4 : 5;
+        quest::state_to(state, tome_done ? 4 : 5);
         return true;
     }
     // The talk with `npc` closed (LAB_005bb0c0, once armed): Ormus's after his 594, log 2 (flag 1, 0x5bb0ee),
@@ -704,7 +714,7 @@ struct BlackenedTempleQuest {
         else if (!cube_dropped) { cube_dropped = true; out.cube_round = true; }
         if (!open || council <= 0 || --council != 0) return out;
         out.last = true;
-        state = orb_broken ? 7 : 6;
+        quest::state_to(state, orb_broken ? 7 : 6);
         log = orb_broken ? 0xd : 4;   // flag 1 (0x5bbdb3)
         news = true;
         quest::set(game_bits, kQuest, 13);
@@ -735,10 +745,10 @@ struct BlackenedTempleQuest {
     // whether Khalim's parts go (Cain's, with his Will done).
     bool said(QuestBits& quest_bits, QuestBits& game_bits, int npc, int string, bool tome_done, int player) {
         if (quest::bit(quest_bits, kQuest, 0)) return false;
-        if (npc == kOrmus && string == kTells) { state = tome_done ? 2 : 3; told_pending = true; return false; }
+        if (npc == kOrmus && string == kTells) { quest::state_to(state, tome_done ? 2 : 3); told_pending = true; return false; }
         if (npc != kCain || string != kDone || !quest::bit(quest_bits, kQuest, 4)) return false;
         const bool parts_go = quest::bit(quest_bits, KhalimQuest::kQuest, 0);
-        if (quest::bit(quest_bits, kQuest, 13) && state != 7) { quest::set(game_bits, kQuest, 13); log = 0xd; state = 7; }   // flag 0 (0x5bb35c)
+        if (quest::bit(quest_bits, kQuest, 13) && state != 7) { quest::set(game_bits, kQuest, 13); log = 0xd; quest::state_to(state, 7); }   // flag 0 (0x5bb35c)
         quest::set(quest_bits, kQuest, 0);
         quest::set(quest_bits, kQuest, 4, false);
         rewarded.add(player);
@@ -840,20 +850,20 @@ struct GuardianQuest {
         bool marks = false;
         if (from == kDocks && state >= 2 && state <= 3 && !quest::bit(quest_bits, kQuest, 0) && !quest::bit(quest_bits, kQuest, 0xb)) {
             if (log < 3) log = 2;
-            state = later;
+            quest::state_to(state, later);
             marks = true;
         }
         if (into > 97 && open && state == 0) { state = 1; closing = true; }
         if (into == kDuranceOfHate1) {
             const bool sent = log == 2 || log == 0;
             if (sent) { log = 3; news = true; }
-            if (state == 1) state = later;
+            if (state == 1) quest::state_to(state, later);
             else if (!sent) return marks;
             return true;
         }
         if (into != kDuranceOfHate3) return marks;
         if (log != 4) { log = 4; news = true; }
-        if (state != 4 && state != 5) state = later;
+        if (state != 4 && state != 5) quest::state_to(state, later);
         return true;
     }
     // The talk with `npc` closed (LAB_005bc370, once armed): Ormus's after his 628, log 2 (flag 1, 0x5bc39e),
@@ -866,12 +876,14 @@ struct GuardianQuest {
     }
     // Mephisto died (World::mephisto_died).
     void killed(int player) { dead = true; rewarded.add(player); }
+    // His death hook (FUN_005bc8b0) moves the record to 6 first, open or not (0x5bc8e5).
+    void mephisto_dead() { quest::state_to(state, 6); }
     // The player heard `string` from `npc` (FUN_005bc5a0; `tome_done`: Lam Esen's game bit 13, 0x5bc603).
     void said(QuestBits& quest_bits, int npc, int string, bool tome_done) {
         if (!quest::bit(quest_bits, kQuest, 0xb) && quest::bit(quest_bits, kQuest, 0)) return;
-        if (npc == kOrmus && string == kTells) { state = tome_done ? 2 : 3; told_pending = true; return; }
+        if (npc == kOrmus && string == kTells) { quest::state_to(state, tome_done ? 2 : 3); told_pending = true; return; }
         if (string < kReportFirst || string > kReportLast || !quest::bit(quest_bits, kQuest, 0xb)) return;
-        if (quest::bit(quest_bits, kQuest, 13)) { log = 0xd; state = 7; }   // flag 0 (0x5bc6b1)
+        if (quest::bit(quest_bits, kQuest, 13)) { log = 0xd; quest::state_to(state, 7); }   // flag 0 (0x5bc6b1)
         quest::set(quest_bits, kQuest, 0xb, false);
     }
     // What `npc` says (FUN_005bc270; blocks 0x740ef8, state -> 0x741518).

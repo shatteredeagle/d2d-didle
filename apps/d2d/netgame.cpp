@@ -3,7 +3,9 @@
 
 #include "game_api.hpp"
 #include "panels/party.hpp"
+#include "session/item_reconcile.hpp"
 
+#include <ansi.hpp>
 #include <d2gs/bit_buffer.hpp>
 #include <d2gs/c2s.hpp>
 #include <d2gs/c2s_names.hpp>
@@ -89,15 +91,17 @@ NetGame::NetGame(d2d::net::JoinSession joined, d2d::net::TcpConnection socket, c
 
 auto NetGame::join(const std::string& host, const std::filesystem::path& game_exe, std::vector<std::uint8_t> save,
                    const std::filesystem::path& log_path, int timeout_ms, const d2d::d2s::ItemTables* item_tables, bool auto_party,
-                   std::vector<std::pair<int, int>> send_bits, std::vector<std::array<std::uint8_t, 16>> monster_parts)
+                   std::vector<std::pair<int, int>> send_bits, std::vector<std::array<std::uint8_t, 16>> monster_parts,
+                   std::uint8_t language)
     -> std::expected<std::unique_ptr<NetGame>, JoinError> {
     const auto tables = d2d::net::d2gs::load_exe_tables(game_exe);
     if (!tables) return std::unexpected(JoinError{ tables.error() });
-    auto session = d2d::net::JoinSession::create(*tables, std::move(save));
+    auto session = d2d::net::JoinSession::create(*tables, std::move(save), language);
     if (!session) return std::unexpected(JoinError{ session.error() });
     auto connection = d2d::net::TcpConnection::connect(host, 4000, 5000);
     if (!connection) return std::unexpected(JoinError{ connection.error(), true });
     std::unique_ptr<NetGame> game(new NetGame(std::move(*session), std::move(*connection), log_path));
+    game->language = language;
     game->item_tables = item_tables;
     game->auto_party = auto_party;
     game->stat_send_bits = std::move(send_bits);   // before the first 0xaa: join pumps the world in
@@ -144,9 +148,12 @@ auto NetGame::trade_accept() -> void {
     trade.state = 7;
 }
 
-auto NetGame::say(std::string_view message, std::string_view target) -> void { send({ d2d::net::d2gs::c2s::chat(message, target) }); }
+auto NetGame::say(std::string_view message, std::string_view target) -> void { send({ d2d::net::d2gs::c2s::chat(message, target, language) }); }
 auto NetGame::phrase(std::uint16_t which) -> void { send({ d2d::net::d2gs::c2s::phrase(which) }); }
-auto NetGame::merc_item(std::uint16_t slot) -> void { send({ d2d::net::d2gs::c2s::merc_item(slot) }); }
+auto NetGame::merc_item(std::uint16_t slot) -> void {
+    item_traffic_ms = steady_ms();                                // an item moves (our cursor's to the merc, or back)
+    send({ d2d::net::d2gs::c2s::merc_item(slot) });
+}
 
 auto NetGame::party_button(std::uint32_t player) -> void {
     auto* record = roster.find(player);
@@ -203,8 +210,19 @@ auto NetGame::trade_gold(std::uint32_t gold) -> void {
 
 auto NetGame::trade_settling() const -> bool { return steady_ms() < trade.settle_until; }
 
+auto NetGame::items_quiet() const -> bool {
+    // A pick-up the host refuses gets no answer, so `picking` and picking_to_hand keep it (they still
+    // match that item's later move): it counts as in flight only for kPickAnswerMs after the ask.
+    const bool picks_waiting = (picking != 0 || !picking_to_hand.empty()) && steady_ms() - pick_asked_ms < kPickAnswerMs;
+    // A buy the host refuses gets none either: in flight as long after its send (send_items set the time).
+    const bool buy_waiting = buying && steady_ms() - item_traffic_ms < kPickAnswerMs;
+    return steady_ms() - item_traffic_ms >= 1000 && !picks_waiting && !buy_waiting && !picked_to_hand && picked.empty()
+        && when_still.empty() && trade.state == 0 && !trade_settling();
+}
+
 auto NetGame::send_items(const std::vector<d2d::net::Bytes>& packets) -> void {
     if (session.state() != d2d::net::JoinState::InGame) return;
+    item_traffic_ms = steady_ms();
     for (const auto& packet : packets) {
         if (packet.empty() || packet[0] != 0x20) { send({ packet }); continue; }
         if (when_still.empty()) still_since_ms = steady_ms();
@@ -251,8 +269,10 @@ auto NetGame::pump(std::uint32_t now_ms, std::uint32_t elapsed_ms) -> void {
         if (!when_still.empty()) {
             const float left = std::hypot(walk_to_x - host_x, walk_to_y - host_y);
             const auto needs = std::uint32_t(std::min(left / kWalkSubtilesPerSec * 1000.f, 4000.f)) + 500;
-            if ((steady_ms() - walk_sent_ms >= needs && steady_ms() - walked_ms >= 300) || steady_ms() - still_since_ms >= 5000)
+            if ((steady_ms() - walk_sent_ms >= needs && steady_ms() - walked_ms >= 300) || steady_ms() - still_since_ms >= 5000) {
+                item_traffic_ms = steady_ms();                   // the held item packets go out now: in flight from here
                 send(std::exchange(when_still, {}));
+            }
         }
     }
     // A monster walks its path at MonStats Velocity x stat 0x43 / 100 in any
@@ -424,9 +444,8 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
                    && std::ranges::none_of(trade.ours, [&](const auto& offered) { return std::uint32_t(offered.id) == id; })) {
             store_items[id] = std::move(parsed->item);                 // their offer: into page 2 (live, 2026-10-05)
         } else {                                                       // ours, somewhere
+            item_traffic_ms = steady_ms();
             ground.erase(id);
-            if (trade.state != 0 || steady_ms() < trade.settle_until)   // ponytail: a trade's item packets aren't pinned down yet
-                log.note("trade: item " + std::to_string(id) + " " + parsed->item.code + " action " + std::to_string(action) + " panel " + std::to_string(parsed->item.panel));
             const bool traded = (action == 4 || action == 0xe) && steady_ms() < trade.settle_until
                                 && (!own_items.contains(id) || std::ranges::any_of(trade.ours, [&](const auto& offered) { return std::uint32_t(offered.id) == id; }));
             if (traded) std::erase_if(trade.ours, [&](const auto& offered) { return std::uint32_t(offered.id) == id; });
@@ -434,6 +453,13 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
                 picked.push_back(parsed->item);
                 picking = 0;
                 buying = false;
+            }
+            if (const auto asked = std::ranges::find(picking_to_hand, id); asked != picking_to_hand.end()) {
+                picking_to_hand.erase(asked);                         // off the ground to us: answered, whichever way
+                if (action == 1) {                                    // asked with the inventory open: onto the cursor
+                    picked_to_hand.emplace(id, parsed->item);
+                    if (picking == id) picking = 0;
+                }
             }
             if (steady_ms() < trade.settle_until) {                   // a trade's resend: the old id at that spot is gone
                 const auto& fresh = parsed->item;
@@ -451,7 +477,11 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
         const std::uint32_t id = read_u32(packet, 4), owner = read_u32(packet, 9);
         auto parsed = d2d::d2s::parse_net_item(std::as_bytes(std::span(packet)).subspan(13), *item_tables);
         if (!parsed) { log.note("item " + std::to_string(id) + " (0x9d action " + std::to_string(packet[1]) + ") didn't parse"); break; }
-        if (owner == self_id) { own_items[id] = std::move(parsed->item); break; }
+        if (owner == self_id) {                                       // a trade's hand-over frees it (item_reconcile.cpp)
+            item_traffic_ms = steady_ms();
+            d2d::client::own_item_heard(own_items, trade.ours, id, packet[1], std::move(parsed->item));
+            break;
+        }
         // Another player's: what they wear is their look. A swap (7, 9)
         // sends only the incoming item, so it pushes out that slot's old one.
         // The weapon switch (0x17, FUN_004c3980) is the same: the item's
@@ -463,6 +493,7 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
         break;
     }
     case 0x42:   // our cursor's item is gone
+        item_traffic_ms = steady_ms();
         std::erase_if(own_items, [](const auto& entry) { return entry.second.location == d2d::d2s::item_location::kCursor; });
         break;
     case 0x19: if (size >= 2) stat_changes.push_back({ 14, packet[1], true }); break;   // gold +=
@@ -782,7 +813,7 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
         break;
     case 0x2c:   // unit sound: +1 type, +2 u32 id, +6 u16 sound; a player's Say (0x19..0x20) plays its class's voice (FUN_004cb9c0)
         if (size >= 8 && packet[1] == 0 && read_u32(packet, 2) != self_id && unsigned(read_u16(packet, 6) - 0x19) < 8)
-            if (const auto speaker = units.find(key(0, read_u32(packet, 2))); speaker != units.end()) phrases.push_back({ speaker->second.cls, read_u16(packet, 6) - 0x19 });
+            if (const auto speaker = units.find(key(0, read_u32(packet, 2))); speaker != units.end()) phrases.push_back({ speaker->second.cls, read_u16(packet, 6) - 0x19, read_u32(packet, 2) });
         break;
     case 0x26:   // chat / overhead: +1 type (1 to all, 2 a whisper, 5 overhead), +10 name\0, the message\0
         if (size >= 12 && packet[1] == 5) {                   // +3 unit type, +4 id (FUN_0049f410)
@@ -794,7 +825,11 @@ auto NetGame::handle(const d2d::net::Bytes& packet) -> void {
             const auto* text = reinterpret_cast<const char*>(packet.data());
             const std::string name(text + 10, strnlen(text + 10, size - 10));
             const std::size_t message_at = 10 + name.size() + 1;
-            if (message_at < size) chat.push_back({ packet[1], packet[8], name, std::string(text + message_at, strnlen(text + message_at, size - message_at)) });
+            // The client widens it by its language (+2) and may drop it (FUN_0049f490 -> FUN_0049e280).
+            if (message_at < size) {
+                const std::string_view message(text + message_at, strnlen(text + message_at, size - message_at));
+                if (auto shown = d2d::tbl::chat_text(message, packet[2], language)) chat.push_back({ packet[1], packet[8], name, std::move(*shown) });
+            }
         }
         break;
     case 0x8d:   // assign party: +1 the player, +5 u16 party (0xffff none); a known record regroups (0x47a330)
@@ -893,7 +928,9 @@ auto NetGame::heading_to(float subtile_x, float subtile_y, float reach) const ->
 }
 
 auto NetGame::swap_weapons() -> void {
-    if (session.state() == d2d::net::JoinState::InGame) send({ d2d::net::d2gs::c2s::swap_weapons() });
+    if (session.state() != d2d::net::JoinState::InGame) return;
+    item_traffic_ms = steady_ms();                                // the hands' items change places (items_quiet)
+    send({ d2d::net::d2gs::c2s::swap_weapons() });
 }
 
 auto NetGame::set_running(bool run) -> void {
@@ -931,24 +968,15 @@ auto NetGame::waypoint(std::uint32_t id, int level) -> void {
     if (session.state() == d2d::net::JoinState::InGame) send({ d2d::net::d2gs::c2s::waypoint(id, std::uint16_t(level)) });
 }
 
-auto NetGame::pick_up(std::uint32_t id) -> void {
+auto NetGame::pick_up(std::uint32_t id, bool to_cursor) -> void {
     if (session.state() != d2d::net::JoinState::InGame) return;
     picking = id;
-    send({ d2d::net::d2gs::c2s::pick_up(id) });
+    pick_asked_ms = steady_ms();
+    if (to_cursor && !std::ranges::contains(picking_to_hand, id)) picking_to_hand.push_back(id);
+    send({ d2d::net::d2gs::c2s::pick_up(id, to_cursor) });
 }
 
-auto NetGame::host_item(const d2d::d2s::Item& local) const -> std::uint32_t {
-    using namespace d2d::d2s::item_location;
-    for (const auto& [id, item] : own_items) {
-        if (item.code != local.code || item.location != local.location) continue;
-        const bool same = local.location == kStored ? item.panel == local.panel && item.column == local.column && item.row == local.row
-                        : local.location == kEquipped ? item.slot == local.slot
-                        : local.location == kBelt ? item.column == local.column
-                        : true;                                    // the cursor holds one
-        if (same) return id;
-    }
-    return 0;
-}
+auto NetGame::host_item(const d2d::d2s::Item& local) const -> std::uint32_t { return d2d::client::host_match(local, own_items); }
 
 auto NetGame::nearest(int type, int cls, float subtile_x, float subtile_y, float within) const -> const Unit* {
     const Unit* best = nullptr;

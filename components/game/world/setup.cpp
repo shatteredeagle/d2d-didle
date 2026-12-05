@@ -23,6 +23,7 @@
 #include <monster_ids.hpp>
 #include <obj_preset.hpp>
 #include <object_ids.hpp>
+#include <player_relations.hpp>
 #include <quest_clock.hpp>
 #include <quests.hpp>
 #include <replenish.hpp>
@@ -75,6 +76,11 @@ World::World(const GameData* loaded_data, int start_x, int start_y) : game_data(
         return others;
     };
     loot.class_voice = [this](std::string_view name, std::uint32_t now_ms) { fight.class_voice(name, now_ms); };
+    loot.corpse_items = [this] {
+        std::vector<const std::vector<d2d::d2s::Item>*> carried;
+        for (const auto& corpse : actor->corpses) carried.push_back(&corpse.items);
+        return carried;
+    };
     const bool have_world = level && !level->dt1s.empty();
     actor->player.x = (start_x >= 0 ? float(start_x) : have_world ? float(level->ds1.width() / 2) : 0.f) + 0.5f;
     actor->player.y = (start_y >= 0 ? float(start_y) : have_world ? float(level->ds1.height() / 2) : 0.f) + 0.5f;
@@ -93,6 +99,11 @@ World::World(const GameData* loaded_data, int start_x, int start_y) : game_data(
     // FUN_00644180 adding item_allskills to every skill).
     fight.skill_base = [this](int id) { return skill_base_level(*game_data, actor->character, id); };
     fight.skill_level = [this](int id) { return fight.hero_level(*actor, id); };
+    // FUN_00554200 on two players: FUN_0055b300(attacker, struck, 8), the attacker's own relation (0x55428c).
+    fight.players_hostile = [](const Fight::Hero& attacker, const Fight::Hero& struck) {
+        const auto& player = static_cast<const Player&>(attacker);
+        return player.id != struck.id && player.relations.get(player.id, struck.id, d2d::rules::kRelationHostile) != 0;
+    };
     fight.hero_level = [this](const Fight::Hero& hero, int id) {
         if (hero.item_charge.item >= 0 && hero.item_charge.skill == id) return hero.item_charge.level;   // a charged entry's own level: no +skills (the entry's, SKILLS_AddOrRemoveItemSkill)
         std::vector<d2d::d2s::ItemProp> extra;
@@ -232,7 +243,8 @@ auto World::bring_party(const Level* from, const Level* destination, float x, fl
         if (&player == mover) return;
         const auto [spot_x, spot_y] = destination->nearest_free(x + kAround[around % 4].first, y + kAround[around % 4].second);
         ++around;
-        fight.pets_cross(from, destination, player.player.x - spot_x, player.player.y - spot_y);
+        // Its pets by their PetType as the mover's (FUN_005754b0 for each player moved), from its own landing spot.
+        fight.pets_relocate(from, destination, player.player.x - spot_x, player.player.y - spot_y, spot_x, spot_y);
         if (tell) player.events.push_back(ev::LevelChanged{ from, keep_map });
         player.player.x = spot_x; player.player.y = spot_y;
         player.player.walking = false; player.player.path.clear();
@@ -298,6 +310,9 @@ auto World::take_character(const Character& entering) -> void {
         actor->character.appearance = entering.appearance; actor->character.items = entering.items; actor->character.stats = entering.stats; actor->character.panel = entering.panel;
         actor->character.expansion = entering.expansion; actor->character.header = entering.header; actor->character.merc_items = entering.merc_items;
         actor->character.fresh = entering.fresh;
+        actor->sent_log = {};
+        actor->sent_log_joined = false;
+        for (auto& quest_bits : actor->character.header.quests) d2d::rules::quest_bits_loaded(quest_bits);   // the save loader's FUN_0065c4d0(.., 1)
         for (auto& item : actor->character.items) item.id = -1;   // made anew in this game, each a new unit (FUN_00558cb0)
         const int kept = d2d::rules::wield_settle(game_data->rules, actor->character.items);
         item_ids();                                    // the kept weapon is its unit id (FUN_006233a0)
@@ -367,6 +382,7 @@ auto World::join(const Character& entering, bool own_screen) -> Player& {
         player.own_screen = own_screen;
         act_as(player);
         take_character(entering);
+        player.later_join = true;
         // They play the game's difficulty (the first player's), in its act.
         auto& difficulty = player.character.header.difficulty;
         const auto game_difficulty = std::size_t(std::clamp(lead().character.header.active_difficulty(), 0, 2));
@@ -501,6 +517,7 @@ auto World::start_items() -> void {
 
 auto World::new_game() -> void {
         fight.new_game(actor->character.header.active_difficulty());
+        if (level && in_town(level)) fight.enter(level);         // the camp's own monster list (Fight::enter), from the start
         set_waypoint(0);                          // the town's is always active (FUN_00661030 forces index 0 as the save loads)
         day = {};                                 // a new game starts at sunrise
         quest_clock = {};                         // and its frame and quest count from 0 (game +0xa8, +0x10f4 +0x14)
@@ -530,6 +547,7 @@ auto World::new_game() -> void {
         actor->voice_checked = 0;
         operated.clear();
         wirt_gold.clear();
+        object_events.clear();
         // The levels as built: no room populated (the units come again as
         // they do), doors back as they were made.
         for (const auto& [id, built] : game_data->levels) {
@@ -541,9 +559,12 @@ auto World::new_game() -> void {
                 level_rw.walk = level_rw.tile_walk;
                 stamp_footprints(level_rw);
             }
-            for (const auto& npc : built->npcs)
+            for (const auto& npc : built->npcs) {
+                npc.unit_id = 0;                                     // numbered again as its room populates (Spawning::number_npc)
                 if (is_door(npc.operate_fn)) set_footprint(*built, npc, npc.collision >> mode_index(npc.mode) & 1);
+            }
         }
+        for (const auto& npc : game_data->town.npcs) npc.unit_id = 0;   // the camp isn't in `levels`
         npc_states.resize(std::min(npc_states.size(), level->npcs.size()));
         other_npcs.clear();
         doors.clear();

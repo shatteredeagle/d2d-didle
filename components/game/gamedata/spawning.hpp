@@ -30,6 +30,10 @@
 #include <utility>
 #include <vector>
 
+namespace d2d::drlg {
+struct Dt1File;
+}  // namespace d2d::drlg
+
 namespace d2d::game {
 
 struct Level;
@@ -46,6 +50,19 @@ struct GroupRoom { std::uint32_t pre = 0, post = 0, rgn = 0; std::vector<std::ar
 // (the object seed, sunitproxy, quests) before the first room rolls on it.
 struct ObjectRooms;                                     // objgroups.cpp
 struct Spawning {
+    // A level's tile that a later room of the level next door re-picked (FUN_0066e740 -> FUN_0066d820, on
+    // the owner room's seed and DT1s): its cell (level-relative), layer, orientation after the merge, word,
+    // the tile before and after (the owner level's DT1s), and the step (room_order) of the room that re-picked it.
+    struct Repick {
+        int x, y, layer, orient;
+        std::uint32_t word;
+        const d2d::drlg::Dt1File* old_file;
+        int old_index;
+        const d2d::drlg::Dt1File* file;
+        int index;
+        std::size_t step;
+        bool operator==(const Repick&) const = default;
+    };
     struct LevelState {
         std::vector<d2d::rules::Spawn> spawns;             // every spawn so far, level-relative subtiles
         std::vector<int> spawn_slots;                      // by `spawns` index: where it landed in the level's monster list, -1 none
@@ -71,6 +88,8 @@ struct Spawning {
         // Gold piles its gold placeholders made (InitFn 28, FUN_00559300), not yet
         // on the floor: level subtile x, y and the coins. World::drop_new_gold takes them.
         std::vector<std::array<int, 3>> gold;
+        // Its tiles a room next door re-picked (relevel: that level's lay), by the level whose room did.
+        std::map<const Level*, std::vector<Repick>> repicked;
     };
     int difficulty = 0;
     d2d::rules::Rng game;
@@ -85,6 +104,17 @@ struct Spawning {
     // A level's region (its monsters' looks, rules::region_sets), none off the list.
     d2d::rules::Region* region(int level_id) { return level_id >= 0 && std::size_t(level_id) < regions.size() ? &regions[std::size_t(level_id)] : nullptr; }
     std::unordered_map<const Level*, LevelState> levels;
+    // The game's unit id counters (FUN_00552ee0, game +0x90 + type x 4, each from 1):
+    // monsters +0x94 (Fight's monsters and pets, the NPCs), objects +0x98.
+    int next_monster_id = 1;
+    std::uint32_t next_object_id = 1;
+    // An NPC or object made (FUN_00555230): its unit id from its type's counter.
+    void number_npc(const Npc& npc);
+    // Each room populate() ran, in order (FUN_0052d160 makes a room's units whole before the
+    // next room's): the level's NPCs it made (Level::npcs indices; its objects are numbered
+    // as made) and its spawns' range. Fight::rooms_up numbers the NPCs, then makes the spawns.
+    struct Populated { const Level* level = nullptr; std::vector<std::size_t> npcs; std::size_t spawns_from = 0, spawns_to = 0; };
+    std::vector<Populated> populated;
     // Room1 creation is act-wide in game.exe: FUN_0061b190 can walk a near
     // list containing rooms from either side of a level edge. Preserve that
     // order so shared tiles see only rooms which were already up.
@@ -97,6 +127,9 @@ struct Spawning {
     // The game's quest words (World::game_bits, a d2d::rules::QuestBits), as
     // the town markers' inits read them (FUN_00544760).
     std::array<std::uint8_t, 96> game_quests{};
+    // The Seven Tombs record (13, FUN_00543640): +9 open, +0xc its state, as a2q4's palace inits read it.
+    bool tombs_open = false;
+    int tombs_state = 0;
     std::uint8_t room_sweep_frame = 0;                      // FUN_0052d870 calls FUN_0052d240 every 12th frame
     // a3q5's record 0x13, its data +0xc: Khalim's Will done by a player at the
     // join (word 0x12 bit 0, FUN_005bb480): the compelling orb comes up broken.
@@ -108,23 +141,28 @@ struct Spawning {
     d2d::rules::MarkerRecords marker_records;
     const Level* room_level = nullptr;                     // the player's room
     int room = -1;
-    // The client's status-2 list (the act's +0x294, FUN_0061b210 adds at
-    // its tail) and FUN_0061b920's state: the cursor (+0x460), the frames
-    // to the next bring-up (+0x45c) and the room1s made since (+0x98).
-    std::vector<std::pair<const Level*, std::size_t>> client_ring;
-    std::optional<std::pair<const Level*, std::size_t>> client_ring_cursor;
-    std::uint8_t client_ring_countdown = 5;
-    std::uint8_t client_made = 0;
+    // One act's client status-2 list (act +0x294, FUN_0061b210 adds at its
+    // tail) and FUN_0061b920's state: cursor (+0x460), frames to the next
+    // bring-up (+0x45c) and room1s made since (+0x98).
+    struct ClientRing {
+        std::vector<std::pair<const Level*, std::size_t>> list;
+        std::optional<std::pair<const Level*, std::size_t>> cursor;
+        std::uint8_t countdown = 5;
+        std::uint8_t made = 0;
+    };
+    std::array<ClientRing, 5> client_rings;
 };
 Spawning start_spawning(const GameData& game_data, int difficulty);
 // The player at (x, y), cells, in `level`: rooms coming into play round the player's room populate, newest
 // first.
 std::vector<std::pair<const Level*, std::size_t>> player_moved(const GameData& game_data, Spawning& spawning, const Level& level,
                                                                  float x, float y, bool arrived);
-// A client frame's FUN_0061b920: one room of the status-2 list without a
-// room1 comes up each 5 frames (player_moved fills the list).
-void step_client_ring(const GameData& game_data, Spawning& spawning);
 struct RoomPosition { const Level* level; float cell_x, cell_y; };
+// A client frame's FUN_0061b920: one room of each active act's status-2 list
+// without a room1 comes up each 5 frames. With `players`, each active act's
+// list is synced across all players in that act before stepping.
+void step_client_ring(const GameData& game_data, Spawning& spawning,
+                      std::span<const RoomPosition> players = {});
 bool age_live_room(Spawning::LevelState& state, std::size_t room, bool held);
 // FUN_0052d240: every twelfth server frame, age live room1s not held by a
 // player's depth-1 near set and release those older than ten sweeps. Returns

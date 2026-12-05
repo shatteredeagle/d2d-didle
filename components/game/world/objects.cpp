@@ -9,6 +9,7 @@
 #include "cues.hpp"
 #include "fight.hpp"
 #include "gamedata.hpp"
+#include "internal.hpp"
 #include "level.hpp"
 #include "log.hpp"
 
@@ -31,6 +32,7 @@
 #include <town_npcs.hpp>
 #include <uniques.hpp>
 #include <units.hpp>
+#include <wear.hpp>
 
 #include <algorithm>
 #include <array>
@@ -53,10 +55,26 @@
 namespace d2d::game {
 
 // A blast's damage taken (FUN_0057c6c0): life under one point after it is 0.
-static void take_blast(std::int64_t& life, int taken) {
+void take_blast(std::int64_t& life, int taken) {
     if (taken <= 0) return;
     life -= taken;
     if (life < 256) life = 0;
+}
+
+// A fire blast's damage and gear fire absorb (FUN_005dfa00 type 1 -> FUN_0057c1e0 -> FUN_0057c6c0):
+// MDR (stat 35 << 8) before fire resist (stat 39, clamped to [-100, 100]), then % absorb (capped at 40%)
+// and flat absorb (FUN_0057bf10); FUN_0057a980 heals the absorbed total capped at max_life BEFORE
+// subtracting the damage total from life, and life under one point after it is 0.
+void take_fire_blast(std::int64_t& life, std::int64_t max_life, int damage, int mdr, int fire_res, int abs_pct, int abs_flat) {
+    if (life < 256 || damage <= 0) return;
+    const int clamped_res = std::clamp(fire_res, -100, 100);
+    const int fine = d2d::rules::elemental_fine(damage, mdr << 8, clamped_res, true, abs_pct, abs_flat);
+    const int took = d2d::rules::elemental_took(damage, mdr << 8, clamped_res, true, abs_pct, abs_flat);
+    if (took > 0) life = std::min(life + std::int64_t(took), max_life);
+    if (fine > 0) {
+        life -= fine;
+        if (life < 256) life = 0;
+    }
 }
 
 // Operating a shrine (FUN_00583c70: its Shrines.txt effect) or a chest
@@ -138,6 +156,11 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             wirt_gold.emplace(std::pair{ level, npc_index }, WirtGold{ now_ms + 10 * kTickMs, 0, here });
             return;
         }
+        if (const int operate_id = object.operate_fn; operate_id == d2d::rules::operate_fn::kBurningSoul || operate_id == d2d::rules::operate_fn::kJungleStash
+                                                       || operate_id == d2d::rules::operate_fn::kEvilUrn) {
+            operate_clickable(npc_index, now_ms);
+            return;
+        }
         // A trap object (30: "a trap", the exploding chest; FUN_00581cd0), in
         // mode 0: a physical then a fire blast on its opener (FUN_005dfa00
         // types 0, 1: blast), then mode 1; its event 1 (FUN_005417d0,
@@ -146,10 +169,12 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             if (operated.contains({ level, npc_index })) return;
             const auto& fighter = actor->player_combat;
             auto& life = actor->character.stats.values[d2d::d2s::kLife];
+            const auto max_life = actor->character.stats.values[d2d::d2s::kMaxLife];
             for (int kind = 0; kind < 2; ++kind) {
                 const int damage = blast(object, actor->player.x, actor->player.y, 2, life, int(actor->character.stats.get(kLevel)),
                                          int(actor->character.stats.get(kDex) + actor->psum[kDex]), fighter.defense);
-                take_blast(life, kind ? d2d::rules::blast_taken(damage, fighter.mdr, fighter.res[0]) : d2d::rules::blast_taken(damage, fighter.dr_flat, fighter.dr_pct));
+                if (kind != 0) take_fire_blast(life, max_life, damage, fighter.mdr, fighter.res[0], fighter.absorb_pct[0], fighter.absorb_flat[0]);
+                else take_blast(life, d2d::rules::blast_taken(damage, fighter.dr_flat, fighter.dr_pct));
                 actor->struck_by = { 2, object.object_id };
             }
             operated[{ level, npc_index }] = now_ms;
@@ -182,11 +207,11 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
         if (const int operate_id = object.operate_fn; operate_id == d2d::rules::operate_fn::kCasket || operate_id == d2d::rules::operate_fn::kUrn || operate_id == d2d::rules::operate_fn::kBarrel || operate_id == d2d::rules::operate_fn::kCorpse) {
             if (operate_id == d2d::rules::operate_fn::kBarrel && actor->pmode < 0) {
                 actor->swing_skill = 0;
-                actor->attack_mon = -1;
+                actor->attack_mon = actor->attack_player = -1;
                 actor->seq = {};
                 actor->smove = {};
                 actor->kicks_left = 0;
-                actor->player.dir = direction16(object.x - actor->player.x, object.y - actor->player.y);
+                fight.turn_toward(object.x, object.y);
                 fight.set_pmode(kModeKK, now_ms);
             }
             const auto [opened, drops] = open();
@@ -433,12 +458,14 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
             d2d::log::info("Khalim's Will: the compelling orb broken");
             return;
         }
-        // The Gidbinn's altar (OperateFn 31, FUN_005b9b40): mode 1, and the
-        // first use starts a3q3's timer (7 ticks: the guardians).
+        // The Gidbinn's altar (OperateFn 31, FUN_005b9b40): only in mode 0 (not
+        // used, nor put in 2 by its InitFn), to mode 1, and the first use starts
+        // a3q3's timer (7 ticks: the guardians). A refused use leaves it in 0.
         if (object.operate_fn == d2d::rules::operate_fn::kGidbinnAltar) {
-            if (hosted_quests || operated.contains({ level, npc_index })) return;
-            operated[{ level, npc_index }] = now_ms;
+            const auto altar_mode = doors.find({ level, npc_index });
+            if (hosted_quests || operated.contains({ level, npc_index }) || (altar_mode != doors.end() && altar_mode->second.mode != 0)) return;
             if (!blade.use_altar(quests())) return;
+            operated[{ level, npc_index }] = now_ms;
             to_mode(1);
             gidbinn_in = d2d::rules::quest_timer_steps(d2d::rules::BladeQuest::kTimerTicks);
             gidbinn_altar = npc_index;
@@ -524,12 +551,31 @@ auto World::operate(int npc_index, std::uint32_t now_ms, int force ) -> void {  
         const auto& shrine = game_data->shrines[std::size_t(row)];
         auto& stat_values = actor->character.stats.values;
         d2d::rules::shrine_recharge(shrine, stat_values[kLife], stat_values[kMaxLife], stat_values[kMana], stat_values[kMaxMana]);
-        // A booster's state ends the one before (curse = 1, FUN_0056e970);
-        // the stamina state's end (FUN_00583a40) and its start fill stamina.
-        if (auto boost = d2d::rules::shrine_boost(shrine, actor->player_combat.attack_rating); !boost.empty()) {
-            if (shrine.code == 14 || shrine_code(actor->boost.shrine) == 14) stat_values[kStamina] = stat_values[kMaxStamina];
-            actor->boost = { row, std::move(boost), now_ms + std::uint32_t(shrine.duration) * 40u, actor->next_effect_instance() };
+        // A booster's state shares the player's 0x20 curse slot (States.txt curse = 1,
+        // FUN_0056e970): Stamina Shrine refills stamina before FUN_00582800 (FUN_00583a70,
+        // 0x583ac9); then curse_resistance (stat 109) >= 100 refuses the state without
+        // disturbing an existing curse or shrine, else positive values below 100 shorten
+        // its duration while negative values lengthen it, any prior 0x20 state is removed
+        // (calling FUN_00583a40's stamina refill when a stamina shrine comes off) and the
+        // new boost is installed.
+        // FUN_00583840 hands Attack's node (skill 0) to FUN_00583740, so the weapon's melee mastery even
+        // just after a throw, whose own fighter holds the throw mastery (Hero::attack_ar_pct).
+        const auto& fighter = actor->player_combat;
+        const auto* held = d2d::rules::wielded_weapon(game_data->rules, actor->character.items);
+        const auto& item_info = game_data->rules.item_info;
+        const bool potion = held && item_info.contains(held->code) && item_info.at(held->code).type == "tpot";
+        const int class_index = std::clamp(actor->character.character_class, 0, 6);
+        const int rating = d2d::rules::shrine_rating(fighter.ar_base, actor->attack_ar_pct, game_data->class_gains[std::size_t(class_index)].to_hit, potion);
+        if (auto boost = d2d::rules::shrine_boost(shrine, rating); !boost.empty()) {
+            if (shrine.code == 14) stat_values[kStamina] = stat_values[kMaxStamina];
+            if (const auto frames = d2d::rules::curse_duration(shrine.duration, int(actor->psum[kCurseResistance]))) {
+                if (shrine_code(actor->boost.shrine) == 14) stat_values[kStamina] = stat_values[kMaxStamina];
+                actor->curses[0] = {};
+                actor->boost = { row, std::move(boost), now_ms + std::uint32_t(*frames) * 40u, actor->next_effect_instance() };
+                fight.update_fighters(now_ms);
+            }
         }
+        // The client's FUN_004bd550: the row's Code (FUN_00621b70, object data +8) picks the sound.
         if (const auto sound = d2d::rules::shrine_sound(shrine.code); !sound.empty()) cues.cue(sound, now_ms, object.x, object.y);
         // Portal (FUN_00582a30): the free spot nearest the player for a size
         // 3 (FUN_0064e7b0, mask 0x1c09), then the town portal from 5
@@ -778,7 +824,7 @@ auto World::slime_doors_on(std::uint32_t now_ms) -> void {
             using namespace d2d::rules::operate_fn;
             const bool quest_portal = std::ranges::contains(std::array{ d2d::rules::object_ids::kLastPortal, d2d::rules::EveQuest::kChamberPortal, d2d::rules::EveQuest::kThronePortal,
                                                                         d2d::rules::EveQuest::kLastPortal }, door.object_id);
-            if ((!quest_portal && !std::ranges::contains(std::array{ kSlimeDoor, kGate, kStairs, kDuranceStairs }, door.operate_fn)) || !fight.near_players(door.x, door.y)) continue;
+            if ((!quest_portal && !std::ranges::contains(std::array{ kSlimeDoor, kGate, kStairs, kDuranceStairs, kBurningSoul }, door.operate_fn)) || !fight.near_players(door.x, door.y)) continue;
             const int on_ticks = object_op_ticks(door);
             if (on_ticks < 0) continue;
             const std::uint32_t on_ms = state.when + std::uint32_t(on_ticks) * kTickMs;
@@ -787,7 +833,7 @@ auto World::slime_doors_on(std::uint32_t now_ms) -> void {
     }
 
 // A monster's door at a think (FUN_005b0f50): of the level's closed (mode
-// 0) IsDoor objects, the nearest under 9 subtiles squared (FUN_005dd0b0
+// 0) IsDoor objects (FUN_005dcd50: FUN_00621a70, objects.txt +0x13a), the nearest under 9 subtiles squared (FUN_005dd0b0
 // mode 8, rules::door_pick); with MonsterOK, FUN_00584540 operates it
 // (OperateFn 8) when in reach (FUN_00623660, rules::object_reach). Found,
 // the monster stands 5 either way. The doors come in the search's order:
@@ -842,7 +888,10 @@ auto World::explode(int npc_index, std::uint32_t now_ms) -> void {
         // anyone come in since is ahead of all. Keys: a unit's room_stamp x 2; a group barrel one
         // past its room's newest preset monster still there (else one short of its oldest
         // populate monster); a preset barrel 0.
-        auto nearby = [&](float x, float y, float subtiles) { return std::hypot(x - barrel.x, y - barrel.y) * 5 <= subtiles; };
+        // FUN_00584240 tests each player/monster with FUN_00641890(unit, &barrel_pos, 3): integer-subtile dx^2 + dy^2 <= 9.
+        const auto subtile = [](float cells) { return int(std::floor(cells * 5)); };
+        const int barrel_x = subtile(barrel.x), barrel_y = subtile(barrel.y);
+        auto nearby = [&](float x, float y, int subtiles) { return d2d::rules::area_reach(subtile(x) - barrel_x, subtile(y) - barrel_y, subtiles); };
         const int room = room_of(*level, barrel.x, barrel.y);
         const auto in_room = [&](float x, float y) { return level->rooms.empty() || room_of(*level, x, y) == room; };
         enum class Kind { player, merc, pet, monster, other_barrel };
@@ -911,9 +960,9 @@ auto World::explode(int npc_index, std::uint32_t now_ms) -> void {
                 if (!pet.monster.alive() || pet.monster.mode == "DD" || !nearby(pet.monster.unit.x, pet.monster.unit.y, 3)) break;
                 Player* const was = actor;
                 act_as(*entry.player);
-                const auto target = pet.monster.target(*game_data);
+                const auto pet_fighter = fight.pet_foe(pet).fighter;
                 const int damage = d2d::rules::blast_taken(blast(barrel, pet.monster.unit.x, pet.monster.unit.y, game_data->monsters.types[std::size_t(pet.monster.type)].size,
-                                                                 pet.monster.life_fine(), pet.monster.stats.level, 0, pet.monster.stats.armor_class), 0, target.res[0]);
+                                                                 pet.monster.life_fine(), pet.monster.stats.level, 0, pet_fighter.defense), 0, pet_fighter.dr_pct);
                 fight.pet_hurt(pet, damage >> 8, now_ms, 0, false, damage & 0xff);
                 act_as(*was);
                 break;
@@ -921,9 +970,9 @@ auto World::explode(int npc_index, std::uint32_t now_ms) -> void {
             case Kind::monster: {
                 auto& monster = fight.monsters[entry.index];
                 if (!monster.alive() || monster.mode == "DD" || !nearby(monster.unit.x, monster.unit.y, 3)) break;
-                const auto target = monster.target(*game_data);
+                const auto target = fight.target_of(entry.index, monster.align != 2, now_ms);
                 const int damage = d2d::rules::blast_taken(blast(barrel, monster.unit.x, monster.unit.y, game_data->monsters.types[std::size_t(monster.type)].size,
-                                                                 monster.life_fine(), monster.stats.level, 0, monster.stats.armor_class), 0, target.res[0]);
+                                                                 monster.life_fine(), monster.stats.level, 0, target.armor_class), 0, target.res[0]);
                 if (hurt(*game_data, monster, damage >> 8, now_ms, damage & 0xff)) fight.killed(entry.index, now_ms);
                 break;
             }

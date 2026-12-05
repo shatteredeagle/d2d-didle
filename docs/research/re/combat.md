@@ -52,8 +52,10 @@ heals what it took, capped at max life, one record at a time: a 100-point cold b
 at 90 of 100 life with 20 percent cold absorb leaves 20 (heal to 100, then 80), and a blow that
 would kill can be survived because the heal comes first. `rules::absorbed_fine`,
 `rules::elemental_took`, `rules::absorb_heal`, `Fighter::absorb_pct` / `absorb_flat`,
-`StruckBlow::Part::took`; used by `monster_blow`, the armors' recompute (`elemental_fine`) and
-`Fight::hurt_side`. Oracle: `tools/emu/gear_absorb.py` (the player's life after one to three blows,
+`StruckBlow::Part::took`; used by `monster_blow`, `Fight::monster_auras` (Aura Enchanted pulses
+through `FUN_0056b7e0` walk/LOS/town filter and `FUN_0056c8e0` → `FUN_0057c1e0` MDR-before-resist
+plus gear absorb; oracle `tools/emu/monster_aura_pulse.py`, `test_monster_aura_pulse`), the armors'
+recompute (`elemental_fine`) and `Fight::hurt_side`. Oracle: `tools/emu/gear_absorb.py` (the player's life after one to three blows,
 FUN_0057c6c0 run for real) against `test_gear_absorb --life`. game.exe's functions test no unit
 type (FUN_0057c6c0's own type-1 test is a MonStats flag of the class row, 0x57c76a, which the
 hirelings' rows pass), so a mercenary whose stats carry absorb takes it the same:
@@ -187,10 +189,14 @@ FUN_00563560:
 3. stacking, FUN_00560020: a scroll (0x16) into an inventory tome of its
    Books kind with room (FUN_0063c3b0, FUN_0055ffa0 / FUN_0055ef20); a tome
    (0x12) into one (FUN_0055d370): past its maxstack the picked one keeps
-   the rest on the ground; a stackable AutoStack type into the inventory's
-   matching stacks (FUN_0055d0d0, FUN_0063c200, the match FUN_0062c850:
-   class, quality, flags, stats 0x15–0x18, 0x9f, 0xa0; max FUN_006295b0:
-   maxstack + stat 254, ≤ 511), the rest placed on.
+   the rest on the ground; a stackable AutoStack type into matching stacks
+   (FUN_0055d0d0: for a quiver, FUN_0062e740, equipped body stacks first via
+   FUN_0063c2f0 — grid 0, slots 1..12 — then inventory stacks via FUN_0063c200;
+   other AutoStack types inventory only; the match FUN_0062c850: class,
+   quality, qsub, stackable, ethereal, plain quality, stats 0x15–0x18, 0x9f,
+   0xa0, and 0 sockets; max FUN_006295b0: maxstack + stat 254, ≤ 511; full
+   absorb carries lower durability stat 0x48; oracle:
+   `tools/emu/pickup_autostack.py`), the rest placed on.
 4. FUN_0055d710 (mode 0): into a free body location. Only an identified
    item the player can use (FUN_0062eaf0), of a type with BodyLoc1/2 and
    Body (FUN_0062fdf0), not broken (0x100) or flagged 0x4000
@@ -226,9 +232,9 @@ LAB_00461101) swings Attack instead, silently (skills.md "Can the skill
 go now"; `tools/emu/skill_status.py client`). The
 server (FUN_0056f640) just drops a skill it can't pay for. d2d:
 `Fight::need_mana`.
-d2d: rules::pick_up, Loot::take. ponytail: no step 4; stacks match by
-code; the voice's repeat guard; the doubling rolls d2d's rng; no
-shift-click to the hireling.
+d2d: rules::pick_up (`test_pickup_autostack`), Loot::take. ponytail: the
+voice's repeat guard; the doubling rolls d2d's rng; no shift-click to the
+hireling.
 
 ## Regeneration — who can die to poison
 
@@ -328,8 +334,14 @@ the state-list owner needed to credit a later poison kill.
 
 ## Damage — FUN_0057b7d0, FUN_0057b420
 
-- Physical (FUN_0057b420): `min` / `max` = stats 21 / 22 (23 / 24 for a
-  second weapon; 1 / 2 barehanded) + stat 111, in 256ths. The weapon's own
+- Physical (FUN_0057b420): `min` / `max` = stats 21 / 22 (23 / 24 when
+  `FUN_0063d340` says two-handed, 2; 1 / 2 barehanded) + stat 111, in 256ths.
+  `FUN_0063d340` on the two hand slots: both full, 1 when `FUN_0062a1e0`
+  holds for either (a player Barbarian and the item's Items +0x13d,
+  1or2handed), else 2 when either is 2handed (`FUN_006289c0`, Items +0x11c),
+  else -1; one, 2 when it's 2handed or `FUN_0062a1e0` holds. So a 1or2handed sword is two-handed
+  (2handmindam / 2handmaxdam) for anyone but a Barbarian holding something
+  beside it (`rules::hands_wield`, `tools/emu/weapon_wield.py`). The weapon's own
   enhanced damage is already in them (ItemStatCost op 13 applies stats
   17 / 18 to the item's own damage). One percentage `p` = the skill's
   enhanced damage + stat 25 (`damagepercent`) + str × StrBonus / 100 +
@@ -406,6 +418,31 @@ the state-list owner needed to credit a later poison kill.
   lightning +0x1c, cold +0x24, magic +0x20), 8 (poison damage +0x28) and
   9-11 (+0x38, +0x3c, +0x40); not on 5-7 (cold length +0x30, freeze
   length +0x34, poison length +0x2c), read from game.exe's bytes.
+  A player on a player is 17 with no call (`0x57c089` straight to
+  `0x57c0b6`). d2d: `rules::player_target` (a player as a player's blow
+  strikes it: its defense with stat 33 / 32, block a third running, Weapon
+  Block, dodge / avoid / evade, stat 34 off the physical and stat 35 off
+  fire, lightning, cold and magic before the percents, the elements kept in
+  256ths, a field under 0 summed; Crushing Blow's divisor 10, `FUN_005bffc0`
+  0x5c003c) and `rules::player_blow`. V: `tools/emu/pvp_reduce.py`, 4000
+  records, 0 differ (2026-12-02; `test_pvp --reduce`). Vengeance's share and
+  the gear's element are one field: `FUN_0057b420` writes the share in the
+  record's fire / lightning / cold, and `FUN_0057b7d0` passes that field to
+  `FUN_0057a8e0` (0x57b940..0x57b9b5), which adds the gear's roll to it, so
+  the pair and MDR come off the sum once (`player_blow`, `test_pvp`). The
+  crush is not in the record's total (above): the total is clamped at 0
+  first, the crush's life after it. A player's record keeps its physical
+  before the reduction (`Blow::phys_raw_fine`, `Taken::raw`), which Bone
+  Armor and Energy Shield take from first (event 0xb, 0x57c2fc), and its
+  total before the clamp (`Blow::sum`, `Taken::sum`), so an absorb that
+  empties a physical left under 0 gives that part back to the total. The
+  crush goes apart (`Taken::crush_fine`, off the life before the records),
+  out of the get-hit's size. A missile's own row on a player is in the same
+  record: `FUN_0057c1e0` takes the flat reduction off its physical and the
+  MDR off its element as off the weapon's (`missile_blow`, `test_pvp`). Its
+  element joins the owner's share of the same element in one field
+  (FUN_0064b860's record, `rules::missile_record`), so the MDR comes off the
+  sum once (`Blow::elem_raw_fine` / `elem_fine`).
   d2d: the prime-evil pairs in `rules::monster_blow`; the hireling on a
   boss as `Target::pair_pct` (`Fight::merc_target`: the merc's swings
   and missiles), DifficultyLevels HireableBossDamagePercent 50 / 35 / 25.
@@ -637,6 +674,7 @@ no get-hit, stunned or not. d2d: `record_gets_hit`, `hurt`'s
 Iron Maiden's on a player's blow in `Fight::hurt_side`),
 `tests/game/test_soft_hit_no_get_hit.cpp`, oracle `tools/emu/soft_hit.py`.
 Static Field's own blow (`Fight::spot`) does not pass it yet.
+
 It returns 1 (too small) for a frozen unit (state 1, `FUN_00639df0`), a
 record whose poison [10] equals its total [0x13], or a total under 0x100;
 else the divisor d comes from the hit class through the jump table at
@@ -679,6 +717,29 @@ fields in 256ths, so an element with under a point left still marks. d2d:
 and mark, the pool after the frame): no difference on 100,000 records each
 for seeds 1 and 7. It has no reduction and no resistance on the defender
 (`monster_damage.py` and `cyclone_armor.py` have those).
+
+## Thorns' damage back (FUN_005d10c0, FUN_005bf670)
+
+Thorns' percent (stat 0x83, `thorns_percent`: its aura's event `FUN_005d10c0`,
+raised as a melee hit lands on its holder) is a record of its own: nothing at
+a percent of 0 or less; a player striker or a hireling (`FUN_0063ee90`) takes
+(pct + 4) / 8 (0x5d10e3..0x5d1101), nothing when that is 0; else +8 =
+`FUN_00483360`(the hit's +8, pct, 100) (0x5d1122), flags 0x4021, +0x60 0x8d,
+through `FUN_0057c6c0` on the striker, so its damage reduction applies
+(`FUN_0057c1e0`; a player's or a hireling's at most 50, `FUN_0057be00`
+0x57bed5). The hit's +8 is its physical after the struck unit's reduction: the
+hit's elements don't count. d2d: `rules::thorns_back_fine`, the monster's
+swing (`monster_update`) and a pet's hit on a player
+(`Fight::pet_hits_player`), oracle `tools/emu/thorns_aura.py`,
+`tests/test_thorns_aura.cpp`. The flat thorns (stat 78, `FUN_005bf670`: +8 =
+thorns << 8) and the lightning ones (stat 128, `FUN_005bf720`: +0x1c) are
+records of their own the same way, through the striker's physical or lightning
+resistance (`tools/emu/death_blast_thorns.py` runs the first). A hireling's
+thorns on a MonStats boss take the difficulty's HireableBossDamagePercent
+first, as its other records do (`FUN_0057c060` 0x57c0db..0x57c101, applied
+with `FUN_00483360` at 0x57c2d4). So does a merc's Iron Maiden reflection:
+`FUN_005c5f50` hands `FUN_0057c6c0` the struck unit as the record's attacker
+(0x5c60a7..0x5c60b1; `tools/emu/iron_maiden.py` checks it).
 
 ## Approximations still in the port (marked `ponytail:` in code)
 
@@ -793,6 +854,18 @@ for seeds 1 and 7. It has no reduction and no resistance on the defender
   used skill), which decides a knock during a swing or cast, nor the
   `unit + 0x60` branch (a player holding a cursor item is refused mode 4 from
   modes 0..20: run; mode 0x13 the same way: read).
+- **Next hit always misses** (bugs.md 146, issue #863). An attack that comes in a get-hit or block
+  starts nothing: `FUN_0057edd0` refuses A1, SC and SQ from GH (4) and BL (9) whether a mode-end
+  event is queued or not (run in the emulator, as `mode_switch.py` with new modes 7, 10 and 0x12),
+  and `FUN_00580a70` returns with nothing sent (0x580ae3 -> 0x580b63). game.exe's client starts the
+  swing on its own player before it sends the click (`FUN_00481030` -> `FUN_00480c10`, then
+  `FUN_00480b40`) and gates the click on its own copy of the mode (`FUN_00464600`: 4 and 9 refuse),
+  so a click between the server's get-hit or block and the client hearing of it is drawn as a swing
+  that never happens. Nothing carries to the next attack: an attack start clears unit +0xc4 bit
+  0x40 (`FUN_0057fe90`, `FUN_0057fef0`, the flag that holds a mode's do) and GH clears the used
+  skill (`FUN_0057fe30`, `FUN_00620210(unit, 0)`). d2d drops a command in GH or BL
+  (`World::apply`, `actor->pmode >= 0`) and its local client draws the World's mode, so it
+  doesn't arise there. Not checked: d2d's net client against a game.exe host.
 - **A hit interrupts a swing or cast only if its skill's `interrupt` is set** (`FUN_005809d0`
   asks `FUN_0057edd0`, then, as its fifth argument is 0, `FUN_0057eec0(unit, new mode, 1,
   used skill 0)`; the call at 0x57d383 is the get-hit). `FUN_0057eec0` refuses mode 4 and 9
@@ -980,12 +1053,21 @@ of life) / length, [0xc] cold length, [0xd] freeze length.
     together; in single player (game type 3) no more than what leaves level
     × 500, and only from the purse; the rest of the purse falls where the
     player dies (`FUN_00535510`, split into piles by `FUN_0055a090`); the
-    purse goes to 0 and goldlost (stat 175) holds the loss.
+    purse goes to 0 and goldlost (stat 175) holds the loss. Killed by a
+    player (the killer of type 0, or of type 1 whose owner `FUN_0058f0d0`
+    is a player: the flag at `[ebp-8]`, 0x535850 / 0x53586f), the loss
+    itself falls instead (0x53590d), its piles taken off the purse
+    (`FUN_00535510` → `FUN_00530ea0` on stat 0xe), and the rest of the
+    purse stays: the jump to 0x5359b4 skips the zeroing at 0x5359a8.
+    Outside single player a loss over the purse takes the difference from
+    the stash first (0x5358b1..0x535908). d2d: `World::death_penalty`, a
+    pet's owner by `Fight::pet_owner` (tests/game/test_pvp_world.cpp,
+    tests/game/test_pet_strikes_player.cpp).
 - **The slain message** (`FUN_0054d8a0`, from `FUN_00580ec0` only when it has
   a killer, 0x580ff2): a player's death puts it in mode 0 through
   `FUN_0057cee0` (`FUN_00580a70(0, 0, attacker type, attacker id)`), the
   attacker that dealt the record, so the death mode's unit is the killer; a
-  monster owned by a player (`FUN_0058f0d0` returns a type-0 unit; a monster owner stays as it is, 0x54d8a0..0x54d8d6) is put on that player. d2d has no pet or merc blow on a player (no PvP) and its minions' owners are monsters, so nothing reaches that swap: not ported, no test can fail on old code. The
+  monster owned by a player (`FUN_0058f0d0` returns a type-0 unit; a monster owner stays as it is, 0x54d8a0..0x54d8d6) is put on that player. A player's own blow names that player (killer type 0: `Fight::hit_player`, `Fight::player_missile_hits`, `World::killer_name`); a revived pet's swing at a player its owner is hostile to (its search's enemy test `FUN_005dca70` → `FUN_00554200` takes both to their owners: `Foe::hostile`, `Fight::pets_turn`, `Hero::pet_hits`) names its owner (`Fight::pet_owner`, tests/game/test_pet_strikes_player.cpp). A NecroPet's search (golems, skeletons, mages, the Valkyrie) takes those players too (`Fight::pet_nears`, room-ordered with the monsters; a player size 2, threat 14), and its swing or shot at one is the pet's (`Fight::pet_attack_player`, `Fight::pet_hits_player`, a shot's `Missile::pet`): no leech for the owner; on a melee hit Clay Golem's item_slow (`FUN_005c0310`, at most 50 on a player, 0x5c034d; state 0x18 for 0x2ee frames, 0x5c0400) and the player's thorns on the pet; Blood Golem's steal (`FUN_005c6530`) takes nothing off a player, whose alignment 2 fails `FUN_006259b0` (tests/game/test_necropet_strikes_player.cpp). The traced pets (`Fight::pet_think_turn`: wolves, bears, vines, sentries, the Hydra, the Shadows) take them too: the mode 5 foe, a sentry's or vine's mode 6 (`FUN_005dc970` takes a player: `Fight::pet_second_foe`), and the Shadow Master's unit list (a player of type 0, its foe, never worth chasing: `FUN_005eb650` takes monsters); their swings, shots, breaths, Vine Attack and a Shadow's missiles at a player are the pet's (tests/game/test_traced_pet_strikes_player.cpp). A pet's enemy aura (`Fight::pet_aura`: `FUN_005cf3a0` / `FUN_005d0920` → `FUN_0056b7e0`) takes them through its aurafilter (`player_takes`: kPlayers, kEnemies), the record the pet's; Holy Freeze's callback (`FUN_005d07c0`) gates only a monster on its coldeffect, and its shatter roll steps the player's seed (tests/game/test_pet_aura_player.cpp), d2d has no merc blow on a player, and its minions' owners are monsters. The
   builder fills S->C 0x5a at 0x54d91f: event 6, colour 4, +3 the killer's
   class (unit +4, -1 none), +7 its unit type (6 none), the dead player's
   name, and the killer's name (a player) or SuperUnique row (+0x18, a
@@ -1036,21 +1118,32 @@ of life) / length, [0xc] cold length, [0xd] freeze length.
   otherwise life, mana and stamina full, and the player goes to the act's
   town at its start.
 - **Taking one's corpse** (`FUN_0057fb70`): its experience back to the
-  player; each item (`FUN_00562f30`) to its body location when that's free
-  and its requirements are met, else to the inventory; the corpse goes
-  when nothing's left on it.
+  player; `FUN_00562f30` then runs two phases — Phase 1 repeats body
+  locations 1..12, deferring gear short of its requirements for a later
+  pass while sending wearable gear whose slot is blocked straight to the
+  inventory, and Phase 2 auto-equips/belts then stows whatever remains;
+  the corpse goes when nothing's left on it.
   The worn pass (`FUN_00562f30`): body locations 1..12 of the corpse, in
-  order, passes repeated while one moved something. An item whose
-  requirements pass (`FUN_0062eaf0`) goes to `FUN_0055f2d0(player, item,
-  &A, &B, &loc)`, A the player's item at its location, B the one at the
-  other side's (`FUN_0055f240`: 4 <-> 5, 6 <-> 7 the rings, 0xb <-> 0xc).
-  Both free: it fits. Both taken: no. A taken, B free (0x55f32f..): it
-  goes to the other side instead, with A as its pair. For a hand the pair
-  is then checked (a bow with what it Shoots, a quiver only with its bow,
-  two weapons only for a Barbarian (class 4) or an Assassin with two claws
-  (type 0x43), else one weapon; a monster unit (the merc) any two); a ring
-  needs nothing more. No: to the inventory now (`FUN_005600a0`); fits:
-  worn (event 4, `FUN_00543d80`).
+  order, passes repeated while one moved something (`0x562f70..0x563179`;
+  `tools/emu/corpse_pickup_passes.py`). An item short of its requirements
+  (`FUN_0062eaf0`) stays on the corpse for the next pass so a later slot's
+  `+Str`/`+Dex` can unlock it; one whose requirements pass goes to
+  `FUN_0055f2d0(player, item, &A, &B, &loc)`, A the player's item at its
+  location, B the one at the other side's (`FUN_0055f240`: 4 <-> 5,
+  6 <-> 7 the rings, 0xb <-> 0xc). Both free: it fits. Both taken: no.
+  A taken, B free (0x55f32f..): it goes to the other side instead, with A
+  as its pair. For a hand the pair is then checked (a bow with what it
+  Shoots, a quiver only with its bow, two weapons only for a Barbarian
+  (class 4) or an Assassin with two claws (type 0x43), else one weapon;
+  a monster unit (the merc) any two); a ring needs nothing more. Active
+  slots 1..10 (`mode 3`) run `FUN_0063d1d0` and apply item stats
+  (`FUN_0055c2c0`); weapon-switch slots 11..12 (`mode 4`, `0x5630fa`)
+  skip both. Blocked: to the inventory now (`FUN_005600a0`); fits: worn
+  (event 4, `FUN_00543d80`). Phase 2 (`0x56319d..0x563335`) then walks
+  whatever remains (still-unwearable worn gear and any held cursor item),
+  first trying auto-equip (`FUN_00562e00`) and belt (`FUN_0062bad0` /
+  `FUN_0063c790`) while one moved, then the inventory grid
+  (`FUN_005600a0`), and ends with `FUN_0055dbc0`.
 - **Saving:** the d2s keeps a corpse list after the player's items ("JM",
   count, then 12 bytes and an item list each; `FUN_00533850` makes them
   again on joining).
@@ -1084,9 +1177,8 @@ of life) / length, [0xc] cold length, [0xd] freeze length.
 d2d: `World::death_penalty` / `make_corpse` / `take_corpse_items`
 (server.hpp), the View's `corpses` (drawn lying, clickable as -3000 - k),
 d2s `parse_corpse` / `write_save(..., corpse)`.
-ponytail: the gold pile isn't split; requirements aren't checked when
-items go back; a saved corpse lies by the camp's start (the save's x / y
-aren't read); goldlost isn't kept.
+ponytail: the gold pile isn't split; a saved corpse lies by the camp's
+start (the save's x / y aren't read); goldlost isn't kept.
 
 ## A unit's hit records — unit +0xac (SUnitDmg.cpp)
 
@@ -1200,3 +1292,15 @@ nothing was found reading or writing this field outside that same
 cluster.
 Re-check: `python3 tools/ghidra/fn.py 00553980`.
 
+## Hurricane active pulse — FUN_005c8380 (`srvactivefunc` 145)
+
+- **`FUN_005c8380`** (`__fastcall`, ECX the game, EDX the caster, stack `(skill_id, level)`, `RET 8`):
+  1. Validates `skill_id`, `level > 0`, valid `aurastate` (`+0x80`), and active state (`FUN_00639df0`); on failure cancels event 5 (`FUN_00540e60`) and returns 0.
+  2. In-town gate (`0x5c83e3..0x5c8436`): if `!(skill->flags[+5] & byte[0x6ce268])` (`InTown` bit 0) and `FUN_0061ab00(FUN_00620bb0(caster))` is nonzero, frees the state's stat list, clears the state (`FUN_00639db0(..., 0)`), cancels event 5, and returns 0 without rolling RNG.
+  3. Radius check (`0x5c844e..0x5c8462`): evaluates `aurarangecalc` (`+0x64`) via `FUN_00646ca0`; if `radius <= 0`, cancels event 5 and returns 0 without rescheduling or rolling RNG.
+  4. Reschedules event 5 for `game->frame (+0xa8) + FUN_004efc80(skill_id)` (`Param4`, `+0x154`), then checks `FUN_0061ab00(room)` a second time (`0x5c8496..0x5c84a8`): in town even with `InTown` set it keeps the state and timer but returns 0 without rolling or striking.
+  5. Zeroes one `0x70`-byte stack damage record, rolls physical (`FUN_0056e170`) then elemental (`FUN_0056e0c0`) ONCE on `caster->seed` before the area walk, ORs `ResultFlags` (`+0x12e`) into `+0x04` and `HitFlags` (`+0x130`) into `+0x00`, and calls `FUN_0056bad0(game, caster, 0, 0, radius, &dmg, skill->aurafilter (+0x50))`.
+- **`FUN_0056bad0`** defaults a 0 `aurafilter` to `0x8583` (`0x56bada`) and calls `FUN_0056b7e0` with callback `FUN_0056ba90` and `check_no_aura = 0`: `FUN_0056b7e0` tests integer-subtile squared distance (`FUN_006492a0 <= radius^2`) and `FUN_0056b3e0` (`aurafilter`; Hurricane's `42883 = 0xA783` enforces `kClearLine 0x200`, `kEnemies 0x8000`, `kSkipTownRooms 0x2000`, `kNotInTown 0x100`, `kUnitFlag4 0x80`, `kUnitFlag8 0x400`); `FUN_0056ba90` copies the single pre-rolled `0x70`-byte record (`rep movsd`) for each target and passes it to `FUN_0056b9c0`.
+
+Oracle: `tools/emu/hurricane_pulse.py` (`PASS 15/15`, `MUTATION PASS 5/5`, frozen into `tests/hurricane_pulse_cases.inc`).
+d2d: `Fight::buff_tick` (`components/game/fight/states.cpp`), verified by `tests/game/test_hurricane_pulse.cpp`.

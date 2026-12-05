@@ -73,9 +73,11 @@ auto World::cross_level() -> void {
             };
             if (split_levels) {                          // stage 9: this player crosses (with the host's screen's party, if theirs); that level has its own turn
                 Player* const mover = actor;
+                std::vector<const UnitState*> movers;
                 each_player([&](Player& player) {
                     if (&player != mover && (mover->own_screen || player.own_screen)) return;
                     shift(player.player);
+                    movers.push_back(&player.player);
                     player.target_x -= dx; player.target_y -= dy;
                     if (player.merc) shift(player.merc->unit);
                     fight.pets_cross(level, neighbour.level, dx, dy);
@@ -88,6 +90,7 @@ auto World::cross_level() -> void {
                     owe_returns(*neighbour.level);
                     d2d::log::info("{}: level {} at ({:.1f}, {:.1f})", player.character.name, level_name(*neighbour.level), player.player.x, player.player.y);
                 });
+                fight.monsters_cross(neighbour.level, dx, dy, movers);   // those after them come along, to its turn
                 return;
             }
             each_player([&](Player& player) {            // the party crosses together (one screen, one level)
@@ -130,7 +133,7 @@ auto World::go_alone(const Level* destination, float arrive_x, float arrive_y, c
             const auto [near_x, near_y] = traveller == mover ? std::pair{ arrive_x, arrive_y } : std::pair{ arrive_x + kAround[around % 4].first, arrive_y + kAround[around % 4].second };
             if (traveller != mover) ++around;
             const auto [free_x, free_y] = destination->nearest_free(near_x, near_y);
-            fight.pets_cross(from, destination, actor->player.x - free_x, actor->player.y - free_y);
+            fight.pets_relocate(from, destination, actor->player.x - free_x, actor->player.y - free_y, free_x, free_y);
             actor->events.push_back(ev::LevelChanged{ from, true });
             act1_enter(*from); act2_enter(*from); act3_enter(*from); act4_enter(*from); act5_enter(*from);   // swap_npcs' hooks, theirs alone
             if (const int to_act = d2d::rules::level_ids::act_of(destination->id); to_act != d2d::rules::level_ids::act_of(from->id)) set_act(to_act);
@@ -179,12 +182,12 @@ auto World::level_name(const Level& level) -> const char* {
 // hit, the host resolves it (Fight's hits guard on attack_mon < 0).
 auto World::display_swing(int skill, float x, float y, std::uint32_t now_ms) -> void {
         if (actor->pmode >= 0 || fight.dead()) return;
-        actor->attack_mon = -1;
+        actor->attack_mon = actor->attack_player = -1;
         actor->attack_skill = skill;
         actor->attack_charge = {};                    // the host spends the charge; this swing is for show
         actor->interact_npc = actor->pick_item = actor->take_warp = -1;
         actor->player.walking = false;
-        actor->player.dir = direction16(x - actor->player.x, y - actor->player.y);
+        fight.turn_toward(x, y);
         fight.start_swing(now_ms, true);
     }
 
@@ -255,7 +258,7 @@ auto World::arrive(const Level* destination, float arrive_x, float arrive_y, con
         if (split_levels) { go_alone(destination, arrive_x, arrive_y, how); return; }
         const auto [free_x, free_y] = destination->nearest_free(arrive_x, arrive_y);
         const float dx = actor->player.x - free_x, dy = actor->player.y - free_y;
-        fight.pets_cross(level, destination, dx, dy);
+        fight.pets_relocate(level, destination, dx, dy, free_x, free_y);
         actor->events.push_back(ev::LevelChanged{ level, true });
         const Level* from = level;
         const int from_act = act();
@@ -285,6 +288,7 @@ auto World::arrive(const Level* destination, float arrive_x, float arrive_y, con
         reopen_doors();
         std::tie(actor->player.x, actor->player.y) = level->nearest_free(actor->player.x, actor->player.y);   // off what the room just made
         loot.enter(level);
+        ground_rooms_up();                         // before the arrival can pick up a kept item past its time
         swap_npcs(from);
         actor->interact_npc = actor->pick_item = actor->take_warp = actor->take_portal = -1;
         if (level->id == d2d::rules::DenQuest::kDen) den.enter_den(quests());
@@ -352,14 +356,22 @@ auto World::death_penalty(std::uint32_t now_ms) -> void {
         std::int64_t lost = std::min(lvl, 20) * total / 100;
         if (total - lost < std::int64_t(lvl) * 500) lost = std::max<std::int64_t>(0, total - std::int64_t(lvl) * 500);
         lost = std::min(lost, purse);
-        if (purse - lost > 0 && !fight.remote_monsters) {     // a joined game: the host drops it (0x9c)
+        // Killed by a player (the killer of type 0, flag [ebp-8] at 0x535850): the loss itself drops (0x53590d), the
+        // rest of the purse kept (FUN_00535510 takes the piles off it; the purse isn't zeroed: 0x535934 -> 0x5359b4).
+        // Any other death drops what's left after the loss, which is gone, and empties the purse (0x5359a8).
+        // A monster killer whose owner is a player (FUN_0058f0d0, 0x535861: another player's pet, Fight::pet_owner)
+        // counts as that player.
+        const auto* owner_player = actor->killer.kind == 1 ? fight.pet_owner(actor->killer.id) : nullptr;
+        const bool by_player = (actor->killer.kind == 0 && actor->killer.id != actor->id) || owner_player != nullptr;
+        const std::int64_t dropped = by_player ? lost : purse - lost;
+        if (dropped > 0 && !fight.remote_monsters) {          // a joined game: the host drops it (0x9c)
             const auto before = loot.ground.size();
-            loot.put({ .code = "gld", .gold = int(purse - lost) }, actor->player.x, actor->player.y, 1, fight.spawning.game, now_ms);
+            loot.put({ .code = "gld", .gold = int(dropped) }, actor->player.x, actor->player.y, 1, fight.spawning.game, now_ms);
             if (loot.ground.size() > before) loot.ground.back().owner = actor->id;   // FUN_00535510: the player's own
         }
-        stat_values[kGold] = 0;
+        stat_values[kGold] = by_player ? purse - lost : 0;
         actor->gold_lost = lost;
-        d2d::log::info("died: {} experience and {} gold lost; {} gold on the ground", actor->exp_lost, lost, purse - lost);
+        d2d::log::info("died: {} experience and {} gold lost; {} gold on the ground", actor->exp_lost, lost, dropped);
     }
 
 // The death played out (mode 0x11; FUN_0057fca0 → FUN_0057f700): a
@@ -372,6 +384,9 @@ auto World::make_corpse(std::uint32_t now_ms) -> void {
         // (FUN_00555da0, FUN_00558aa0). No item event: that is the corpse's
         // (FUN_00543d80). The purse is already empty (death_penalty).
         if (!d2d::rules::death_makes_corpse(int(actor->corpses.size()))) {
+            // 0x57f632..0x57f65f: the gold goes to 0 before its drop, which then refuses it (bugs.md 121): a
+            // PvP death's purse (death_penalty) is lost.
+            actor->character.stats.values[d2d::d2s::kGold] = 0;
             loot.enter(level);
             if (actor->held) { loot.place(std::move(*actor->held), actor->player.x, actor->player.y, now_ms); actor->held.reset(); }
             std::vector<d2d::d2s::Item> worn;
@@ -401,57 +416,124 @@ auto World::make_corpse(std::uint32_t now_ms) -> void {
         actor->corpses.push_back(std::move(corpse));
     }
 
-// Taking one's corpse (FUN_0057fb70): its experience back, each item to
-// its slot when that's free (FUN_00562f30), its requirements met
-// (FUN_0062eaf0: rules::can_wear) and held with the other hand's
-// (FUN_0055f2d0: its own slot taken and the other side free, it goes
-// there, rules::corpse_slot), else to the inventory; what doesn't fit
-// stays on it.
-
-// The body slots in order, 1..12 (FUN_00562f30's walk). It goes once
-// it's empty.
+// Taking one's corpse (FUN_0057fb70): its experience back, then FUN_00562f30
+// in two phases. Phase 1 repeats body slots 1..12 while one moved: an item
+// short of its requirements (FUN_0062eaf0: rules::can_wear) stays on the corpse
+// for the next pass so a later slot's +Str/+Dex can unlock it; one whose
+// requirements pass goes to its slot (or the other side's, rules::corpse_slot,
+// paired with the other hand's: FUN_0055f2d0), else straight to the inventory
+// (FUN_005600a0). Phase 2 walks whatever remains (still-unwearable worn items
+// and any cursor item): auto-equip (FUN_00562e00) and belt (FUN_0062bad0 /
+// FUN_0063c790) first while one moved, then the inventory grid; what doesn't
+// fit stays on the corpse. The corpse goes once it's empty.
 auto World::take_corpse_items(std::size_t corpse_index, std::uint32_t now_ms) -> void {
         using namespace d2d::d2s;
+        namespace body = d2d::d2s::body_location;
         auto& corpse = actor->corpses[corpse_index];
         actor->character.stats.values[kExp] += corpse.exp;
         corpse.exp = 0;
         const auto& layout = game_data->inv_layout[std::size_t(actor->character.header.cls % 7)];
-        std::ranges::stable_sort(corpse.items, {}, [](const Item& item) { return item.location == d2d::d2s::item_location::kEquipped ? item.slot : 100; });
-        for (auto item_it = corpse.items.begin(); item_it != corpse.items.end();) {
-            namespace body = d2d::d2s::body_location;
-            const auto worn_in = [&](int slot) { return std::ranges::find_if(actor->character.items, [&](const Item& worn_item) { return worn_item.location == d2d::d2s::item_location::kEquipped && worn_item.slot == slot; }); };
-            const int slot = item_it->slot, base_slot = slot >= body::kRightArmSwitch ? slot - (body::kRightArmSwitch - body::kRightArm) : slot;
-            const auto worn_by = wearer(*game_data, actor->character.header.cls, actor->character.items, actor->character.stats);
-            // FUN_00562f30: its requirements (FUN_0062eaf0), then FUN_0055f2d0: its slot,
-            // or the other side's when only its own is taken, paired with the other hand's.
-            const auto other = d2d::rules::other_side(slot);
-            const bool taken = worn_in(slot) != actor->character.items.end(), other_taken = other && worn_in(other) != actor->character.items.end();
-            const int to_slot = d2d::rules::corpse_slot(slot, taken, other_taken);
-            bool fits = slot >= body::kFirst && slot <= body::kLeftArmSwitch && to_slot > 0
-                        && d2d::rules::can_wear(game_data->rules, *item_it, base_slot, worn_by, required_level(*game_data, *item_it, worn_by.cls));
-            if (fits && (base_slot == body::kRightArm || base_slot == body::kLeftArm))
-                if (const auto paired = worn_in(d2d::rules::other_side(to_slot)); paired != actor->character.items.end()) fits = d2d::rules::hands_ok(game_data->rules, *item_it, *paired, worn_by);
-            if (fits) {
-                item_it->slot = to_slot;
-                actor->character.items.push_back(std::move(*item_it));
-                d2d::rules::wield_enters(game_data->rules, actor->character.items, actor->character.items.back());   // FUN_00562f30 -> FUN_0063d1d0
-                d2d::rules::replenish_arm(game_data->rules, actor->character.items.back());   // 0x563139 / 0x563142
-                item_it = corpse.items.erase(item_it);
-                continue;
-            }
-            std::optional<Item> held_item = *item_it;
-            held_item->location = d2d::d2s::item_location::kStored;
-            d2d::rules::replenish_arm(game_data->rules, *held_item);   // 0x563018 / 0x563022, once FUN_005600a0 has placed it
+        const auto worn_in = [&](int slot) {
+            return std::ranges::find_if(actor->character.items, [&](const Item& worn_item) {
+                return worn_item.location == item_location::kEquipped && worn_item.slot == slot;
+            });
+        };
+        const auto put_inventory = [&](const Item& src, bool replenish) -> bool {
+            std::optional<Item> held_item = src;
+            held_item->location = item_location::kStored;
+            held_item->slot = 0;
+            if (replenish) d2d::rules::replenish_arm(game_data->rules, *held_item);   // 0x563018 / 0x563022, once FUN_005600a0 has placed it
             std::vector<const Item*> inv;
-            for (const auto& x : actor->character.items) if (x.location == d2d::d2s::item_location::kStored && x.panel == d2d::d2s::item_panel::kInventory) inv.push_back(&x);
+            for (const auto& carried : actor->character.items)
+                if (carried.location == item_location::kStored && carried.panel == item_panel::kInventory) inv.push_back(&carried);
             const auto [width, height] = d2d::rules::item_size(game_data->rules, held_item->code);
-            if (const auto [column, row] = d2d::rules::free_spot(game_data->rules, inv, layout.cols, layout.rows, width, height, true); column >= 0
-                && d2d::rules::put_in_grid(game_data->rules, actor->character.items, held_item, d2d::d2s::item_panel::kInventory, layout.cols, layout.rows, column, row)) {
-                item_event(item_it->code, now_ms);                                                                     // FUN_005600a0's event 4
-                item_it = corpse.items.erase(item_it);
-                continue;
+            if (const auto [column, row] = d2d::rules::free_spot(game_data->rules, inv, layout.cols, layout.rows, width, height, true);
+                column >= 0
+                && d2d::rules::put_in_grid(game_data->rules, actor->character.items, held_item, item_panel::kInventory, layout.cols, layout.rows, column, row)) {
+                item_event(src.code, now_ms);                                          // FUN_005600a0's event 4
+                return true;
             }
-            ++item_it;
+            return false;
+        };
+        // Phase 1 (0x562f70..0x563179): body slots 1..12, repeated while one moved.
+        for (bool moved = true; moved;) {
+            moved = false;
+            for (int slot = body::kFirst; slot <= body::kLeftArmSwitch; ++slot) {
+                const auto item_it = std::ranges::find_if(corpse.items, [&](const Item& item) {
+                    return item.location == item_location::kEquipped && item.slot == slot;
+                });
+                if (item_it == corpse.items.end()) continue;
+                const int base_slot = slot >= body::kRightArmSwitch ? slot - (body::kRightArmSwitch - body::kRightArm) : slot;
+                const auto worn_by = wearer(*game_data, actor->character.header.cls, actor->character.items, actor->character.stats);
+                // 0x562fa5 (FUN_0062eaf0): defer unwearable items to the next pass instead of dumping them into inventory.
+                if (!d2d::rules::can_wear(game_data->rules, *item_it, base_slot, worn_by, required_level(*game_data, *item_it, worn_by.cls))) continue;
+                // 0x562fed (FUN_0055f2d0): its slot, or the other side's when only its own is taken, paired with the other hand's.
+                const auto other = d2d::rules::other_side(slot);
+                const bool taken = worn_in(slot) != actor->character.items.end();
+                const bool other_taken = other && worn_in(other) != actor->character.items.end();
+                const int to_slot = d2d::rules::corpse_slot(slot, taken, other_taken);
+                bool fits = to_slot > 0;
+                if (fits && (base_slot == body::kRightArm || base_slot == body::kLeftArm))
+                    if (const auto paired = worn_in(d2d::rules::other_side(to_slot)); paired != actor->character.items.end())
+                        fits = d2d::rules::hands_ok(game_data->rules, *item_it, *paired, worn_by);
+                if (fits) {
+                    item_it->slot = to_slot;
+                    const std::string code = item_it->code;
+                    actor->character.items.push_back(std::move(*item_it));
+                    if (to_slot <= body::kLast) d2d::rules::wield_enters(game_data->rules, actor->character.items, actor->character.items.back());   // 0x5630fa -> FUN_0063d1d0 (active gear only)
+                    item_event(code, now_ms);                                                                                                       // 0x563130: FUN_00543d80
+                    d2d::rules::replenish_arm(game_data->rules, actor->character.items.back());                                                     // 0x563139 / 0x563142
+                    corpse.items.erase(item_it);
+                    moved = true;
+                    continue;
+                }
+                if (put_inventory(*item_it, true)) {
+                    corpse.items.erase(item_it);
+                    moved = true;
+                }
+            }
+        }
+        // Phase 2 (0x56319d..0x563335): remaining items (still-unwearable worn gear and
+        // any cursor item) try auto-equip (FUN_00562e00) and belt (FUN_0062bad0 /
+        // FUN_0063c790) while one moves, then the inventory grid (FUN_005600a0).
+        for (int inv_phase = 0; inv_phase <= 1 && !corpse.items.empty();) {
+            bool moved = false;
+            for (auto item_it = corpse.items.begin(); item_it != corpse.items.end();) {
+                const auto worn_by = wearer(*game_data, actor->character.header.cls, actor->character.items, actor->character.stats);
+                if (const int slot = d2d::rules::auto_equip_slot(game_data->rules, actor->character.items, *item_it, worn_by,
+                                                                 required_level(*game_data, *item_it, worn_by.cls));
+                    slot > 0) {
+                    item_it->location = item_location::kEquipped;
+                    item_it->panel = 0;
+                    item_it->slot = slot;
+                    item_it->column = 0;
+                    item_it->row = 0;
+                    actor->character.items.push_back(std::move(*item_it));
+                    d2d::rules::wield_enters(game_data->rules, actor->character.items, actor->character.items.back());   // FUN_00562e00 -> FUN_0063d1d0 (no FUN_00543d80 in Phase 2)
+                    item_it = corpse.items.erase(item_it);
+                    moved = true;
+                    continue;
+                }
+                const int boxes = game_data->belts[std::size_t(belt_index(*game_data, actor->character.items))].boxes;
+                if (const int box = d2d::rules::belt_box(game_data->rules, actor->character.items, *item_it, boxes); box >= 0) {
+                    item_it->location = item_location::kBelt;
+                    item_it->panel = 0;
+                    item_it->slot = 0;
+                    item_it->column = box;
+                    item_it->row = 0;
+                    actor->character.items.push_back(std::move(*item_it));
+                    item_it = corpse.items.erase(item_it);
+                    moved = true;
+                    continue;
+                }
+                if (inv_phase != 0 && put_inventory(*item_it, false)) {
+                    item_it = corpse.items.erase(item_it);
+                    moved = true;
+                    continue;
+                }
+                ++item_it;
+            }
+            if (!moved) ++inv_phase;
         }
         settle_requirements(*game_data, actor->character);   // FUN_00562f30 -> FUN_0055dbc0
         if (corpse.items.empty()) actor->corpses.erase(actor->corpses.begin() + std::ptrdiff_t(corpse_index));

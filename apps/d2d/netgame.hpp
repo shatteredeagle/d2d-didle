@@ -99,7 +99,8 @@ struct NetGame {
     // has put the player in the world (0x04). The log goes to `log_path`.
     static auto join(const std::string& host, const std::filesystem::path& game_exe, std::vector<std::uint8_t> save,
                      const std::filesystem::path& log_path, int timeout_ms, const d2d::d2s::ItemTables* item_tables, bool auto_party = true,
-                     std::vector<std::pair<int, int>> send_bits = {}, std::vector<std::array<std::uint8_t, 16>> monster_parts = {})
+                     std::vector<std::pair<int, int>> send_bits = {}, std::vector<std::array<std::uint8_t, 16>> monster_parts = {},
+                     std::uint8_t language = 0)
         -> std::expected<std::unique_ptr<NetGame>, JoinError>;
 
     // What arrived, the ping when due, units walked on by `elapsed_ms`.
@@ -116,7 +117,7 @@ struct NetGame {
     auto skill_on(int skill, bool left, int type, std::uint32_t id, std::uint32_t item = 0xffffffff) -> void;
     auto interact(int type, std::uint32_t id) -> void;
     auto waypoint(std::uint32_t id, int level) -> void;
-    auto pick_up(std::uint32_t id) -> void;
+    auto pick_up(std::uint32_t id, bool to_cursor = false) -> void;   // to_cursor: the inventory open (0x16's third word)
     // The host's id for one of our items as d2d has it: same code, same
     // place (grid cell and panel, body slot, belt box, cursor); 0: none.
     auto host_item(const d2d::d2s::Item& local) const -> std::uint32_t;
@@ -124,6 +125,10 @@ struct NetGame {
     // player's is dropped (FUN_0054d750); the rest go now.
     auto send_items(const std::vector<d2d::net::Bytes>& packets) -> void;
     auto holding() const -> bool { return !when_still.empty(); }   // an item's use waits: don't walk the host's player on
+    // No item traffic in flight: nothing asked or sent for a second, no item heard for one, no trade,
+    // no pick-up or buy asked in the last kPickAnswerMs that the host hasn't answered:
+    // our items as the host has them (own_items) stand, so d2d's may be brought to them.
+    auto items_quiet() const -> bool;
     // Where the host has our player by now: its last word (0x95 / 0x96 /
     // 0x18, a few seconds apart), or our last walk's end once the walk has
     // had its time with no word since.
@@ -144,6 +149,7 @@ struct NetGame {
     static auto steady_now() -> std::uint32_t;   // the clock unit.mode_ms is on
 
     d2d::net::JoinSession session;
+    std::uint8_t language = 0;        // the install's (FUN_00525150): the join's and each chat's
     d2d::net::TcpConnection connection;
     d2d::net::NetLog log;
     std::uint32_t map_seed = 0;       // 0x03
@@ -187,6 +193,13 @@ struct NetGame {
     std::uint32_t picking = 0;                 // the ground item we asked for (0x16), until it lands with us
     bool buying = false;                       // a buy went out: the next new item in our bags is it
     std::vector<d2d::d2s::Item> picked;        // what came to us since (0x9c into a grid / the belt): the client takes them
+    // The ground items asked for with the inventory open (0x16's third word set), each until
+    // it comes off the ground to us. A later pick-up overwrites `picking`, so these are kept
+    // apart. A refused one gets no answer and stays: ids are unique in a game, so it can only
+    // match that item's own later move to our cursor.
+    std::vector<std::uint32_t> picking_to_hand;
+    // One of them, onto our cursor (0x9c action 1, FUN_004c2650): the client takes it into the hand.
+    std::optional<std::pair<std::uint32_t, d2d::d2s::Item>> picked_to_hand;
     // Our stats as the host sets them (0x19..0x1f): id, value, delta (true:
     // add). The client takes them each frame.
     struct StatChange { int id = 0; std::int64_t value = 0; bool add = false; };
@@ -238,7 +251,7 @@ struct NetGame {
     std::vector<Event> events;
     struct Overhead { int type = 0; std::uint32_t id = 0; std::string text; int language = 0; };   // 0x26 type 5: over a unit; +2 its language
     std::vector<Overhead> overheads;
-    struct Phrase { int cls = 0, phrase = 0; };   // another player's Say (0x2c)
+    struct Phrase { int cls = 0, phrase = 0; std::uint32_t id = 0; };   // another player's Say (0x2c): class, phrase, unit id
     std::vector<Phrase> phrases;
     int movie = -1;                            // the cinematic the host asked for (0x61), -1 none
     std::vector<d2d::rules::QuestQuake::Kind> quest_quakes;
@@ -280,6 +293,9 @@ private:
     bool reassigned = false;
     std::vector<d2d::net::Bytes> when_still;   // held till the host's player stops (or 3 s)
     std::uint32_t still_since_ms = 0;          // when the first of them was held
+    std::uint32_t item_traffic_ms = 0;         // the last item packet sent or heard of ours (items_quiet)
+    std::uint32_t pick_asked_ms = 0;           // the last pick-up asked for (0x16)
+    static constexpr std::uint32_t kPickAnswerMs = 3000;   // after this an unanswered pick-up or buy was refused
     float walk_to_x = 0, walk_to_y = 0;        // our last walk sent (0x01 / 0x03), and when
     std::uint32_t walk_sent_ms = 0;
     std::uint32_t walk_needs_ms = 0;           // ... how long the host's player takes to walk it

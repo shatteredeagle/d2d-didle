@@ -97,18 +97,23 @@ auto ClientSession::input(const Mouse& mouse, bool over_ui) const -> std::vector
         // FUN_00462ba0 (right), and a held frame's FUN_00462a20 / FUN_00462c20, all into FUN_004625b0.
         // The skill's own search may name one first (FUN_004621d0 -> FUN_00467880): SearchEnemyNear
         // on any click, and it alone (near_pick); else with no unit there and shift (stand still)
-        // held SearchEnemyXY (shift_pick), then SearchOpenXY. The command says shift was held.
+        // held, or for the right button, SearchEnemyXY (shift_pick), then SearchOpenXY. The command says shift was held.
         // None of them runs unless the skill can go now (FUN_004d9fc0 0: View::hand_status), nor on a
         // held frame of the left hand without shift while the player walks (FUN_00467880's first
         // gate: flags 8 and 1, FUN_00622d00; rules::skill_search_goes).
-        const auto use_hand = [&](bool left, int unit, bool held_frame = false) {
+        // A hostile player under the cursor (View::OtherPlayer::hostile: relation bit 8), alive: the hand's
+        // skill goes at them as at a monster, a unit of type 0 (the World strikes them: Fight::hit_player).
+        const auto* hostile_player = hovered_npc <= -4000 && std::size_t(-4000 - hovered_npc) < view.others.size()
+                                         ? &view.others[std::size_t(-4000 - hovered_npc)] : nullptr;
+        if (hostile_player && (!hostile_player->hostile || hostile_player->dead || hostile_player->ghost)) hostile_player = nullptr;
+        const auto use_hand = [&](bool left, int unit, bool held_frame = false, int unit_kind = 1) {
             const int skill = left ? skillbar.left : skillbar.right;
             const bool stand = function_held(keys::kStandStill);
-            int unit_type = 1;
+            int unit_type = unit_kind;
             float at_x = world_x, at_y = world_y;
             const std::uint32_t flags = (held_frame ? d2d::rules::kClickHeld : d2d::rules::kClickPress) | (left ? d2d::rules::kClickLeft : 0) | (stand ? d2d::rules::kClickShift : 0);
             if (d2d::rules::skill_search_goes(flags, view.player.walking) && view.hand_status[left ? 0 : 1] == 0 && !near_pick(skill, unit, unit_type, at_x, at_y)) {
-                if (unit < 0 && stand) unit = shift_pick(skill);
+                if (unit < 0 && d2d::rules::search_near(flags, false)) unit = shift_pick(skill);   // shift, or the right button
                 if (const auto spot = open_spot(skill, unit, world_x, world_y)) {   // off a wall, at the ground
                     std::tie(at_x, at_y) = *spot;
                     unit = -1;
@@ -128,7 +133,8 @@ auto ClientSession::input(const Mouse& mouse, bool over_ui) const -> std::vector
         };
         // The right press: Resurrect (co-op) takes the body nearest the click; any other skill goes at the cursor.
         const auto right_press = [&] {
-            if (skillbar.right != kResurrectSkill) use_hand(false, live ? view.monsters[std::size_t(hovered_monster_index)].id : -1);
+            if (skillbar.right != kResurrectSkill && !live && hostile_player) use_hand(false, int(hostile_player->id), false, 0);
+            else if (skillbar.right != kResurrectSkill) use_hand(false, live ? view.monsters[std::size_t(hovered_monster_index)].id : -1);
             else if (const auto* body = body_near(world_x, world_y, 1.5f)) out.push_back(cmd::UseSkill{ kResurrectSkill, body->x, body->y, body->id });
         };
         if (touch_enabled && last_device == touch::LastDevice::Touch) {
@@ -158,6 +164,7 @@ auto ClientSession::input(const Mouse& mouse, bool over_ui) const -> std::vector
         }
         if (mouse.press_this_frame) {
             if (live) use_hand(true, view.monsters[std::size_t(hovered_monster_index)].id);
+            else if (hostile_player) use_hand(true, int(hostile_player->id), false, 0);
             else if (hovered_ground() >= 0) out.push_back(cmd::Pickup{ view.ground[std::size_t(hovered_ground())].id });
             else if (hovered_npc >= 0 || (hovered_npc <= -2000 && hovered_npc > -2000 - int(d2d::game::World::kGamePortals)) || (hovered_npc <= -3000 && hovered_npc > -3016)
                      || (hovered_npc <= -4000 && hovered_npc > -4000 - int(view.others.size())))
@@ -180,25 +187,38 @@ auto ClientSession::input(const Mouse& mouse, bool over_ui) const -> std::vector
 // a live monster's plus, a SizeX 3 monster's 3 x 3). The monster's id, or -1.
 // Only at skill status 0 (FUN_004d9fc0, View::hand_status: use_hand).
 // The facing is FUN_006238c0's (rules::search_facing), the units go in the near rooms' list order
-// (FUN_00641cb0, rules::search_enemy_xy_walk: each room's units by their room stamp).
-// ponytail: pets aren't among the units (view.monsters); the stamps are the ones the last
-// Fight::restamp left; and the press flag 2 that also asks for the search isn't made.
+// (FUN_00641cb0, rules::search_enemy_xy_walk: each room's units in the client's own list, unit_filing).
+// The pets are monsters there too (near_pets: ours and the party's), their interact bit
+// FUN_00465c60's pet arm (pet_interact). It runs with shift, or for the right button with
+// no target (rules::search_near).
 auto ClientSession::shift_pick(int skill) const -> int {
         const auto* info = scene ? scene->skills.get(skill) : nullptr;
         if (!info || !info->search_enemy_xy) return -1;
         const auto subtile = [](d2d::game::Fine fine) { return int(fine.raw >> 16); };
         const auto cell_subtile = [](float cells) { return int(std::floor(cells * 5)); };
         const int level_id = level ? level->id : 0;
+        const auto* left_skill = scene->skills.get(skillbar.left);
+        const auto* right_skill = scene->skills.get(skillbar.right);
+        const bool target_pet = (left_skill && left_skill->target_pet) || (right_skill && right_skill->target_pet);
+        const auto pets = d2d::client::near_pets(view);
         std::vector<d2d::rules::SearchUnit> units;
         std::vector<d2d::rules::RoomUnit> listed;
-        units.reserve(view.monsters.size());
-        listed.reserve(view.monsters.size());
+        units.reserve(view.monsters.size() + pets.size());
+        listed.reserve(units.capacity());
         for (const auto& monster : view.monsters) {
             const bool known = monster.type >= 0 && std::size_t(monster.type) < scene->monsters.types.size();
             const bool shift_sel = known && scene->monsters.types[std::size_t(monster.type)].shift_sel;
             units.push_back({ subtile(monster.unit.x), subtile(monster.unit.y), monster.unit.shape.size, 1, monster.alive() ? 1 : 0, monster.targetable(), shift_sel,
                               !monster.ally_not_interact(*scene, level_id) });
-            listed.push_back({ level ? d2d::game::room_of(*level, monster.unit.x, monster.unit.y) : -1, true, monster.unit.room_stamp });
+            listed.push_back({ level ? d2d::game::room_of(*level, monster.unit.x, monster.unit.y) : -1, true, unit_filing.of(1, std::uint32_t(monster.id)) });
+        }
+        const bool town = d2d::rules::level_ids::is_town(level_id);
+        for (const auto& pet : pets) {
+            const bool known = pet.type >= 0 && std::size_t(pet.type) < scene->monsters.types.size();
+            const bool shift_sel = known && scene->monsters.types[std::size_t(pet.type)].shift_sel;
+            units.push_back({ subtile(pet.unit->x), subtile(pet.unit->y), pet.unit->shape.size, 1, pet.alive ? 1 : 0, pet.alive, shift_sel,
+                              d2d::client::pet_interact(town, pet.own, d2d::client::player_hostile(view, pet.owner), target_pet) });
+            listed.push_back({ level ? d2d::game::room_of(*level, pet.unit->x, pet.unit->y) : -1, true, unit_filing.of(1, std::uint32_t(pet.id)) });
         }
         // FUN_00641cb0 walks the near list of the player's room, each room's units by their place in its list.
         std::vector<int> rooms;
@@ -213,7 +233,8 @@ auto ClientSession::shift_pick(int skill) const -> int {
         const auto unit_bits = [&](int spot_x, int spot_y) {
             return stamped(view.player, spot_x, spot_y)
                 || std::ranges::any_of(view.others, [&](const auto& other) { return !other.ghost && stamped(other.unit, spot_x, spot_y); })
-                || std::ranges::any_of(view.monsters, [&](const auto& monster) { return monster.alive() && stamped(monster.unit, spot_x, spot_y); });
+                || std::ranges::any_of(view.monsters, [&](const auto& monster) { return monster.alive() && stamped(monster.unit, spot_x, spot_y); })
+                || std::ranges::any_of(pets, [&](const auto& pet) { return pet.alive && stamped(*pet.unit, spot_x, spot_y); });
         };
         // FUN_006238c0: at the path target (+0x10 / +0x12, SP1) use its +0x65;
         // elsewhere use the 64-way direction from the player to that target. The
@@ -227,7 +248,8 @@ auto ClientSession::shift_pick(int skill) const -> int {
         facing = d2d::rules::search_facing(subtile(self.x), subtile(self.y),
                                            cell_subtile(view.path_target_x), cell_subtile(view.path_target_y), facing);
         const int pick = d2d::rules::search_enemy_xy_walk(facing, subtile(self.x), subtile(self.y), info->targetable_only, units, listed, rooms, unit_bits);
-        return pick < 0 ? -1 : view.monsters[std::size_t(pick)].id;
+        if (pick < 0) return -1;
+        return std::size_t(pick) < view.monsters.size() ? view.monsters[std::size_t(pick)].id : pets[std::size_t(pick) - view.monsters.size()].id;
     }
 
 // A SearchEnemyNear skill (Raise Skeleton, Corpse Explosion, Iron Golem, Psychic Hammer, Fist of the
@@ -237,16 +259,14 @@ auto ClientSession::shift_pick(int skill) const -> int {
 // corpse in DD; Iron Golem a ground item of a metal base (Items bitfield1 & 2), at any distance.
 // None leaves the target and the click as they were. The spot goes to the pick's subtile centre.
 // The units go in the near rooms' list order (FUN_0065ac70, rules::search_enemy_near_walk: each
-// room's units by their room stamp), so equals tie apart as game.exe's do.
+// room's units in the client's own list, unit_filing), so equals tie apart as game.exe's do.
 // The other players go in through add_near_players (near_players.cpp: FUN_00465c60's player arm,
 // relation bit 8, or FUN_00464f70's TargetAlly party pass), and one picked goes as a type 0 target.
 // The ground items go by the order they arrived in their room's list (ground_arrival; only Iron
 // Golem's search sees them).
-// ponytail: a hosted World strikes no player (a hostile one named goes as its spot: no PvP);
-// View's local-co-op pets carry no unit id/owner, so the TargetPet / TargetAlly passes cannot put
-// them in this search; SelectProcs 4 and 6 also require MonStats2 soft, which the loaded
-// MonType does not retain; the stamps are the ones the last Fight::restamp left; Iron Golem's
-// item goes as its spot, and the World takes the one there (Fight::golem_item_at), not by its id.
+// The pets (near_pets: ours and the party's, and a joined game's monsters with an owner) go
+// through FUN_00465c60's pet arm (pet_interact), then FUN_00464ec0's TargetPet pass (ours)
+// and FUN_00464f70's TargetAlly pass (an owner in our party; ours while we're in one).
 auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x, float& at_y) const -> bool {
         constexpr int kIronGolemSkill = 0x5a;   // FUN_00467490's FUN_00643ce0 == 0x5a
         const auto* info = scene ? scene->skills.get(skill) : nullptr;
@@ -261,9 +281,10 @@ auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x,
             || (right_skill && right_skill->target_ally);
         const bool target_pet = (left_skill && left_skill->target_pet)
             || (right_skill && right_skill->target_pet);
+        const auto pets = d2d::client::near_pets(view);
         std::vector<d2d::rules::NearUnit> units;
         std::vector<d2d::rules::RoomUnit> listed;
-        units.reserve(view.monsters.size() + view.others.size() + (iron_golem ? view.ground.size() : 0));
+        units.reserve(view.monsters.size() + view.others.size() + (iron_golem ? view.ground.size() : 0) + pets.size());
         listed.reserve(units.capacity());
         const auto same_party = [&](std::uint32_t player_id) {
             if (lan_game()) {                                          // a d2d LAN game: the View's roster
@@ -275,6 +296,18 @@ auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x,
             const auto other = net_game->units.find(std::uint64_t(player_id));
             return self != net_game->units.end() && other != net_game->units.end()
                 && self->second.party != 0xffff && self->second.party == other->second.party;
+        };
+        // We, as FUN_00464f70 sees our own pet's owner: FUN_0047a520(us, us), in a party.
+        const auto in_party = [&] {
+            if (lan_game()) return view.party >= 0;
+            if (!net_game) return true;
+            const auto self = net_game->units.find(std::uint64_t(net_game->self_id));
+            return self != net_game->units.end() && self->second.party != 0xffff;
+        };
+        const bool town = d2d::rules::level_ids::is_town(level_id);
+        const auto pet_hit = [&](bool own, std::uint32_t owner) {
+            return d2d::client::pet_hit(town, own, d2d::client::player_hostile(view, owner), target_pet, target_ally,
+                                        own ? in_party() : same_party(owner));
         };
         for (const auto& monster : view.monsters) {
             const bool alive = monster.alive();
@@ -289,18 +322,18 @@ auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x,
                 const auto found = net_game->units.find(std::uint64_t(monster.id));
                 if (found != net_game->units.end()) owner = found->second.owner;
             }
-            const bool exception = skill_cursor_exception(target_pet, target_ally, owner,
-                                                          net_game ? net_game->self_id : 0, owner != 0 && same_party(owner));
-            const bool hit = (!monster.ally_not_interact(*scene, level_id) || exception)
-                && (alive ? monster.targetable() : corpse_hit);
+            // A joined game's monster with an owner is a pet (FUN_00479150's list).
+            const bool interact = owner != 0 ? pet_hit(owner == (net_game ? net_game->self_id : 0), owner)
+                                             : !monster.ally_not_interact(*scene, level_id);
+            const bool hit = interact && (alive ? monster.targetable() : corpse_hit);
             units.push_back({ 1, subtile(monster.unit.x), subtile(monster.unit.y), mode, false, hit, false });
-            listed.push_back({ level ? d2d::game::room_of(*level, monster.unit.x, monster.unit.y) : -1, true, monster.unit.room_stamp });
+            listed.push_back({ level ? d2d::game::room_of(*level, monster.unit.x, monster.unit.y) : -1, true, unit_filing.of(1, std::uint32_t(monster.id)) });
         }
         std::vector<std::uint32_t> allied_players;
         if (target_ally)
             for (const auto& other : view.others)
                 if (same_party(other.id)) allied_players.push_back(other.id);
-        add_near_players(view, level, units, listed, allied_players);
+        add_near_players(view, level, units, listed, allied_players, &unit_filing);
         if (iron_golem)
             for (std::size_t item = 0; item < view.ground.size(); ++item) {
                 const auto& ground = view.ground[item];
@@ -312,6 +345,11 @@ auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x,
                 const std::uint32_t arrived = ground_arrival.of(ground.id);
                 listed.push_back({ level ? d2d::game::room_of(*level, ground.x, ground.y) : -1, true, arrived ? arrived : std::uint32_t(view.ground.size() - item) });
             }
+        const std::size_t first_pet = units.size();
+        for (const auto& pet : pets) {
+            units.push_back({ 1, subtile(pet.unit->x), subtile(pet.unit->y), pet.alive ? 1 : 0, false, pet.alive && pet_hit(pet.own, pet.owner), false });
+            listed.push_back({ level ? d2d::game::room_of(*level, pet.unit->x, pet.unit->y) : -1, true, unit_filing.of(1, std::uint32_t(pet.id)) });
+        }
         // FUN_0065ac70 walks the near list of the local player's room.
         std::vector<int> rooms;
         if (level)
@@ -328,8 +366,15 @@ auto ClientSession::near_pick(int skill, int& unit, int& unit_type, float& at_x,
         } else if (std::size_t(pick) < view.monsters.size() + view.others.size()) {
             unit = int(view.others[std::size_t(pick) - view.monsters.size()].id);
             unit_type = 0;
+        } else if (std::size_t(pick) < first_pet) {                   // Iron Golem's item: the target, type 4
+            unit = view.ground[std::size_t(pick) - view.monsters.size() - view.others.size()].id;
+            unit_type = 4;
         } else {
-            unit = -1;
+            const auto& pet = pets[std::size_t(pick) - first_pet];
+            // Our merc in a joined game: the host's id for it (net_overlay keeps it out of net_monsters).
+            const bool host_merc = net_game && net_game->merc_id != 0 && view.merc && pet.unit == &view.merc->unit;
+            unit = host_merc ? int(net_game->merc_id) : pet.id;
+            unit_type = 1;
         }
         at_x = (float(found.x) + 0.5f) / 5;
         at_y = (float(found.y) + 0.5f) / 5;

@@ -95,7 +95,7 @@ struct ItemBase {
     std::string normcode, ubercode, ultracode;         // normal / exceptional / elite versions
     std::string better_gem;                            // misc.txt BetterGem ("" or "non": none)
     int bitfield1 = 0;                                 // Items +0xdc (bit 0: an imbue can take it, FUN_00629c80)
-    bool quest = false;                                // Items +0x12a: a quest item
+    int quest = 0;                                     // Items +0x12a: a quest item's quest byte, 0 for none
     bool only_unique = false;                          // Items +0x129 (unique): drops unique
     int spawn_stack = 0;                               // misc.txt spawnstack (Items +0xec)
     int rarity = 0;                                    // weapons / armor.txt rarity (Items +0xfc): a stand's pick
@@ -116,6 +116,7 @@ struct ItemBase {
     std::string wclass;                                // weapons.txt wclass (the item record's +0xc0 class key): attack_start_frame's row
     int component = 16;                                // component (Items +0x115, FUN_00628660): 5 right hand, 6 left, 7 shield
     int min_misdam = 0, max_misdam = 0;                // weapons.txt minmisdam / maxmisdam: a thrown one's (stats 159 / 160)
+    int qnt_warning = 0;                               // qntwarning (Items +0x136, FUN_00629800): the low stack alert's kind
 };
 // Prices (FUN_0062efb0, docs/research/re/store.md): npc.txt by MonStats Id.
 struct NpcPrice { int buy = 1024, sell = 1024, rep = 1024; std::array<int, 3> qflag{}, qbuy{}, qsell{}, qrep{}, max_buy{}; };
@@ -148,10 +149,11 @@ struct Affix {
     int version = 0;                            // version (row +0x22): 100 an expansion affix
 };
 // UniqueItems / SetItems row (without separators, as the save's IDs).
-// UniqueItems / SetItems row: ladder (flag 8) never drops outside a ladder
-// game, nolimit (flag 2) isn't one per game; set: its Sets.txt row.
+// UniqueItems / SetItems row: ladder (flag 8) drops in single player too; game.exe
+// refuses it only when its game type and ladder fields are both 0 (a closed realm
+// game). nolimit (flag 2) isn't one per game; carry1 (flag 4) one per player; set: its Sets.txt row.
 struct Special {
-    std::string code; int level = 0, rarity = 1; bool enabled = true; std::vector<Mod> mods; bool ladder = false, nolimit = false; int set = -1;
+    std::string code; int level = 0, rarity = 1; bool enabled = true; std::vector<Mod> mods; bool ladder = false, nolimit = false, carry1 = false; int set = -1;
     std::string index;                                     // its "index" name (cubemain's names, FUN_006bd3c0)
     std::vector<Mod> bonus;                                // a set's aprop1a..aprop5b, all 10 (unused: no code)
     bool bonus_apart = false;                              // add func: the bonuses go to their own lists (else the item's)

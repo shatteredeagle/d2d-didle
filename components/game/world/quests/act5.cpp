@@ -33,6 +33,7 @@ namespace d2d::game {
 
 namespace {
 int subtile(float cells) { return int(std::floor(cells * 5)); }
+constexpr std::uint32_t kAnyaHomeStand = 20;   // FUN_005e6800: the first think's stand, frames (rules::npc_think)
 // FUN_00619790's list (room2 +8): the player's room is the dead one's or on
 // its near list.
 bool rooms_near(const GameData& game_data, const Level& where, float x, float y, float dead_x, float dead_y) {
@@ -59,8 +60,9 @@ auto World::act5_join() -> void {
         prison = {};
         prison.join(quests(), carries(d2d::rules::PrisonQuest::kPotionCode));
         betrayal = {};
-        betrayal.join(quests());
+        betrayal.join(quests(), has_waypoint(waypoint_index(*game_data, d2d::rules::level_ids::kHallsOfPain)));
         betrayal_log_in = 0;
+        anya_think_ms = 0;
         rite = {};
         rite.join(quests());
         statues_at = 0;
@@ -119,21 +121,24 @@ auto World::act5_talk_closed(int hc_idx) -> void {
             add_object(*game_data, game_data->builder->objects, game_data->builder->obj_row, const_cast<Level&>(*level), d2d::rules::EveQuest::kLastPortal, subtile(spot_x), subtile(spot_y), rgn);
             d2d::log::info("Eve of Destruction: Tyrael opens the way home");
         }
-        // Anya's red portal to Nihlathak's Temple (FUN_0058af90: FUN_0056d130,
-        // object 60 at her spot +10, +5 subtiles), its twin at the temple's
-        // portal spot.
-        if (betrayal.talk_closed(hc_idx)) {
-            const auto anya = std::ranges::find(level->npcs, d2d::rules::BetrayalQuest::kAnya, &Npc::hc_idx);
-            const Level* nihlathaks = game_data->level(d2d::rules::level_ids::kNihlathaksTemple);
-            if (anya == level->npcs.end() || !nihlathaks || nihlathaks->ds1.width() == 0) { d2d::log::warn("Betrayal of Harrogath: no Anya or no temple; her portal stays shut"); return; }
-            const auto [spot_x, spot_y] = level->nearest_free(anya->x + 10.f / 5, anya->y + 5.f / 5);
-            portal[kTemplePortal] = { level, spot_x, spot_y, now };
-            const auto [to_x, to_y] = nihlathaks->portal_spot.first >= 0 ? nihlathaks->nearest_free(nihlathaks->portal_spot.first, nihlathaks->portal_spot.second)
-                                                                    : nihlathaks->nearest_free(float(nihlathaks->ds1.width()) / 2, float(nihlathaks->ds1.height()) / 2);
-            portal[kTemplePortal + 1] = { nihlathaks, to_x, to_y, now };
-            cues.cue("object_townportal", now, spot_x, spot_y);
-            d2d::log::info("Betrayal of Harrogath: Anya opens the way to Nihlathak's Temple");
-        }
+        if (betrayal.talk_closed(hc_idx) && !anya_portal(now)) d2d::log::warn("Betrayal of Harrogath: no Anya or no temple; her portal stays shut");
+    }
+
+// Anya's red portal to Nihlathak's Temple (FUN_0058af90: FUN_0056d130,
+// object 60 at her spot +10, +5 subtiles), its twin at the temple's portal
+// spot. False when she isn't on this level or the temple didn't build.
+auto World::anya_portal(std::uint32_t now_ms) -> bool {
+        const auto anya = std::ranges::find(level->npcs, d2d::rules::BetrayalQuest::kAnya, &Npc::hc_idx);
+        const Level* nihlathaks = game_data->level(d2d::rules::level_ids::kNihlathaksTemple);
+        if (anya == level->npcs.end() || !nihlathaks || nihlathaks->ds1.width() == 0) return false;
+        const auto [spot_x, spot_y] = level->nearest_free(anya->x + 10.f / 5, anya->y + 5.f / 5);
+        portal[kTemplePortal] = { level, spot_x, spot_y, now_ms };
+        const auto [to_x, to_y] = nihlathaks->portal_spot.first >= 0 ? nihlathaks->nearest_free(nihlathaks->portal_spot.first, nihlathaks->portal_spot.second)
+                                                                : nihlathaks->nearest_free(float(nihlathaks->ds1.width()) / 2, float(nihlathaks->ds1.height()) / 2);
+        portal[kTemplePortal + 1] = { nihlathaks, to_x, to_y, now_ms };
+        cues.cue("object_townportal", now_ms, spot_x, spot_y);
+        d2d::log::info("Betrayal of Harrogath: Anya opens the way to Nihlathak's Temple");
+        return true;
     }
 
 auto World::act5_talk(std::vector<d2d::rules::QuestMsg>& out, int hc_idx) -> void {
@@ -654,15 +659,29 @@ auto World::act5_update(std::uint32_t now_ms) -> void {
         for (auto& monster : fight.monsters)
             if (std::exchange(monster.quest_think, false) && !hosted_quests) betrayal.nihlathak_think();
         if (hosted_quests) return;
+        // Anya's think (Npc AI FUN_005e7130, class 0x200 at 0x5e72a8 -> FUN_0058bc80,
+        // EDX her unit): a portal to try again from the join, in act 5, her portal
+        // again; data +0x89 cleared once made (+0x88 not looked at). Her first think
+        // (2 frames after her room comes up: file_first_think) only homes her and
+        // stands 20 (FUN_005e6800), so the try comes at her second; d2d runs no
+        // think for her (no path), so World times it from that first one.
+        if (betrayal.try_portal_again(d2d::rules::level_ids::act_of(level->id))) {
+            const auto anya = std::ranges::find(level->npcs, d2d::rules::BetrayalQuest::kAnya, &Npc::hc_idx);
+            const auto index = std::size_t(anya - level->npcs.begin());
+            if (anya != level->npcs.end() && index < npc_states.size() && npc_states[index].filed && anya_think_ms == 0)
+                anya_think_ms = npc_states[index].wait_until + kAnyaHomeStand * kTickMs;
+            if (anya == level->npcs.end()) anya_think_ms = 0;
+            if (anya_think_ms != 0 && now_ms >= anya_think_ms && anya_portal(now_ms)) betrayal.portal_again = false;
+        }
         rescue_update(now_ms);
         prison_update(now_ms);
         rite_update(now_ms);
         eve_update(now_ms);
         // A log moved with flag 1 (FUN_00544300): sent again (S->C 0x5d) to each player its record's callback
         // passes (FUN_00586c80, FUN_005879d0, FUN_00588eb0, FUN_0058aea0, FUN_0058be20, FUN_0058d770).
-        for (auto [news, quest, log] : { std::tuple{ &siege.news, d2d::rules::SiegeQuest::kQuest, &siege.log }, { &rescue.news, d2d::rules::RescueQuest::kQuest, &rescue.log },
-                                    { &prison.news, d2d::rules::PrisonQuest::kQuest, &prison.log }, { &betrayal.news, d2d::rules::BetrayalQuest::kQuest, &betrayal.log },
-                                    { &rite.news, d2d::rules::RiteQuest::kQuest, &rite.log }, { &eve.news, d2d::rules::EveQuest::kQuest, &eve.log } })
+        for (auto [news, quest, log] : { std::tuple{ &siege.news, d2d::rules::SiegeQuest::kQuest, &siege.log }, std::tuple{ &rescue.news, d2d::rules::RescueQuest::kQuest, &rescue.log },
+                                    std::tuple{ &prison.news, d2d::rules::PrisonQuest::kQuest, &prison.log }, std::tuple{ &betrayal.news, d2d::rules::BetrayalQuest::kQuest, &betrayal.log },
+                                    std::tuple{ &rite.news, d2d::rules::RiteQuest::kQuest, &rite.log }, std::tuple{ &eve.news, d2d::rules::EveQuest::kQuest, &eve.log } })
             if (std::exchange(*news, false))
                 for (auto& player : players) {
                     const auto difficulty = std::size_t(std::clamp(player->character.header.active_difficulty(), 0, 2));

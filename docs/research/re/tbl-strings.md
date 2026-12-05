@@ -20,6 +20,18 @@ bytes must have their high bits equal to `10` (`0x00526144–0x00526157`). A
 successful sequence emits one 16-bit unit; malformed input terminates the
 converted string at the error. This path is independent of language.
 
+The other way, `FUN_00526190` writes one 16-bit unit (the stack argument,
+`ret 4`) as UTF-8 at EAX on the same table: rows of 16 bytes, a u16 lead
+mask, the u16 lead bits, an i32 shift and an i32 highest code, a zero mask
+ending it. The first row whose highest code is at least the unit gives the
+lead byte (`unit >> shift | lead`, `0x5261ca–0x5261d8`) and one `0x80 |`
+six-bit byte per 6 of shift (`0x5261e0–0x5261f0`); it returns the bytes
+written, -1 past the table, which no 16-bit unit reaches: one byte under
+0x80, two under 0x800, else three. `FUN_005263e0` (ECX the byte output, EDX
+the units, a byte capacity on the stack) and `FUN_00526430` loop it over a
+string. d2d: `tbl::append_unit` (`text_units.hpp`); `tools/emu/utf8_encode.py
+--mutation-check` runs every unit 0..0xffff through it.
+
 The font map affects the separate sizing helper `FUN_00527d50`, not the UTF-8
 algorithm. Without its multibyte table, that helper is a byte `strlen`. With
 the table, it calls `FUN_005276e0` and advances by one or two bytes while
@@ -29,10 +41,12 @@ font's `default.map`.
 `default.map` (`FUN_00527790`, `.\Unicode\UNISYS.CPP`): `"KAMAP\n"`, a
 version line ended by 0x1a within 40 bytes (the free at line 0x79 otherwise;
 0x65 for another magic), four bytes, a u16 entry count, a u8 range count,
-that many (first, last) byte ranges, the entries as u16 pairs and a u16 code
+that many (first, last) byte ranges, the entries as u16 pairs and a u16
 per entry. It keeps the ranges (`0x882b28`), the entries with only each
-u16's low byte (`0x882b24`, `movzx` at `0x527953` / `0x52795a`), the codes
-whole (`0x882b2c`), the two counts (`0x882b20`, `0x882b22`) and the version
+u16's low byte (`0x882b24`, `movzx` at `0x527953` / `0x52795a`), the u16s
+whole (`0x882b2c`, `0x5279e0`: entry indexes in code order, which
+`FUN_00527a50` searches; see the converters below), the two counts
+(`0x882b20`, `0x882b22`) and the version
 up to its newline (`0x882af8`); each old table is freed just
 before its replacement is allocated.
 `FUN_005276e0` (byte in DL) is 1, a lead byte, for a byte from 0x20 outside
@@ -49,6 +63,65 @@ decodes, so the buffer is big enough. d2d grows its `std::u16string` as it
 decodes (`d2d::tbl::utf8_units`) and needs no count. Verified by
 `tools/emu/unicode_kamap.py` (the CRT `strtok` that cuts the version is
 hooked).
+
+## The code-page converters (`.\Unicode\UNISYS.CPP`)
+
+The rest of UNISYS.CPP converts between the map's codes and 16-bit units.
+An entry at `0x882b24` is {u16 code, u16 unit} (4 bytes), each a byte
+of the file zero-extended, so no entry has a code above 0xff; `0x882b2c`
+holds one u16 entry index per entry, read as the entries in code order;
+`0x882b20` is the count. Below 0x20 every value maps to itself. Read from
+the disassembly; no oracle was run. Of these only `FUN_00527a50` has a
+caller, and that caller has none (byte scan of the image for the address
+and of `.text` for an E8 / E9 to it): game.exe never converts through
+the map.
+
+- `FUN_00527a50` (code in DX): a binary search of the index list by the
+  entry's code; the entry's unit, or −1. Only caller `FUN_00527b50`.
+- `FUN_00527b00` (unit in AX): the CRT `bsearch` over the entries by
+  their unit (the compare `FUN_00527ae0`: the u16 at `+2` of each, a
+  minus b); the entry's code, or −1.
+- `FUN_00527b50` (ECX units out, EDX bytes in, stack count; `ret 4`):
+  bytes to units, at most count. A lead byte (`FUN_005276e0`) and the
+  byte after it make one code (lead × 0x100 + next), any other byte is a
+  code alone; each goes through `FUN_00527a50`, and a code it lacks
+  writes nothing (a two-byte code always: no entry has one). Stops at
+  the source's NUL and writes a 0 unit when there is room. With no index
+  list it is `FUN_00526f20` (the widening, cursor-units.md). Returns the
+  output.
+- `FUN_00527be0` (ECX bytes out, EDX units in, stack count; `ret 4`):
+  units to bytes, the same `bsearch` inline. A code with a high byte, or
+  a lead byte, writes the high byte, then the low byte (only a lead byte
+  does, since no entry has a code above 0xff, so that high byte is 0);
+  others one byte; a missing unit nothing. The room test (output <
+  count) is made once a unit, so a two-byte code at count − 1 writes one
+  byte past it (bugs.md #142). A 0 byte ends it when there is room. With no entries it
+  is `FUN_00526f70` (the narrowing).
+- `FUN_00527ca0` (ECX units, EDX count): the bytes `FUN_00527be0` would
+  write for at most count units up to the first 0 (2 for a code with a
+  high byte or a lead byte, 1 otherwise, 0 for a missing unit); with no
+  entries, the unit length (`FUN_00526800`).
+- `FUN_00527660` / `FUN_00527680`: `delete[]` / `new[]` through the
+  allocator (`"delete[]"`, `"new[]"`, line −1), as the loader does
+  inline. `FUN_005276a0` (ECX entry out, stack 4 bytes in): bytes 0 and 2
+  zero-extended into the two u16s (`0x5276a6`, `0x5276ad`), the same
+  low-byte copy the loader makes inline (`0x527953`..`0x52795e`).
+  `FUN_005276c0` (ECX a {first, last} range, stack byte): 1 when first ≤
+  byte ≤ last.
+
+Beside them, in `.\StrTable\` code with no source string:
+
+- `FUN_00526820` (ECX text, EDX what to find, both 16-bit): the first
+  place the second occurs in the first, comparing units below 0x100
+  through the table at `0x730578` (ASCII small letters and cp1252's to
+  their capitals), or 0. No call, jump or pointer to it.
+- `FUN_00527090` (ECX narrow set of at most 20 characters, stack a
+  16-bit unit pointer; `ret 4`): 1 when the unit is one of the set's
+  characters (widened byte by byte). `FUN_005271a0` (ECX the set, EDI
+  16-bit text): 1 when the text's last unit is in the set (an empty text
+  reads the unit before it). The label writer `FUN_005272b0`
+  (cursor-units.md) calls them, at `0x52745e` and at `0x527360` /
+  `0x527406`.
 
 ## Oracle result
 

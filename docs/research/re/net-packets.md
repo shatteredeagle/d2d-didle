@@ -234,11 +234,11 @@ The generic unit commands (players, and any unit type the table allows):
 
 | Id | Size | Handler | Rest | Command |
 |---|---|---|---|---|
-| 0x0c hit | 9 | `0x45cc70` | +7 u8 hit class (→ unit +0xb0); +8 u8 life / 128 (−1 when > 1; bit 7 set by `FUN_005a0180`) | cmd 0x13 always (builder `0x53b430`, from `FUN_00597cf0`); `{+7, +8}` |
-| 0x0d stop | 13 | `0x45ccc0` | +6 u8 unit command (0x13 hit, 8 dying, 9 dead: a player's death, live), +7 u16 x, +9 u16 y, +0xb u8, +0xc u8 life / 128 | `{x, y, +0xb}`; a player's party life bar (`FUN_0047a690`) (builder `0x53b4b0`) |
-| 0x0e object state | 12 | `0x45cd10` | +7 u8 **(?)** (1 when we operated it, 0 for a door already open as its room comes), +8 u32 new mode | object cmd 3 (mode) or 0x15 (operate effect); d2d sets its nearest door to the mode |
-| 0x0f move to x, y | 16 | `0x45cd40` | +6 u8 the unit command (1 walk, 0x17 run), +7 u16 target x, +9 u16 target y, +0xb u8, +0xc u16 x, +0xe u16 y (where it is) | `{tx, ty, +0xb}`, correction at (x, y) (builder `0x53b570`) |
-| 0x10 move to unit | 16 | `0x45cd90` | +6 u8 the unit command (0 walk, 0x18 run), +7 u8 target type, +8 u32 target id, +0xc u16 x, +0xe u16 y | `{type, id}`, correction (builder `0x53b520`) |
+| 0x0c hit | 9 | `0x45cc70` | +7 u8 hit class (→ unit +0xb0); +8 u8 life / 128 (−1 when > 1; bit 7 set by `FUN_005a0180`) | cmd 0x13 always (builder `0x53b430`, from `FUN_00597cf0`); `{+7, +8, 0..0}` (verified `s2c_unit_actions.py`) |
+| 0x0d stop | 13 | `0x45ccc0` | +6 u8 unit command (0x13 hit, 8 dying, 9 dead: a player's death, live), +7 u16 x, +9 u16 y, +0xb u8, +0xc u8 life / 128 | `{x, y, +0xb}`; a player's (`+1 == 0`) party life bar (`FUN_0047a690`) (builder `0x53b4b0`; verified `s2c_unit_actions.py`) |
+| 0x0e object state | 12 | `0x45cd10` | +7 u8 **(?)** (1 when we operated it, 0 for a door already open as its room comes), +8 u32 new mode | object cmd 3 (mode) or 0x15 (operate effect); `{+7, +8}` (verified `s2c_unit_actions.py`); d2d sets its nearest door to the mode |
+| 0x0f move to x, y | 16 | `0x45cd40` | +6 u8 the unit command (1 walk, 0x17 run), +7 u16 target x, +9 u16 target y, +0xb u8, +0xc u16 x, +0xe u16 y (where it is) | correction at `(x, y)` (`FUN_004804e0`), then `{tx, ty, +0xb}` (builder `0x53b570`; verified `s2c_unit_actions.py`) |
+| 0x10 move to unit | 16 | `0x45cd90` | +6 u8 the unit command (0 walk, 0x18 run), +7 u8 target type, +8 u32 target id, +0xc u16 x, +0xe u16 y | correction (`FUN_004804e0`), then `{type, id}` (builder `0x53b520`; verified `s2c_unit_actions.py`) |
 
 Monsters (type always 1): +1 u32 id, +5 u8 cmd.
 
@@ -674,6 +674,10 @@ ids).
   trade close drops the client out of the game after 30 s; until then the throttle refuses
   actions (`FUN_00486d10` returns 0 and calls `FUN_004b90b0` whenever `FUN_004b9180` is
   non-zero and the game type, `FUN_0044db30`, is neither 0 nor 1; those two types return 1 at once). d2d: not ported.
+  `FUN_004b9070` (called at `0x489641`, from the release handler `FUN_00489580` while
+  `0x7bcbf0` is 0xb, when the point test at `0x489624` (EAX x, EDX y) answers and `0x7bce18` and `0x7bce20` are set) sends C->S 0x4f 4 (`FUN_00478600`, CL 0x4f, EDX 4,
+  the words at `0x7c0e6a` then `0x7c0e68` as its stack arguments), sets the state to 7 and
+  the tick to −1: it waits for the answer with no 30 s limit.
 - **0x78 trade with** (21; `FUN_004b9010`): +1 char[16] name, +0x11 u32
   player id. Sent as the window opens.
 - **0x79 trade gold** (6; `FUN_004b90d0`): +1 u8 (1 ours, 0 theirs), +2 u32.
@@ -686,6 +690,13 @@ ids).
   0xe, new ids). Our request is C->S 0x13 type 0 on them → 0x77 0.
   Gold: our C->S 0x4f 8 (high, low) → 0x79 1 echoes it; done, our gold
   comes as 0x1e stat 14 (live: 100 gold, 32047 → 31947). Trades only in town.
+  The hand-over (`FUN_00567c70` → `FUN_005670e0`, giver then taker): each
+  offered item goes to the taker as a new item through `FUN_00560200`
+  (0x9c action 4 into the bags), then each of the giver's page-1 and
+  page-2 items goes out as 0x9d action 5 with header flag 0x20
+  (`FUN_0053d010` → `FUN_0053cef0`; `FUN_006287b0(&flags, 0x20, 1)`),
+  which the client's `FUN_004c2c80` frees; without 0x20 an action 5
+  item goes onto the cursor. d2d: `client::own_item_heard`.
 - **0x62** (7; `FUN_004b5320`): +1 u8, +2 u32 (UI / NPC state, types 1,
   2, 4, 6) **(?)**.
 - **0x63 waypoints** (21; `0x45e670`): +1 u32 waypoint object id, +5 the
@@ -770,10 +781,8 @@ ids).
   glyph that fits, one glyph if it is over. A line that ends on the last
   unit (the index walks to the length) is followed by an empty line; a
   remainder that fits, including the early whole-string return, is not.
-  d2d's box does this for bytes and takes the language id (0 when the
-  caller leaves it unset). A byte is below 256, so ids 6, 8 and 9 apply
-  the ASCII letter and digit tests only. The code points above 255 are
-  not applied. The shrink at `0x502b60` repeats that search
+  d2d's box does this over the text's 16-bit units (tbl `text_units.hpp`)
+  with the install's language id, the code points above 255 included. The shrink at `0x502b60` repeats that search
   when the saved width is still over the limit; the first search stores
   a width that already fits before the walk back, so that path is not
   taken.
@@ -1051,7 +1060,7 @@ skill to the others only (0x4c / 0x4d), not back to it.
 
 | Id | Size | Layout | Server | d2d |
 |---|---|---|---|---|
-| 16 pick up | 13 | u32 type (4), u32 id, u32 to cursor (0: into the bags, `FUN_00563560`; else `FUN_0055cf50`) | `54aad0` → `FUN_00548b00` case 4: the item on the ground (mode 3) and **under 5 subtiles away**, else refused (`FUN_00548a50`); the host doesn't walk the player up | `cmd::Pickup`; a joined d2d walks there first |
+| 16 pick up | 13 | u32 type (4), u32 id, u32 to cursor (0: into the bags, `FUN_00563560`; else `FUN_0055cf50`). The client's sender `FUN_00480930` sets it to `FUN_004538d0(1)` (`0x480afd`): UI panel 1, the inventory, open | `54aad0` → `FUN_00548b00` case 4: the item on the ground (mode 3) and **under 5 subtiles away**, else refused (`FUN_00548a50`); the host doesn't walk the player up | `cmd::Pickup{to_cursor}` (`Loot::take_to_cursor`); a joined d2d walks there first; its answer, 0x9c action 1, puts the item in the hand |
 | 17 drop the cursor's | 5 | u32 id | `54ab40` → `FUN_00563c00` | `cmd::Drop` |
 | 18 cursor → grid | 17 | u32 id, u32 x, u32 y, u32 buffer (0 inventory, 2 trade, 3 cube, 4 stash; only 4 proven) | `54abb0` → `FUN_00560200` | `cmd::ToGrid`: d2d's panel 1 / 4 / 5 → 0 / 3 / 4 |
 | 19 grid → cursor | 5 | u32 id | `54acd0` | `cmd::ToCursor` |
@@ -1062,12 +1071,13 @@ skill to the others only (0x4c / 0x4d), not back to it.
 | 1e swap, the other hand's to the inventory | 9 | u32 id, u32 slot 4 / 5 (low byte read) | `54b030` → `FUN_00561220`: the other hand's item to the inventory, this hand's to the cursor (`FUN_0063de60` code 7) | `cmd::ToBody`; joined: `c2s::equip` (`other_off`) |
 | 1f swap cursor ↔ grid item | 17 | u32 cursor id, u32 target id, u32 x, u32 y | `54b0f0` | `cmd::ToGrid` (swap) |
 | 20 use item | 13 | u32 id, u32 x, u32 y (the player's position) | `54b1e0` → `FUN_0055e170` | `cmd::UseItem` |
-| 21 stack | 9 | u32 cursor id, u32 target id | `54b300` → `FUN_0055e7c0`: not onto page 2; `FUN_0062c850`, then `FUN_0055e590` merges | `cmd::ToBody` onto a hand's stack (`rules::stack_onto`); joined: `c2s::stack` |
+| 21 stack | 9 | u32 cursor id, u32 target id | `54b300` → `FUN_0055e7c0`: not onto page 2; `FUN_0062c850`, then `FUN_0055e590` merges | `cmd::ToBody` onto a hand's stack (`rules::stack_onto`), `cmd::Stack` onto a stored one (itemmode.md "The client's grid click"); joined: `c2s::stack` |
 | 23 cursor → belt | 9 | u32 id, u32 belt slot | `54b3e0` | `cmd::ToBelt` |
 | 24 belt → cursor | 5 | u32 id | `54b450` | `cmd::ToCursor` |
 | 26 use belt | 13 | u32 item id, u32 flag, u32 (unused) | `54b560` → `FUN_00562390` | `cmd::UseBelt{slot}`: **column, not id** |
 | 27 identify with a scroll | 9 | u32 scroll id, u32 item id | `54b280` | `cmd::IdentifyWith` |
-| 25 / 28 / 29 / 2a / 4c / 63 | | belt swap, socket, scroll to book, to cube, transmute, auto-belt | | none |
+| 25 / 28 / 29 / 4c / 63 | | belt swap, socket, scroll to book, transmute, auto-belt | | none |
+| 2a into the cube | 9 | u32 cursor id, u32 cube id (the client's `FUN_0048ffe0`, `0x4905f2`) | `54b790` → `FUN_005628c0` | `cmd::ToCube`; joined: `c2s::to_cube` |
 | 50 drop gold | 9 | u32 player id, u32 amount | `54c800` | none |
 
 **Chat's framing** (`FUN_0052bc20`, the host's C→S sizer): 3 + message +
@@ -1088,7 +1098,7 @@ With the framing right, the host's 0x26 comes back to the sender too.
 | 51 hotkey | 9 | u32 (hotkey << 16, bit 15 left, skill), u32 item id | `54c870` | none |
 | 4f click button | 7 | u16 button, u16, u16 | `54c7c0` | a trade's (`FUN_004b8730`..`FUN_004b9110`): 2 decline / cancel, 3 accept the request, 4 accept (our gold high, low), 7 take it back, 8 our gold |
 | 5d / 5e party | 7 / 6 | | `FUN_005a6000` | none |
-| 14 / 15 overhead / chat | var | u8 type, u8 language, message\0, target\0, u8 n, n bytes | `54a290` / `54a5d0` | d2d's chat line: `c2s::chat`, type 1, n 0 |
+| 14 / 15 overhead / chat | var | u8 type, u8 language, message\0, target\0, u8 n, n bytes | `54a290` / `54a5d0` | d2d's chat line: `c2s::chat`, type 1, the install's language, n 0 |
 | 6d ping | 13 | u32 tick, u32 (`FUN_0044ce70` >> 1), u32 checksum | system | **none** (the host expects it, at most every 5 s) |
 
 ## What the client does itself
@@ -1258,8 +1268,9 @@ host-side checks game.exe's server makes (flood guards, ranges).
 - 0x52's 41 bytes against quests.md's log states.
 - New stat / skill points after a level-up: stats 4 / 5 through
   0x1d..0x1f?
-- The 0x16 pick-up action value (the client looks it up in
-  `DAT_007a27c0`); 0x18's buffer numbers other than 4 (stash).
+- 0x18's buffer numbers other than 4 (stash). (The 0x16 pick-up's third
+  word is settled: `DAT_007a27c0` is the UI panel flags, and the client
+  sends panel 1's, the inventory; see the Items table.)
 - Time of day: sent, or the client's own clock?
 - Which host packets a joining client gets for the units already in its
   rooms (0xaa with 0xac, item 0x9c / 3), and in what order; best settled
@@ -1454,6 +1465,17 @@ with the file string `0x6cc837` and the call site (`FUN_00408090` returns its
 return address), then `exit(-1)` (`FUN_00681e09`): `FUN_0053b4b0` 0x53b4f5,
 `FUN_0053b570` 0x53b5bf, `FUN_0053be40` 0x53be5a, `FUN_0053bee0` 0x53befe,
 `FUN_0053bfd0` 0x53bff0.
+
+**d2d's port**: `components/net/d2gs/scmd.{hpp,cpp}` builds the same packets
+(one function per fixed-layout builder, the id first where the caller passes
+it; a fatal report is `std::nullopt`; the seven record copies share
+`scmd::record(bytes, size)`) and `scmd::PacketQueue` bundles them as the
+queue does, except that a packet over 0x200 bytes gets a block of its own
+instead of overrunning one (bugs.md 93, deviations.md improvement 24).
+`tests/test_scmd_builders.cpp` checks them against game.exe's own output,
+which `scmd_senders.py inc 80` records in `tests/scmd_builders_cases.inc`;
+for the queue it compares where the packet goes and the block's length, not
+the stock code's memory past the block.
 
 Not claimed: what the hooked `FUN_0053fd40` returns (see net-join.md), the
 unit-reading builders (`FUN_0053b5f0`, `FUN_0053b710`, `FUN_0053b7f0`,

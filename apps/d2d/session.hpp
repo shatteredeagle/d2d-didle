@@ -37,6 +37,7 @@
 #include "render/unit_slide.hpp"
 #include "render/world_view.hpp"
 #include "scene.hpp"
+#include "session/unit_filing.hpp"
 #include "skills/bar.hpp"
 #include "skills/pad.hpp"
 #include "ui.hpp"
@@ -48,6 +49,7 @@
 #include <hire.hpp>
 #include <lan.hpp>
 #include <light.hpp>
+#include <loading_screen.hpp>
 #include <npc_alert.hpp>
 #include <overlays.hpp>
 #include <panel_view.hpp>
@@ -56,6 +58,7 @@
 #include <shake.hpp>
 #include <shrines.hpp>
 #include <skills.hpp>
+#include <use_marks.hpp>
 #include <vendor.hpp>
 #include <weather.hpp>
 
@@ -282,6 +285,8 @@ struct ClientSession {
     int net_attack = -1, net_attack_type = 1, net_attack_skill = 0;   // the host unit being attacked (type 0 player, 1 monster), with what
     client::GroundArrival ground_arrival;                    // the ground items' order in the client's room lists
     const d2d::game::Level* ground_arrival_level = nullptr;  // the level it's for
+    client::UnitFiling unit_filing;                          // the players' and monsters' order in them (the searches')
+    const d2d::game::Level* unit_filing_level = nullptr;
     // The client's own skill delay for its player (0x7a04fc, FUN_004c6680 at 0x4c68b8): set at its do to the clock plus
     // min(delay, 12) frames; FUN_004d9fc0 turns a status 0 into 8 before then. World ms; net_seen_delay is the
     // World's Hero::skill_delay last seen, so a do that set it is caught once.
@@ -308,6 +313,11 @@ struct ClientSession {
     std::uint32_t entry_until = 0;                           // shown till then (2 s from a level change)
     bool net_clicked_walk = false;                           // this walk went to the host as a click (its target): no follow-ups
     std::uint32_t net_clicked_ms = 0;                        // when, steady ms (World starts the walk a tick later)
+    // An act change's load (S->C 0x05 to 0x04): the client builds the act, drawing the loading screen
+    // (FUN_0044e100 -> FUN_004565e0), and runs no game frame (0x7a061c clear: FUN_0044efa0 skips
+    // FUN_00481600). d2d's act is built: one frame of it drawn, and no input from the mouse, pad or touch
+    // at the next input stage.
+    d2d::rules::ActLoad act_load;
     int net_interact_pending = -1;                           // a level NPC whose host unit we wait for before its 0x13
     int net_trade_pending = -1;                              // the host NPC being walked to for a trade
     // Its C->S 0x38: kind 1 trade, 2 gamble, 0 travel (the extra: the handler's
@@ -325,12 +335,14 @@ struct ClientSession {
     static constexpr int kCoopPortraitX = 6, kCoopPortraitWidth = 0x42;   // the column, from the frame's left edge
     struct Said { std::uint16_t string = 0; std::uint32_t until = 0; std::string text; };   // `text`: a player's own, when `string` is 0
     std::map<std::uint64_t, Said> net_said;                 // the host's overhead messages by unit key (0x26 type 5)
+    std::map<std::uint64_t, Said> subtitles;                // voice lines' string ids by game::unit_key (rules::voice_subtitle)
+    auto take_heard_sounds(Audio& audio, std::uint32_t frame_ms) -> void;
     bool portraits_shown = false;                           // last frame drew party portraits (the chat moves down)
     int merc_portrait_x = -1, merc_portrait_y = 0;          // where last frame drew the merc's (DAT_007beed4 / beed8), -1 none
     std::uint32_t merc_hover_at = 0;                        // since when the cursor's been on it (DAT_007beee8), 0 not
     bool merc_hovered = false;                              // 700 ms on it with nothing in hand: drawn mode 7, its hint shown
     auto event_text(const NetGame::Event& event) const -> std::string;
-    auto party_text(int sub, std::string who) const -> std::string;
+    auto party_text(int sub, const std::string& who) const -> std::string;
     auto draw_chat(std::vector<std::uint8_t>& framebuffer, bool left_open, bool right_open) const -> void;
     auto wrap_chat(const std::string& text, int width) const -> std::vector<std::string>;
     std::optional<std::string> chat_typing;                 // a chat message, being typed (Enter)
@@ -723,6 +735,7 @@ struct ClientSession {
     bool  stash_open = false;
     std::optional<d2d::d2s::Item> held;   // the item on the cursor (the View's)
     int identify_with = -1;               // a right-clicked Scroll / Tome of Identify's id: the next click picks the item
+    std::vector<d2d::rules::UseMark> use_marks;   // items just asked to be used: refused and red for 12 frames (use_marks.hpp)
     use_item::Panel use_item;            // UI 0xe: Charsi's Imbue, Larzuk's sockets, Anya's personalize (use_item.hpp)
     void open_use_item(int npc);
     void open_object_item(int object);    // S->C 0x58 kind 0: an object's panel (the orifice)

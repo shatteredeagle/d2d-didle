@@ -62,6 +62,8 @@ std::vector<d2d::d2s::ItemProp> set_props(const GameData& game_data, const std::
 // settle (FUN_0062ff70: `charm_short`), and usable: not broken (0x100) nor
 // short of its requirements (0x4000, rules::settle_requirements).
 bool gear_active(const d2d::d2s::Item& item);
+// How much an armor or shield slows its wearer (armor.txt speed: 0, 5 or 10); 0 for anything else.
+int armor_speed(const GameData& game_data, const d2d::d2s::Item& item);
 
 // Everything the character's gear gives: worn items (slots 1..10), what's
 // socketed in them, their set bonuses on, inventory charms.
@@ -101,6 +103,7 @@ struct PanelStats {
     std::int64_t next = -1, defense = 0;
     std::array<std::int64_t, 4> res{};           // fire, cold, lightning, poison
     std::array<std::int64_t, 4> res_cap{ 75, 75, 75, 75 };   // 75 + max resist, at most 95: gold at it
+    std::array<std::int64_t, 4> res_raw{};       // the total with the penalty, before the -100 floor and the cap (Fighter::res_total)
     // What items and passives add to the character's own stats 0..11
     // (strength .. max stamina, whole points): the panel shows the sum,
     // blue when it's more, red when less (FUN_004a7d00).

@@ -30,7 +30,7 @@ namespace d2d::client {
 
 // d2d's roof cut-out (deviations.md): roofs see-through in a soft circle
 // round the player, so a player under a roof stays in sight. game.exe
-// draws roofs whole (walls.md). Off: --toggle trans_roof=off.
+// draws roofs whole but where a pop zone hides them (walls.md). Off: --toggle trans_roof=off.
 inline bool g_roof_cutout = true;
 // --toggle light_grid: the light grid over the whole view (deviations.md
 // #1); off, game.exe's 48 x 48 round the player (bugs.md #11).
@@ -64,6 +64,7 @@ struct Unit {
     // 8.8 frame counter at unit+0x30).
     std::uint32_t mode_ms = 0;
     int npc = -1;                        // Level::npcs index, -1 = the player
+    std::uint32_t id = 0;                // its unit id within its type's table (a player's, a monster's, an object's), for the overhead walk
     // An item on the ground instead of a composite: its flippy DC6, played
     // once from mode_ms (a frame a tick), then held on the last frame.
     const d2d::dc6::Sprite* sprite = nullptr;
@@ -78,6 +79,7 @@ struct Unit {
     int missile_rate = 0;                // a missile's own, in 256ths of a frame a tick (unit +0x4c); 0: its AnimSpeed
     int missile_z = 0;                   // ... and its motion z, pixels down the screen (View::Shot::motion_z)
     std::uint32_t missile_dies = 0;      // ... and when its Range runs out (View::Shot::dies), 0 unknown
+    std::optional<d2d::rules::Rng> missile_seed;   // ... and its client unit's seed as made (View::Shot::client_seed)
     bool hold = false;                   // plays once and stays on its last frame (an opened chest)
     std::uint8_t frames = 0, loop_from = 0;   // an object's FrameCnt / Start in its mode (Npc::frames), 0: the COF's length
     std::uint16_t frame_delta = 0;            // ... and its FrameDelta: 256 a frame a tick

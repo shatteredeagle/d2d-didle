@@ -20,6 +20,7 @@
 #include <missiles.hpp>
 #include <monsters.hpp>
 #include <pets.hpp>
+#include <points.hpp>
 #include <rules.hpp>
 #include <shatter.hpp>
 #include <skills.hpp>
@@ -34,6 +35,7 @@
 #include <cstdlib>
 #include <format>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -54,7 +56,7 @@ constexpr std::pair<float, float> kCompass[] = { { 0.f, -1.f }, { 1.f, 0.f }, { 
 // unit's stamp (one plus-shaped crowd test at the corpse's subtile, as the grid holds every unit's stamp).
 bool rise_spot_blocked(const Level* level, const Crowd& crowd, std::span<const Foe> foes, const UnitState& self) {
     const int sub_x = int(std::floor(self.x * 5)), sub_y = int(std::floor(self.y * 5));
-    for (const auto& [off_x, off_y] : { std::pair{ 0, 0 }, { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } })
+    for (const auto& [off_x, off_y] : { std::pair{ 0, 0 }, std::pair{ -1, 0 }, std::pair{ 1, 0 }, std::pair{ 0, -1 }, std::pair{ 0, 1 } })
         if (level && level->blocked((float(sub_x + off_x) + 0.5f) / 5, (float(sub_y + off_y) + 0.5f) / 5, 0x0c01)) return true;
     constexpr UnitShape kPlus{ 1, 2, 0x3c01 };
     if (crowd.at((float(sub_x) + 0.5f) / 5, (float(sub_y) + 0.5f) / 5, kPlus, &self)) return true;
@@ -65,24 +67,62 @@ bool rise_spot_blocked(const Level* level, const Crowd& crowd, std::span<const F
 
 }  // namespace
 
-// Dragon Tail's kick hit: fire, (calc1 + fire mastery) % of the kick's
-// physical damage, on every monster within aurarangecalc subtiles of
-// the target, less fire resistance (FUN_005d7180 -> FUN_0056bad0); the
-// mastery is the player's stat 329 (psum: items, passives).
-
-// The blast is centred on the unit kicked (FUN_00553540's, esi at
-// 0x5d71f7), so it's in it.
+// Dragon Tail's kick blast (FUN_005d7180 -> FUN_0056bad0 -> FUN_0056b7e0):
+// if the caster is still alive (FUN_005541b0), fire = mul_div(phys << 8,
+// calc1 + passive_fire_mastery, 100) (FUN_00483360, stat 0x149), record
+// flags = 9 (hit | knockback), on every unit within aurarangecalc subtiles
+// of the kicked target (integer-subtile area_reach) passing FUN_0056bad0's
+// default 0x8583 aurafilter (enemies, living, targetable, not in town),
+// through fire resistance (with fire pierce on non-immunes and -100 floor).
 auto Fight::dragon_tail(const d2d::rules::Skill& skill, std::size_t target, int phys, std::uint32_t now_ms) -> void {
+        if (target < monsters.size()) dragon_tail(skill, monsters[target].unit, phys, now_ms);
+    }
+
+// Round the kicked unit's spot (`centre`, a monster's or a hostile player's): the walk's 0x8583 takes a player
+// its caster is hostile to too (FUN_00554200), the fire field paired at 17 % (FUN_0057c060) and through their
+// magic damage reduction, fire resistance less the pierce and gear absorb (FUN_0057c1e0), with the knockback.
+auto Fight::dragon_tail(const d2d::rules::Skill& skill, const UnitState& centre, int phys, std::uint32_t now_ms) -> void {
+        if (dead()) return;
         const int lvl = skill_level ? skill_level(skill.id) : 1;
         const auto env = calc_env();
+        const int radius = d2d::rules::eval_calc(game_data->skills, skill.aurarange, env, skill.id, lvl);
+        if (radius <= 0) return;
         const int mastery = env.stat ? env.stat(d2d::d2s::kPassiveFireMastery) : 0;   // stat 0x149 (FUN_005d7180)
-        const int fire = phys * (d2d::rules::eval_calc(game_data->skills, skill.calc[0], env, skill.id, lvl) + mastery) / 100;
-        const float radius = float(d2d::rules::eval_calc(game_data->skills, skill.aurarange, env, skill.id, lvl));
-        const float center_x = monsters[target].unit.x, center_y = monsters[target].unit.y;
-        for (std::size_t i = 0; i < monsters.size() && fire > 0; ++i) {
-            auto& monster = monsters[i];
-            if (!monster.targetable() || std::hypot(monster.unit.x - center_x, monster.unit.y - center_y) > radius) continue;
-            if (hurt(*game_data, monster, d2d::rules::resisted(fire, target_of(i).res[2]), now_ms)) killed(i, now_ms);
+        const int pct = d2d::rules::eval_calc(game_data->skills, skill.calc[0], env, skill.id, lvl) + mastery;
+        const int phys_fine = phys > 0 ? int(std::min<std::int64_t>(std::int64_t(phys) * 256, std::numeric_limits<int>::max())) : 0;
+        const int fire_fine = phys_fine > 0 ? d2d::rules::mul_div(phys_fine, pct, 100) : 0;
+        const int fire_pierce = pierce()[0];
+        const int center_x = centre.x.subtile(), center_y = centre.y.subtile();
+        const float origin_x = centre.x, origin_y = centre.y;
+        for (std::size_t i = 0; i < monsters.size(); ++i) {
+            if (!d2d::rules::area_reach(monsters[i].unit.x.subtile() - center_x, monsters[i].unit.y.subtile() - center_y, radius)
+                || !filter_takes(0x8583u, monsters[i], origin_x, origin_y, monsters[i].align == 2)) continue;
+            int fire_res = target_of(i, true, now_ms).res[2];
+            if (fire_res < 100) fire_res -= fire_pierce;
+            fire_res = std::max(fire_res, -100);
+            const int fine = fire_fine > 0 ? d2d::rules::resisted_fine(fire_fine, fire_res) : 0;
+            land(i, { .hit = true, .knockback = true, .damage = fine >> 8, .frac = fine & 255, .elemental = fine > 0 }, true, now_ms, player_foe_id());
+        }
+        for (Hero* other : heroes) {
+            if (!may_strike(*other) || !d2d::rules::area_reach(other->player.x.subtile() - center_x, other->player.y.subtile() - center_y, radius)
+                || !player_takes(0x8583, other->player.x, other->player.y, false, false, origin_x, origin_y)) continue;
+            const auto struck = player_struck(*other);
+            int fire_res = struck.res[2];
+            if (fire_res < 100) fire_res -= fire_pierce;
+            fire_res = std::max(fire_res, -100);
+            const int field = int(struck.paired(fire_fine));
+            d2d::rules::Blow blow{ .hit = true, .knockback = true };
+            if (field > 0) {
+                const int fine = d2d::rules::elemental_fine(field, struck.mdr << 8, fire_res, true, struck.absorb_pct[0], struck.absorb_flat[0]);
+                blow.elem_raw_fine[0] = field;
+                blow.elem_fine[0] = fine;
+                blow.elem_took[0] = d2d::rules::elemental_took(field, struck.mdr << 8, fire_res, true, struck.absorb_pct[0], struck.absorb_flat[0]);
+                blow.sum = fine;
+                blow.damage = std::max(fine, 0) >> 8;
+                blow.frac = std::max(fine, 0) & 255;
+                blow.elemental = fine > 0;
+            }
+            land_on_player(*other, blow);
         }
     }
 
@@ -381,18 +421,12 @@ auto Fight::suicide_blast(Monster& monster, std::span<Foe> foes, std::uint32_t n
         const int low = monster.stats.a1_min, high = monster.stats.a1_max;
         const int pts = high > low ? low + monster.seed(high - low) : low;
         const int element = aip[0];
+        const int elem_type = element == 1 ? 0 : element >= 2 ? 2 : -1;
+        const int elem_fine = elem_type >= 0 ? pts << 8 : 0;
+        const int chill = element >= 2 ? element : 0;
         for (auto& foe : foes) {
             if (!blast_reaches(monster, foe, aip[3])) continue;
-            d2d::rules::Taken taken;
-            taken.hit = true;
-            taken.damage = std::max(pts * (100 - foe.fighter.dr_pct) / 100 - foe.fighter.dr_flat, 0);
-            if (element == 1) taken.damage += d2d::rules::resisted(pts, foe.fighter.res[0]);
-            else if (element >= 2) {
-                const int cold = d2d::rules::resisted(pts, foe.fighter.res[2]);
-                taken.damage += cold;
-                if (cold > 0) taken.chill_ticks = d2d::rules::resisted(element, foe.fighter.res[2]);
-            }
-            foe.take(taken, monster.id);
+            foe.take(d2d::rules::blast_damage(foe.fighter, pts << 8, elem_type, elem_fine, chill, monster.stats.prime_evil), monster.id);
         }
         const char* const look = element == 1 ? "suicidefireexplode" : element >= 2 ? "suicideiceexplode" : "suicidecorpseexplode";
         if (const auto found = game_data->missiles.find(look); found != game_data->missiles.end()) {
@@ -421,20 +455,17 @@ auto Fight::blast_reaches(const Monster& monster, const Foe& foe, int radius) co
 // difficulty + 4 subtiles; the corpse's guts (monstercorpseexplode).
 auto Fight::fire_blast(Monster& monster, std::span<Foe> foes, std::uint32_t now_ms) -> void {
         const auto [low, high] = d2d::rules::fire_blast(monster.stats.hit_points, monster.difficulty);
-        const int pts = (low + monster.seed(high - low)) * 64 / 256;   // FUN_005a2620: rand(high - low) on its seed (0x5a27d6)
+        const int fine = (low + monster.seed(high - low)) << 6;   // FUN_005a2620: rand(high - low) on its seed (0x5a27d6), << 6 at 0x5a2819
         for (auto& foe : foes) {
             if (!blast_reaches(monster, foe, monster.difficulty + 4)) continue;
-            d2d::rules::Taken taken;
-            taken.hit = true;
-            taken.damage = std::max(pts * (100 - foe.fighter.dr_pct) / 100 - foe.fighter.dr_flat, 0) + d2d::rules::resisted(pts, foe.fighter.res[0]);
-            foe.take(taken, monster.id);
+            foe.take(d2d::rules::blast_damage(foe.fighter, fine, 0, fine, 0, monster.stats.prime_evil), monster.id);
         }
         if (const auto found = game_data->missiles.find("monstercorpseexplode"); found != game_data->missiles.end()) {
             Missile x{ &found->second, monster.unit.x, monster.unit.y, 0, 0, 0, now_ms, now_ms + std::uint32_t(std::max(found->second.range, 1)) * 40, {} };
             x.visual_only = true;
             pending.push_back(std::move(x));
         }
-        d2d::log::info("{} explodes ({} fire, {} physical)", monster.npc.name, pts, pts);
+        d2d::log::info("{} explodes ({} fire, {} physical)", monster.npc.name, fine >> 8, fine >> 8);
     }
 
 auto Fight::killed(std::size_t monster_index, std::uint32_t now_ms, bool credit) -> void {
@@ -477,11 +508,75 @@ auto Fight::killed(std::size_t monster_index, std::uint32_t now_ms, bool credit)
             }
             act_as(killer);
         }
+        reanimate_roll(monster);
         if (!monster.no_drop) {
             const auto merc_sum = merc_blow ? merc_gear().sum : d2d::rules::StatSum{};
             loot.drop(monster, spawning.game, now_ms, players, nearby, int(merc_sum[std::size_t(d2d::d2s::kMagicFind)]), int(merc_sum[std::size_t(d2d::d2s::kGoldFind)]));
         }
         kills.push_back({ monster.type, monster.unit.x, monster.unit.y, monster.stats.level, monster.super, monster.id, killer.id });
+    }
+
+// An item's reanimate (stat 155, item event 31 on a kill: FUN_005c09e0): the
+// victim a monster but no champion, unique or superunique (FUN_005a0180 mask
+// 0xc), summed by MonStats row across the killer's worn gear (FUN_0055b800's
+// dedup + FUN_00625500), a draw of rand(100) on the killer's own unit seed
+// (FUN_0045c3e0) under that sum; walks FUN_0058f0d0 up the owner chain to the
+// owning player (so a merc's gear raises the kill for its player) and hooks
+// event 0xd on the victim (FUN_005c0ad0). Each distinct row rolls in turn; the
+// first passing row is the one that rises and marks the corpse used (state 0xad).
+auto Fight::reanimate_roll(Monster& monster) -> void {
+        if (monster.boss == d2d::rules::Boss::champion || monster.boss == d2d::rules::Boss::unique
+            || monster.boss == d2d::rules::Boss::superunique)
+            return;
+        if (merc_blow && !actor->merc) return;
+        const auto& items = merc_blow ? actor->character.merc_items : actor->character.items;
+        auto& killer_seed = merc_blow ? actor->merc->seed : actor->seed;
+        std::vector<std::pair<int, int>> by_row;
+        for (const auto& prop : gear_props(*game_data, items)) {
+            if (prop.stat != d2d::d2s::kReanimate) continue;
+            const auto found = std::ranges::find(by_row, prop.param, &std::pair<int, int>::first);
+            if (found != by_row.end()) found->second += prop.value;
+            else by_row.emplace_back(prop.param, prop.value);
+        }
+        for (const auto& [row, chance] : by_row) {
+            if (chance < 1) continue;
+            if (killer_seed(100) >= chance || monster.reanimate_row >= 0) continue;
+            monster.reanimate_row = row;
+            monster.reanimate_for = actor->id;
+        }
+    }
+
+// Event 0xd as the death ends (mode 0's end, 0x5a72b0: into DD) runs
+// FUN_005c07a0: on a corpse still usable (FUN_00645510) the row is made at
+// it (FUN_005b2f20 radius -1, flags 0x4a: none where it won't fit), the
+// player its owner (FUN_0058f030: no PetType list node), alignment 2, its
+// think 25 frames on, MonUMod 21 with event 7 1500 frames on; the corpse
+// used (state 0xad). States 96 (revive) and 118 on it are their looks.
+auto Fight::reanimate_rise(std::uint32_t now_ms, const Crowd& crowd) -> void {
+        for (auto& corpse : monsters) {
+            if (corpse.reanimate_row < 0 || corpse.mode != "DD") continue;
+            const int row = std::exchange(corpse.reanimate_row, -1);
+            Hero* owner = hero_of(corpse.reanimate_for);
+            if (!owner || !corpse.usable_corpse() || row < 0 || std::size_t(row) >= game_data->monsters.types.size()) continue;
+            const int from_x = int(std::floor(corpse.unit.x * 5)), from_y = int(std::floor(corpse.unit.y * 5));
+            int at_x = 0, at_y = 0;
+            if (!spawn_spot(*game_data, *level, crowd, &spawning.levels[level], row, from_x, from_y, -1, room_of(*level, corpse.unit.x, corpse.unit.y), at_x, at_y))
+                continue;
+            corpse.corpse_used = true;
+            Pet& pet = owner->pets.emplace_back();
+            pet.monster = make_monster(*game_data, row, (float(at_x) + 0.5f) / 5, (float(at_y) + 0.5f) / 5, rng, corpse.difficulty, true, game_players(), level->id,
+                                       d2d::rules::Rng{ spawning.game.next() }, spawning.region(level->id));
+            pet.monster.id = spawning.next_monster_id++;
+            pet.monster.align = 2;
+            pet.monster.aware = true;
+            pet.monster.next_act = now_ms + 25 * 40;
+            pet.skill = -1;
+            pet.where = level;
+            pet.until = now_ms + 1500 * 40;
+            pet.killself = true;
+            pet.unlisted = true;
+            d2d::log::info("{} rises for {}", pet.monster.npc.name, owner->character.name);
+        }
     }
 
 auto Fight::merc_share(const Monster& monster) -> void {
@@ -550,20 +645,20 @@ auto Fight::merc_strike(std::size_t target, const d2d::rules::Swing& swing, std:
         const bool landed = land(target, blow, false, now_ms, merc_foe_id());
         merc_blow = false;
         // A MonProp thorns monster's flat value back on the merc, a melee
-        // striker as the player is (FUN_005bf670), through its damage reduction.
-        if (landed && thorns > 0) actor->merc_hurt += std::max(thorns * (100 - fighter.dr_pct) / 100 - fighter.dr_flat, 0);
+        // striker as the player is (FUN_005bf670 -> FUN_0057c1e0: flat DR before % DR).
+        if (landed && thorns > 0) actor->merc_hurt += d2d::rules::reduce_fine(thorns << 8, fighter.dr_pct, fighter.dr_flat) >> 8;
     }
 
 // A MonProp thorns monster (stat 78, damagedinmelee func 6, FUN_005bf670):
 // its flat value back on the player's melee blow as physical damage, through
-// the striker's damage reduction (FUN_0057c6c0 -> FUN_0057c1e0, as a
-// monster's blow). The main strike and Dragon Flight's kick. FUN_0057c1e0
+// the striker's damage reduction (FUN_0057c6c0 -> FUN_0057c1e0: flat DR before
+// % DR, in 256ths). The main strike and Dragon Flight's kick. FUN_0057c1e0
 // reads the unit's full stats, so a kick's thorns go through the weapon's
 // damage reduction too: player_combat, not pf_kick.
 auto Fight::player_thorns(std::size_t target, const d2d::rules::Blow& blow) -> void {
         const auto& hero = actor->player_combat;
         if (const int thorns = monsters[target].props.thorns; blow.hit && thorns > 0)
-            actor->self_hurt += std::int64_t(std::max(thorns * (100 - hero.dr_pct) / 100 - hero.dr_flat, 0)) << 8;
+            actor->self_hurt += d2d::rules::reduce_fine(thorns << 8, hero.dr_pct, hero.dr_flat);
 }
 
 // A curse's damagepercent (Weaken) is in the blow before its roll: pet_swing's, or a Shadow's shadow_fighter.
@@ -595,9 +690,13 @@ auto Fight::pet_strike(Pet& pet, std::size_t target, const d2d::rules::Blow& blo
             if (const int slow = d2d::rules::item_slow(pet.slow, 1, victim.target(*game_data).special, boss, false, victim.boss == d2d::rules::Boss::superunique))
                 put_slow(*game_data, victim, slow, now_ms);
         }
-        // A MonProp thorns monster's flat value back on the pet (FUN_005bf670),
-        // a monster striker: through its own damage resist, as a monster's hit on a monster.
-        if (landed && thorns > 0) pet_hurt(pet, d2d::rules::resisted(thorns, pet.monster.target(*game_data).res[0]), now_ms);
+        // A MonProp thorns monster's flat value back on the pet (FUN_005bf670 -> FUN_0057c1e0),
+        // through its physical resistance including active buffs/curses (Fade, Amplify Damage, Decrepify).
+        if (landed && thorns > 0) {
+            const int dr_pct = std::max(pet.monster.target(*game_data).res[0] + pet_buff_stat(pet, d2d::d2s::kDamageResist), -100);
+            const int fine = d2d::rules::reduce_fine(thorns << 8, dr_pct, 0);
+            pet_hurt(pet, fine >> 8, now_ms, 0, false, fine & 255);
+        }
     }
 
 }  // namespace d2d::game

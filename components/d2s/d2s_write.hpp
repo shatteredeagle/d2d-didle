@@ -124,8 +124,8 @@ inline void write_props(BitWriter& writer, const ItemTables& item_tables, const 
 inline void write_item(BitWriter& writer, const Item& original, const ItemTables& item_tables, std::uint32_t file_version = 0x60) {
     writer.write(0x4d4a, 16);
     Item item = original;
-    if (item_tables.compact.contains(item.code)) item.simple = true;   // potions, scrolls, gems, runes: always short
     const bool ear = item.code == "ear";
+    if (ear || item_tables.compact.contains(item.code)) item.simple = true;   // ears, potions, scrolls, gems, runes: always short
     std::uint32_t flags = item.flags;
     auto flag = [&](int bit, bool set) { flags = set ? flags | 1u << bit : flags & ~(1u << bit); };
     flag(4, item.identified); flag(11, item.socketed); flag(16, ear); flag(21, item.simple);
@@ -141,30 +141,31 @@ inline void write_item(BitWriter& writer, const Item& original, const ItemTables
         writer.write(0, 7);
     } else {
         for (std::size_t i = 0; i < 4; ++i) writer.write(i < item.code.size() ? std::uint8_t(item.code[i]) : std::uint8_t(' '), 8);
-        if (item.simple) {                                    // as d2s_items.hpp reads a compact item
-            if (file_version > 92 && item_tables.quest_difficulty.contains(item.code) && item_tables.stats.size() > kQuestItemDifficulty) {
-                const auto& stat = item_tables.stats[kQuestItemDifficulty];
-                writer.write(std::uint32_t(std::max(quest_difficulty_of(item), 0) + stat.save_add), stat.save_bits);
-            }
-            write_realm(writer, item, file_version);
-        } else writer.write(std::uint32_t(item.socketed_items.size()), 3);
-        if (!item.simple) {
-            writer.write(item.uid, 32); writer.write(std::uint32_t(item.ilvl), 7); writer.write(std::uint32_t(item.quality), 4);
-            writer.write(item.picture >= 0, 1); if (item.picture >= 0) writer.write(std::uint32_t(item.picture), 3);
-            writer.write(item.class_affix >= 0, 1); if (item.class_affix >= 0) writer.write(std::uint32_t(item.class_affix), 11);
-            switch (item.quality) {
-                case 1: case 3: writer.write(std::uint32_t(item.qsub), 3); break;
-                case 4: writer.write(std::uint32_t(item.prefix), 11); writer.write(std::uint32_t(item.suffix), 11); break;
-                case 5: writer.write(std::uint32_t(item.set_id), 12); break;
-                case 7: writer.write(std::uint32_t(item.unique_id), 12); break;
-                case 6: case 8:
-                    writer.write(std::uint32_t(item.rare1), 8); writer.write(std::uint32_t(item.rare2), 8);
-                    for (const int affix : item.affixes) { writer.write(affix != 0, 1); if (affix) writer.write(std::uint32_t(affix), 11); }
-                    break;
-                case 2:
-                    if (item_tables.charms.contains(item.code)) {
-                        writer.write(item.charm_prefix, 1);
-                        writer.write(std::uint32_t(item.charm_prefix ? item.prefix : item.suffix), 11);
+    }
+    if (item.simple) {                                        // FUN_0062af80: common compact tail (ears included)
+        if (file_version > 92 && item_tables.quest_difficulty.contains(item.code) && item_tables.stats.size() > kQuestItemDifficulty) {
+            const auto& stat = item_tables.stats[kQuestItemDifficulty];
+            writer.write(std::uint32_t(std::max(quest_difficulty_of(item), 0) + stat.save_add), stat.save_bits);
+        }
+        write_realm(writer, item, file_version);
+    } else {
+        writer.write(std::uint32_t(item.socketed_items.size()), 3);
+        writer.write(item.uid, 32); writer.write(std::uint32_t(item.ilvl), 7); writer.write(std::uint32_t(item.quality), 4);
+        writer.write(item.picture >= 0, 1); if (item.picture >= 0) writer.write(std::uint32_t(item.picture), 3);
+        writer.write(item.class_affix >= 0, 1); if (item.class_affix >= 0) writer.write(std::uint32_t(item.class_affix), 11);
+        switch (item.quality) {
+            case 1: case 3: writer.write(std::uint32_t(item.qsub), 3); break;
+            case 4: writer.write(std::uint32_t(item.prefix), 11); writer.write(std::uint32_t(item.suffix), 11); break;
+            case 5: writer.write(std::uint32_t(item.set_id), 12); break;
+            case 7: writer.write(std::uint32_t(item.unique_id), 12); break;
+            case 6: case 8:
+                writer.write(std::uint32_t(item.rare1), 8); writer.write(std::uint32_t(item.rare2), 8);
+                for (const int affix : item.affixes) { writer.write(affix != 0, 1); if (affix) writer.write(std::uint32_t(affix), 11); }
+                break;
+            case 2:
+                if (item_tables.charms.contains(item.code)) {
+                    writer.write(item.charm_prefix, 1);
+                    writer.write(std::uint32_t(item.charm_prefix ? item.prefix : item.suffix), 11);
                     }
                     if (item_tables.body_parts.contains(item.code)) writer.write(std::uint32_t(item.qsub), 10);
                     if (item_tables.books.contains(item.code)) writer.write(std::uint32_t(std::max(item.tome, 0)), 5);
@@ -174,16 +175,21 @@ inline void write_item(BitWriter& writer, const Item& original, const ItemTables
             if (item.runeword) { writer.write(std::uint32_t(item.runeword_id), 12); writer.write(std::uint32_t(item.rw_extra), 4); }
             if (item.personalized) { for (const char letter : item.owner) writer.write(std::uint8_t(letter), 7); writer.write(0, 7); }
             write_realm(writer, item, file_version);
-            if (item_tables.armor.contains(item.code)) writer.write(std::uint32_t(item.defense + 10), 11);
+            // The widths the parser reads them with (detail::field_width).
+            if (item_tables.armor.contains(item.code)) {
+                const auto width = detail::field_width(item_tables, kArmorClass, file_version);
+                writer.write(std::uint32_t(item.defense + width.add), width.bits);
+            }
             if (item_tables.armor.contains(item.code) || item_tables.weapons.contains(item.code)) {
-                writer.write(std::uint32_t(item.max_durability), 8);
+                const auto max_width = detail::field_width(item_tables, kMaxDurability, file_version);
+                writer.write(std::uint32_t(item.max_durability + max_width.add), max_width.bits);
                 if (item.max_durability) {
-                    writer.write(std::uint32_t(item.durability), 8);
-                    if (file_version > 0x5f) writer.write(std::uint32_t(item.dur_extra), 1);   // 9 bits from 0x60, as the parser reads it
+                    const auto width = detail::field_width(item_tables, kDurability, file_version);
+                    writer.write(std::uint32_t(item.durability + width.add), width.bits);
                 }
             }
             if (item_tables.stackable.contains(item.code)) writer.write(std::uint32_t(std::max(item.quantity, 0)), 9);
-            if (item.socketed) writer.write(std::uint32_t(item.sockets), 4);
+            if (item.socketed) writer.write(std::uint32_t(item.sockets), detail::field_width(item_tables, detail::kNumSocketsRow, file_version).bits);
             if (item.quality == 5) writer.write(std::uint32_t(item.set_lists), 5);
             // Items made in d2d have no runeword list: all of props is the main one.
             const std::size_t main = item.runeword ? std::min(item.main_props, item.props.size()) : item.props.size();
@@ -191,7 +197,6 @@ inline void write_item(BitWriter& writer, const Item& original, const ItemTables
             std::size_t offset = 0;
             for (const auto count : item.set_list_sizes) { write_props(writer, item_tables, item.set_props.data() + offset, count, file_version); offset += count; }
             if (item.runeword) write_props(writer, item_tables, item.props.data() + main, item.props.size() - main, file_version);
-        }
     }
     writer.align();
     for (const auto& socketed : item.socketed_items) write_item(writer, socketed, item_tables, file_version);
@@ -263,6 +268,7 @@ inline std::vector<std::byte> write_save(std::span<const std::byte> original, co
     w32(0x30, header.last_played);
     w32(0x34, 0xffffffff);                                   // as FUN_00568f20 writes it
     for (std::size_t i = 0; i < 16; ++i) w32(0x38 + i * 4, header.hotkeys[i]);
+    // FUN_00568f20: the switch's kept pairs, +0x84 (FUN_00623220) at 0x80 and +0x80 (FUN_00623290) at 0x84
     w32(0x78, header.left_skill); w32(0x7C, header.right_skill); w32(0x80, header.left_swap); w32(0x84, header.right_swap);
     std::memcpy(bytes.data() + 0x88, header.appearance.data(), 16);
     std::memcpy(bytes.data() + 0x98, header.tints.data(), 16);

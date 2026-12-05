@@ -118,7 +118,8 @@ the `Crowd` (ai.hpp), each with its `UnitShape` (gamedata.hpp).
 - Pathing: game.exe's path types (below). The player walks type 7
   (`rules::player_path` / `ai.cpp player_walk`); monsters, town NPCs,
   Cain, the merc and pets walk as monsters, 0xd then 0xf
-  (`rules::monster_path`; `ai.cpp path_to`, `set_off` / `walk_on`).
+  (`rules::monster_path`; `ai.cpp path_to`, `set_off` / `walk_on`), or by
+  the type their think gave the move (`ai.cpp typed_path`: 5 / 6, 7, 0xf).
 
 ## Path types (`.\PATH\Path.cpp`)
 
@@ -138,6 +139,19 @@ pather `0x6eb6d8[type]`: 0 / 16 `0x67ad00`, 1 `0x67b850` (search), 2 / 5 /
   moves give 2 and 0xd (FUN_005f53e0: `mov edx, 2` at 0x5f554e, `mov edx,
   0xd` at 0x5f569d, then FUN_005de190); d2d's `path_to` type 0 is both.
 
+- Types 5 and 6 (a circle's, FUN_005df7d0; a pet's round its owner,
+  FUN_005ecbc0; every fourth town NPC's linger walk) carry a direction
+  offset (PATHTYPEPOINTS 0x6eb648: 2 and -2; every other type 0 but 0xc's
+  -4), so FUN_00679c80 takes the side walk (FUN_00679b30) alone, no
+  straight line first: from the start up to `steps` 8-way steps, each the
+  first free of the toward pather's three tries (FUN_00678d70, DAT_006f1518)
+  turned by the offset (& 7), a quarter round from the way to the end;
+  stopping at the end, with no free try or at a step back. A point at each
+  turn (the subtile it left, the start too) and the last unless that step
+  turned. FUN_005a6290 retries 0xf only for 2, 7, 9 and 0xd (its table at
+  0x5a6368 for types 2..0xd: 00 01 01 01 01 00 01 00 01 01 01 00), so a
+  side walk with no point is no path. `rules::side_path`;
+  `tools/emu/moves.py` checks it against game.exe.
 - A player's path is type 7 (FUN_00649d00 for unit type 0: steps +0x91 =
   0x49, +0x92 = 0x46, mask +0x50 = 0x1c09); FUN_00648dc0 puts it back to 7
   before each walk (FUN_0057f090, from C→S 0x01 / 0x03 → FUN_005809d0 →
@@ -392,8 +406,9 @@ Read from the code; `objdump -d -M intel --start-address=0x64eda0
   give the same in 20,000 aims and 20,000 turn runs (400 each frozen in
   `tests/facing_cases.inc`). d2d: `path_frame` aims and turns a walker's
   `UnitState::facing`, drawn as `dir` through FUN_00600c90's rounding
-  (`missile_direction`). ponytail: a turn left when the walk ends finishes
-  at once, and facings set outside a walk stay `direction16`'s, at once.
+  (`missile_direction`). A turn left when the walk ends goes on a step a
+  frame (World::tick), and a player's action outside a walk turns the
+  same way (`Fight::turn_toward`, path.md `FUN_00649ef0`).
 
 ### What keeps a walk to a unit going: the client
 
@@ -730,7 +745,9 @@ arguments), cited, not run. The functions are in the order they are met.
   goes. The 0x12 arm: a sequence whose skill has a seqinput takes a new mode, which the client
   sends only from that frame on (`FUN_00464600` below, `rules::press_goes`,
   `tools/emu/press_gate.py`, 7 056 cases equal, 2026-11-28): `Fight::sequence_open` /
-  `cut_sequence` in `World::apply` (`test_sequence_cut`). The other arms are not ported.
+  `cut_sequence` in `World::apply` (`test_sequence_cut`); a joined client facing a game.exe host
+  gates its own clicks the same way on its swing for show (session/net.cpp, `test_client_ask`).
+  The other arms are not ported.
 - **`FUN_0057eec0(game, unit, mode, flag, skill)`: may the player act?** Two callers
   pass different arguments. It returns 0 for a unit in state 0x36 (`FUN_00639df0`), a null
   unit, and a unit whose current mode (+0x10) is 0 or 0x11 (LAB_0057eed6). Past those, a zero
@@ -800,10 +817,12 @@ arguments), cited, not run. The functions are in the order they are met.
   dead player target (mode 0x11): of the player itself (EDX = the player, LAB_00548e39) and of
   the corpse's owner (EDX = the target, LAB_00548e48). Only when both are 0 does it take
   the corpse (`FUN_0057fb70`); otherwise `FUN_00566e60`.
-  `itemmode.md` cites `FUN_005678a0(1)` for the cube too, which this read does not show:
-  the test is on the interact's target type 0 (itemmode.md's "cube open" reading wants a
-  second look). d2d: the corpse take (`FUN_0057fb70`, `world.hpp`) was not checked for this
-  test; **not ported** as one.
+  `FUN_005628c0` (C->S 0x2a) asks it of the player too: itemmode.md's old "cube open"
+  reading of that was wrong, and its row now says "interacting with a player". d2d:
+  `rules::put_in_cube`'s `with_player` (a cube off page 0 refused; `tests/test_held_drop.cpp`,
+  `tools/emu/items_mode_late_live.py` "restricted" and "ok-interacting"); the World passes false,
+  having no trade between players. d2d: the
+  corpse take (`FUN_0057fb70`, `world.hpp`) was not checked for this test; **not ported** as one.
 - **`FUN_0057fb70(game, taker, corpse)`: take a corpse** (ECX game, EDX the taker, stack the
   corpse unit; `FUN_00548b00` case 0, LAB_00548e56). The corpse must be in state 7
   (`FUN_00639df0`, LAB_0057fb80) and `FUN_0057faf0` must pass: the taker is a player and its
@@ -815,8 +834,9 @@ arguments), cited, not run. The functions are in the order they are met.
   (`FUN_00562f30`, combat.md "Taking one's corpse") follows; when it returns non-zero the
   corpse leaves the taker's corpse list (`FUN_0063d4e0`, inventory.md), gets room event
   `FUN_0061a270`, `FUN_00555600` frees it, and `FUN_00553380(taker)` runs; else
-  `FUN_00553380` alone. d2d: `take_corpse_items` reads the same on the experience and the items, cited from the decompile, no oracle run
-  (combat.md); the state 7 test and the second-owner arm were not checked.
+  `FUN_00553380` alone. d2d: `take_corpse_items` reads the same on the experience (cited from the decompile, no oracle run)
+  and matches `FUN_00562f30` on item return value, placements and `wield_enters` (`tools/emu/corpse_pickup_passes.py`, combat.md);
+  the state 7 test and the second-owner arm were not checked.
 - **`FUN_00640e90(index)`: an Objects.txt row.** `[0x96d470] + index * 0x1c0` (the table base stored at 0x96d470) for an index from 0
   below the count at `0x96d474`; an index at or over the count shows message 0xdd and one under 0
   shows 0xde (`FUN_00408090`, `FUN_00408a60`), then exits -1 (`FUN_00681e09`). It returns 0 only if the table base at `0x96d470` is itself 0, so
@@ -1411,6 +1431,14 @@ Cited from the decompile and `tools/emu/disasm.py` (no oracle run); re-check wit
   ported as a function; the per-type dispatch is `World`'s own per-unit
   tick (`world/tick.cpp`), no disagreement found on the player arm
   (`FUN_00463390` below).
+- **Player path turning.** Run `tools/emu/facing.py 400 --player` and compare
+  its output with `tools/emu/facing.py 400`. With path flags clear, the
+  type-0 player and type-1 monster produce the same current and goal
+  directions for 400 cases of 12 frames each, including mid-turn aim changes.
+  For a player starting at direction 0, aiming at direction 16 leaves the
+  current direction at 0. The next four calls to `FUN_00648640` yield
+  4, 8, 12 and 16. The oracle calls the path routines directly and does not
+  exercise action-specific callers or the client tick.
 - **`FUN_00463390`** (fastcall ECX unit; the only caller is `FUN_00480810`): the client's
   per-frame step for a player, driven by a table of 12-byte rows indexed by the unit's mode
   (`+0x10`): `[0x711e00 + mode*12]` (a class: 1 = a walk-like mode, 2 = a mode with a
@@ -3645,8 +3673,8 @@ in EAX and its own unit on the stack.
 
 d2d: `client::corpse_cursor_takes` reads each hand's `Skill::select_proc`
 (Skills.txt `SelectProc`) and applies the traced gates in
-`ClientSession::near_pick`; procs 4 and 6 lack only their MonStats2 `soft`
-gate because d2d's `MonType` does not retain that field. With no proc passing,
+`ClientSession::near_pick`, procs 4 and 6 with their MonStats2 `soft`
+(`MonType::soft`). With no proc passing,
 `FUN_00466870` falls back to unit flag bit 1 (targetable), which a corpse lacks,
 so the corpse isn't taken. `tools/emu/skill_select_proc.py` runs `FUN_00464310`,
 `FUN_004642b0` and all six callbacks on synthetic records (73 cases, four
@@ -4998,9 +5026,10 @@ then the item itself is freed through `FUN_00555600`. With a non-null ECX the ne
 there and the list is untouched; otherwise the record is pushed at the head of the node's item list
 (`node+8`, record `+0` = old head).
 
-Callers: only the tail of `FUN_00542e10` (`00542e30`'s item branch, game-calls.tsv). d2d: no port (no
-inactive-unit list in d2d; `git grep` of `components/` `apps/` finds none). Not traced: the byte layout
-`FUN_006313e0` writes, the `FUN_00558a10` formula, and which caller passes a non-null ECX (none found).
+Callers: only the tail of `FUN_00542e10` (`00542e30`'s item branch, game-calls.tsv). d2d: the record's
+deadline only, as an item's fresh deadline when its room is released (`World::ground_expiry_frame`;
+items-lifecycle.md "Ground items' time", which also has the `FUN_00558a10` formula); no inactive-unit list.
+Not traced: the byte layout `FUN_006313e0` writes, and which caller passes a non-null ECX (none found).
 
 Re-check: `python3 tools/ghidra/fn.py 00541b10`; disassemble `00541b19`..`00541c4c`.
 
@@ -5052,7 +5081,8 @@ walks the item chain (`node+8`, record `+0` next) and frees each record whose de
 **less than** the game frame `game+0xa8` (`CMP [EBX+0xa8], EAX; JLE` skips otherwise, `00542af9`), unlinking it from
 the chain first and freeing it with line `0x723`. A zero timer is skipped. Caller: `FUN_0052d310`
 (game-calls.tsv), which runs it (after `FUN_00558b90`) for acts `0..4` whenever `game+0xa8 % 0x5dc == 0`
-(every 1,500 frames; `tools/emu/server_loop_helpers.py`). d2d: no port.
+(every 1,500 frames; `tools/emu/server_loop_helpers.py`). d2d: `rules::asleep_due`, the test for an item
+kept while its room is gone (items-lifecycle.md "Ground items' time"; `tools/emu/ground_expiry.py` fn 4).
 
 Re-check: `python3 tools/ghidra/fn.py 00542ac0`; disassemble `00542af0`..`00542b25`.
 

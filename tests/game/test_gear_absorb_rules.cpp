@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 
 using d2d::game::Foe;
 using gear_absorb::Case;
@@ -31,6 +32,7 @@ std::int64_t life_sim(const Case& one) {
     Foe foe;
     foe.fighter.mdr = int(one.mdr);
     for (std::size_t k = 0; k < 3; ++k) foe.fighter.res[k] = int(one.res[k]);
+    foe.fighter.res_magic = int(one.res[3]);
     constexpr std::array<std::size_t, 4> kTypes{ 0, 1, 2, 4 };
     for (std::size_t k = 0; k < 4; ++k) { foe.fighter.absorb_pct[kTypes[k]] = int(one.pct[k]); foe.fighter.absorb_flat[kTypes[k]] = int(one.flat[k]); }
     for (const auto& blow : one.blows) {
@@ -50,7 +52,7 @@ std::int64_t life_sim(const Case& one) {
 
 }   // namespace
 
-int main() {
+int main() try {
     for (const auto& [line, life] : gear_absorb::kPins) {
         Case one;
         const bool ok = parse(line, one);
@@ -78,4 +80,7 @@ int main() {
     }
     std::printf("ok\n");
     return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "test_gear_absorb_rules: %s\n", error.what());
+    return 1;
 }

@@ -44,6 +44,7 @@ struct Fighter {
     int phys_lo = 256, phys_hi = 512, phys_pct = 0;
     // The unit's stats 21 / 22 (23 / 24 with a two-hander): the weapon's with its own %, + the gear's flat.
     int stat_lo = 0, stat_hi = 0;
+    bool armed = false;                             // a usable weapon in hand (make_fighter's, bare 1-2 otherwise)
     int throw_lo = 0, throw_hi = 0;                 // stats 159 / 160 the same way: the weapon's minmisdam / maxmisdam
     // The unit's stats 18 / 17 beside the weapon's own (op 13 keeps those on the weapon), and the
     // weapon's own stat 111: the char panel's sum (FUN_004e86f0).
@@ -93,6 +94,15 @@ struct Fighter {
     // The gear's absorb by element type (0 fire, 1 lightning, 2 cold, 4 magic; stats 142..149): percent, and flat in whole points.
     std::array<int, 5> absorb_pct{}, absorb_flat{};
     std::array<int, 4> res{};                       // fire, lightning, cold, poison, %
+    int res_magic = 0;                              // magic resist (stat 37), % (a player's capped: make_fighter)
+    // Each one's total (the penalty in) before the -100 floor and the cap, and the cap: FUN_0057be00 floors and caps the
+    // unit's total stat, so a curse's or aura's lowering counts before the cap (add_resist). make_fighter: `res`, no cap.
+    static constexpr int kNoResCap = 1 << 20;
+    std::array<int, 4> res_total{}, res_max{ kNoResCap, kNoResCap, kNoResCap, kNoResCap };
+    // A monster (a pet, a monster foe): FUN_005c3540 takes a fifth of a lowering (toward 0) of a resistance whose base
+    // (`res_base`: no state in it) is 100 or more; a player or a hireling keeps it whole.
+    bool res_monster = false;
+    std::array<int, 4> res_base{};
     int plr = 0;                                    // poison length reduced, % (stat 110 + the difficulty's penalty, at most 75)
     bool half_freeze = false, cannot_freeze = false; // stats 118 / 153
     int thorns = 0, thorns_light = 0;               // attackers take (melee)
@@ -104,13 +114,19 @@ struct Fighter {
 // A weapon's base damage pair as its stats hold it: the record's min / max
 // bytes, low quality's 3/4 and ethereal's 3/2 (`thrown`: the throw pair).
 // `fresh`: made this game, not loaded since (FUN_005c2d40's rule for a low one); `throwable` its ItemTypes Throwable.
-std::pair<int, int> weapon_base_damage(int min_byte, int max_byte, bool low, bool ethereal, bool thrown, bool fresh = false, bool throwable = false);
+std::pair<int, int> weapon_base_damage(int min_byte, int max_byte, bool low, bool ethereal, bool thrown, bool fresh = false, bool throwable = false,
+                                       int ethereal_mods = 0);
+
+// A state's resistance stat on the fighter (a curse, an aura, a shrine): onto the total, then the floor and the cap.
+void add_resist(Fighter& fighter, std::size_t element, int value);
 
 // Builds the Fighter from the worn weapon / shield, the summed item stats (`sum`.
+// `other_hand`: the other hand's item, whatever it is, for hands_wield (`shield` when null).
 Fighter make_fighter(const Tables& tables, const d2d::d2s::Item* weapon, const d2d::d2s::Item* shield,
                      const StatSum& sum, const StatSum& weapon_sum, const d2d::d2s::Stats& stats,
                      const ClassGains& gains, int defense, const std::array<int, 4>& res,
-                     const d2d::d2s::Item* boots = nullptr, bool thrown = false);
+                     const d2d::d2s::Item* boots = nullptr, bool thrown = false, const d2d::d2s::Item* other_hand = nullptr,
+                     bool barbarian = false);
 
 // A fighter with just damage, attack rating and defense (the merc, its
 // arrows, tests).
@@ -221,6 +237,9 @@ struct StruckBlow {
     int raw = -1, pct = 0, flat = 0;
     // Its striker wears Iron Maiden: its physical goes back once the absorbs took theirs (Fight::hurt_side).
     bool reflect = false;
+    // The struck player's Thorns percent (stat 131, FUN_005d10c0) on a melee blow: it goes back on what the absorbs
+    // and the reduction left of the physical (Fight::hurt_side), as the struck unit's event 0xb runs first. 0: none.
+    int thorns_pct = 0;
     // The fire / lightning / cold / magic parts before the defender's resistance (Taken::element_raw, by monster_blow's
     // element type: 0 fire, 1 lightning, 2 cold, 4 magic; 3 is poison, which has no record field an absorb reads): the rolls
     // summed (whole points), what the blow carries of them now (`dealt`, whole points) and the resistance they went through.
@@ -228,7 +247,8 @@ struct StruckBlow {
     // `fine`: the field as the resistance pass stores it, in 256ths and possibly under 0 (kNoFine: not known, `dealt` x 256 stands).
     static constexpr int kNoFine = std::numeric_limits<int>::min();
     // abs_*: the gear's absorb (Fighter::absorb_pct / absorb_flat); took: what that absorb took off the field, in 256ths and signed (FUN_0057bf10 adds it to the record's +0x48)
-    struct Part { int raw = 0, dealt = 0, res = 0, fine = kNoFine, abs_pct = 0, abs_flat = 0, took = 0; };
+    // moved: what a missile's damage function 1 moved into the field from the physical (FUN_005ad050), 256ths, on top of raw x 256
+    struct Part { int raw = 0, dealt = 0, res = 0, fine = kNoFine, abs_pct = 0, abs_flat = 0, took = 0, moved = 0; };
     std::array<Part, 5> parts{};
     int mdr = 0;                         // the flat magic damage reduction taken off each of them before the resistance
     // The record total (+0x4c) in 256ths BEFORE it is clamped, when monster_blow built the blow from its fields: `damage` and
@@ -255,7 +275,7 @@ int cyclone_take(int& pool, int field);
 int absorbed_fine(int field, int pct, int flat);
 // FUN_0057bf80 on an elemental or magic field in 256ths after the absorb: one at or under 0 is stored as 0; else the flat magic
 // reduction comes off FIRST (and may leave it under 0, which is stored and summed), then the resistance on what is still above 0
-// (magic has none on a monster blow here: `resist` false).
+// (magic's own too, stat 0x25: FUN_0057be00's row 4; `resist` false skips it, as a caller with no resistance may).
 int elemental_fine(int field, int mdr_fine, int res, bool resist, int abs_pct = 0, int abs_flat = 0);
 // What the absorb took off that same field (elemental_fine without it less elemental_fine with it), in 256ths, signed.
 int elemental_took(int field, int mdr_fine, int res, bool resist, int abs_pct, int abs_flat);
@@ -333,6 +353,9 @@ int cast_action_ticks(int frame, int rate, int fcr);
 inline constexpr int kOpenWoundsFrames = 200;
 int open_wounds_fine(int clvl, bool special);
 
+// A record field (256ths) under the pair share FUN_0057c060 gives: MulDiv(field, pct, 100) when over 0.
+int pair_fine(int field, int pct);
+
 // A monster being struck: its life now and max, defense, level, block
 // chance (0 unless it can block), resistances (physical, magic, fire,
 // lightning, cold, poison %), Drain (the % of leech that works on it),
@@ -358,8 +381,24 @@ struct Target {
     // FUN_0063e9f0), a superunique (data +0x16 & 2) and a hireling class (FUN_0063ee90).
     int unit_type = 1;
     bool boss = false, superunique = false, hireling = false;
-    [[nodiscard]] std::int64_t paired(std::int64_t field) const { return field > 0 && pair_pct != 100 ? field * pair_pct / 100 : field; }
+    // A player struck (unit_type 0, player_target): FUN_0057ec10's to-hit takes its defense plus stat 33
+    // (melee) or 32 (missiles) and lands a swing on it in mode 3 (RN) unrolled; FUN_0057dfb0 / FUN_0057dd60
+    // then roll its block (a third while it runs), Weapon Block standing, and dodge (a swing, standing),
+    // avoid (a missile) or evade (moving); FUN_0057bf80 takes stat 34 off the physical and stat 35 off
+    // fire, lightning, cold and magic before their percents, a field left under 0 summed into the total.
+    int def_melee = 0, def_missile = 0, weapon_block = 0, dodge = 0, avoid = 0, evade = 0;
+    int dr_flat = 0, mdr = 0;                       // whole points
+    // Its gear's absorb (stats 142..149) by element (fire, lightning, cold, -, magic): FUN_0057c1e0 -> FUN_0057bf10
+    // takes it off each field after the resistance, whatever struck it (Fighter::absorb_pct / absorb_flat).
+    std::array<int, 5> absorb_pct{}, absorb_flat{};
+    bool moving = false, running = false;
+    [[nodiscard]] std::int64_t paired(std::int64_t field) const { return pair_fine(int(field), pair_pct); }   // MulDiv, FUN_0057c1e0 0x57c2d4
 };
+// A player as a player's blow strikes it (FUN_00554200's pair, relation 8): its defense, block, dodges,
+// reductions and resistances (physical: its damage reduction %), at `level` with `life_fine` (256ths),
+// moving / running as its mode is. FUN_0057c060 makes the pair 17 % (a player, hireling or pet on a
+// player) and FUN_005bffc0's Crushing Blow divides its life by 10 (type 0, 0x5c003c).
+[[nodiscard]] Target player_target(const Fighter& defender, int level, std::int64_t life_fine, bool moving, bool running);
 // The target as a blow with `bypass` (Fighter::bypass) strikes it: on an undead (0x100), a demon (0x200), a monster
 // that's neither or a player (0x400), each element's resistance only below 0 (FUN_0057c1e0 -> FUN_0057bf80).
 [[nodiscard]] Target bypassed(const Target& target, int bypass);
@@ -382,9 +421,17 @@ struct Blow {
     bool no_get_hit = false;             // the record's result flags lack 4: no get-hit is rolled (record_gets_hit)
     bool soft = false;                   // result flag 0x4000: the struck monster's event 4, as a soft hit (FUN_0057cee0)
     int phys_fine = 0;                   // the physical after resistance, in 256ths (the record's +8 field)
+    int phys_raw_fine = -1;              // a blow on a player: the record's +8 before FUN_0057bf80's reduction (after the pair's 17 %), 256ths; -1 not kept
+    // A missile's blow on a player: each element's field (fire, lightning, cold, poison, magic) before the reduction (after
+    // the pair), 256ths, -1 not kept; and what it came to (MDR, then the resistance; under 0 kept), so a skill row's roll
+    // of that element joins the field before its one reduction.
+    std::array<int, 5> elem_raw_fine{ -1, -1, -1, -1, -1 };
+    std::array<int, 5> elem_fine{};
+    std::array<int, 5> elem_took{};      // a blow on a player: what its gear's absorb took off each field (elemental_took), 256ths
     int crush_fine = 0;                  // the Crushing Blow's share of `damage` and `frac`, 256ths: not in the record's total (+0x4c), so not in the get-hit's size
+    std::optional<int> sum;              // a blow on a player: the record's total (+0x4c) in 256ths before the clamp, the crush not in it
     int frac = 0;                        // 256ths of a point the physical (a blow's fine value after resistance) and a missile's element dealt beyond `damage`; may pass 255 (game.exe keeps life in 256ths)
-    int stun_ticks = 0;
+    int stun_ticks = 0, freeze_ticks = 0;   // freeze_ticks: the record's freeze length (+0x34) by a missile's damage function
     int hit_class = 0;                   // what the struck unit's impact sound is (sound_ids::impact)
     bool elemental = false;              // fire, lightning, cold or poison got through (not magic): the get-hit divides by 16 (get_hit)
     bool prevent_heal = false;           // the to-hit roll passed with stat 117 (FUN_0057d9b0 -> FUN_0057d810), blocked or not
@@ -422,7 +469,7 @@ int corpse_blast_fine(int life_fine, int low_pct, int high_pct, Rng& corpse_seed
 std::pair<int, int> corpse_blast_split(int fine, int element_pct, bool elemental);
 // A monster's blast on one foe as monster_blow takes it: `caster` with only the physical (none past its reach)
 // and the element as its A1 fire (MonStats::El type 0), a sure hit.
-[[nodiscard]] MonStats corpse_blast_record(MonStats caster, int phys_fine, int fire_fine, bool in_reach);
+[[nodiscard]] MonStats corpse_blast_record(const MonStats& caster, int phys_fine, int fire_fine, bool in_reach);
 // The walk (FUN_0056b7e0) takes its aurafilter within (aurarange + 1) / 2
 // subtiles of the corpse; the physical reaches only aurarange / 2
 // (FUN_005c4d10's FUN_006492a0 against its square): {walk, reach}.
@@ -432,6 +479,9 @@ inline std::pair<int, int> corpse_blast_reach(int aura_range) { return { (aura_r
 std::int64_t life_tap_life(std::int64_t life_fine, std::int64_t max_fine, int damage_fine, int pct);
 // Iron Maiden: the +8 of the hit back on the cursed unit, 256ths; none when it hits nothing.
 [[nodiscard]] std::optional<int> iron_maiden_fine(bool monster, bool hireling, bool struck_player, int phys_fine, int calc1, int calc2, int calc3);
+// Thorns' percent: the +8 of its record back on the striker, 256ths, before the striker's reduction; none at a percent
+// it makes 0. `player_or_hireling`: the striker's.
+[[nodiscard]] std::optional<int> thorns_back_fine(int phys_fine, int pct, bool player_or_hireling);
 
 // What a skill's missile carries (FUN_0064b860, the missile's Skill set):
 // the skill's physical and elemental damage (with synergies and the
@@ -484,7 +534,7 @@ std::vector<std::pair<int, int>> aura_list(std::span<const int> stats, std::span
 // (FUN_0057c140) aren't read: no MonProp, MonUMod or state row gives them
 // to a monster.
 Blow missile_blow(const MissileDamage& damage, const Target& target, const std::array<int, 4>& pierce, Rng& rng,
-                  Blow blow = { .hit = true }, MissileRoll* shared = nullptr);
+                  const Blow& with = { .hit = true }, MissileRoll* shared = nullptr);
 
 // A monster's freeze (FUN_0057b230): the length FUN_0057c1e0 left, which
 // is cut by the cold resist less pierce as the chill length is (record
@@ -497,6 +547,10 @@ Blow missile_blow(const MissileDamage& damage, const Target& target, const std::
 // (+0x14), and isn't chilled for it.
 struct Freeze { int freeze_ticks = 0, chill_ticks = 0; };
 Freeze monster_freeze(int length, const Target& target, int cold_pierce, bool special, int cold_effect, int divisor);
+
+// A missile's damage function on its record (missile_damage.hpp): 1 and 12 move `pct` of the
+// physical to the row's EType (`type`, Skill::etype order; -1 none), 2, 4 and 10 freeze.
+struct MissileFunction { int func = 0, par1 = 0, pct = 0, type = -1; };
 
 // What a skill adds to a blow (docs/research/re/skills.md, "Melee skills"):
 // its attack-rating bonus % (toht) and enhanced damage % (calc1) joining
@@ -513,8 +567,7 @@ struct Swing {
     int hit_class = 0;                    // the skill's HitClass, OR-ed into the weapon's
     int conv_type = -1, conv_pct = 0;     // calc4 % of the physical becomes this element (Skill::etype order)
     int freeze_len = 0;                   // the record's freeze length (+0x34): Blades of Ice's third charge (charge_bonus)
-    // Elemental damage as % of the physical rolled (Vengeance, FUN_005cfe10:
-    // FUN_0057b420's physical x calc1 fire, calc2 cold, calc3 lightning).
+    bool vengeance = false;               // Vengeance: the %s below are of vengeance_base, not the physical
     int fire_pct = 0, cold_pct = 0, ltng_pct = 0, cold_len = 0;
     // Smite (FUN_005ce9f0): the shield's damage, sure to hit (a block marks the blow but does not stop it), and the record
     // marked built (flags 2), so FUN_0057dbf0 skips FUN_0057b7d0: no crit,
@@ -531,6 +584,8 @@ struct Swing {
     MissileDamage element{};
     std::array<int, 4> pierce{};
     MissileRoll* shared = nullptr;
+    MissileFunction function{};
+    bool sure_hit = false;                // a missile row without ToHit: no to-hit roll (FUN_005adf10 0x5ae04c)
 };
 
 // A missile's record's crit (FUN_0064b860 -> FUN_0064a850), rolled as it is made on the caster's seed:
@@ -550,6 +605,15 @@ int leech_fine(int physical_fine, const Target& target, int steal, int divisor);
 // (`defender_rng`, FUN_0057dd60). Either missing rolls on `rng`.
 Blow player_blow(const Fighter& fighter, const Target& target, int clvl, Rng& rng, const Swing& swing = {}, Rng* damage_rng = nullptr,
                  Rng* defender_rng = nullptr);
+
+// Vengeance's base (FUN_005cfd20): the unit's stats 21 / 22 (23 / 24 two-handed) in 256ths, one draw on `seed`.
+int vengeance_base(bool armed, int low_stat, int high_stat, Rng& seed);
+// An element's % with its mastery on top (FUN_005cfe10): player_blow takes that % of the base.
+int vengeance_pct(int pct, int mastery);
+// Vengeance's chill length: ELen, + the gear's cold length x SrcDam / 128 when the record's cold (256ths) is over 0.
+int vengeance_chill_length(int elen, int cold_fine, int gear_len, int srcdam);
+// The life (256ths) a Paladin player's Raise or Revive takes off himself, unreduced (none in a town); none for anyone else.
+[[nodiscard]] std::optional<int> raise_self_hit_fine(bool player, int cls, int max_life_fine);
 
 // A melee blow's record enhanced damage % (FUN_0057b7d0's +0xc before FUN_0057b420): the swing's, + the demons' and
 // the undead's against such a monster.
@@ -578,6 +642,8 @@ int chill_length(const Fighter& defender, int len);
 struct Taken { bool hit = false, blocked = false, dodged = false; int damage = 0, poison = 0, poison_ticks = 0, chill_ticks = 0, physical = 0, elemental = 0, frac = 0, raw = -1;
              int physical_fine = 0;   // the physical after the reduction, 256ths (signed): the record's +8 when no absorb took from it (Frozen Armor's gate, FUN_005cac50 0x5cac80)
              std::array<int, 5> element_raw{}, element_dealt{}, element_fine{}, element_took{};   // element_took: what the gear's absorb took off each field (256ths, signed)
+             std::array<int, 5> element_moved{};   // what damage function 1 moved into each field from the physical (256ths)
+             int crush_fine = 0;      // a player's Crushing Blow in 256ths: FUN_005bffc0 takes the life itself, no part of `damage` or the record
              std::optional<int> sum; };   // element_fine: each field after the reduction in 256ths, under 0 kept; sum: the record total before the clamp; `damage` / `frac` are it clamped   // by element type: the rolls before the resistance and what they dealt after it (whole points)
 enum class Motion : std::uint8_t { standing, walking, running };
 // `rng` is the attacker's seed (the to-hit, the damage), `defender_rng` the defender's (the block,
@@ -585,6 +651,11 @@ enum class Motion : std::uint8_t { standing, walking, running };
 // FUN_005a89a0); either missing rolls on `rng`.
 Taken monster_blow(const Fighter& defender, int dlvl, Motion motion, const MonStats& attacker, bool second_attack, Rng& rng,
                    bool missile = false, bool sure = false, bool exact = false, Rng* defender_rng = nullptr, Rng* damage_rng = nullptr);
+// Physical + optional single-element death blast (FUN_005a2620 Fire Enchanted,
+// FUN_005a3ef0 Suicide Minion) through FUN_0057c1e0: flat DR before % DR, MDR
+// before elemental resist and gear absorb, signed cross-field sum clamped once
+// at 0, and chill_length on chill_frames (FUN_0057c140 + FUN_0057bf80).
+Taken blast_damage(const Fighter& defender, int phys_fine, int elem_type, int elem_fine, int chill_frames = 0, bool prime_evil = false);
 
 
 // A kill's experience by the level difference, in 256ths.

@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -314,6 +315,58 @@ int skill_tohit(const SkillTables& skill_tables, const Skill& skill, const CalcE
     if (lvl < 1) return 0;
     if (!skill.tohit_calc.empty()) return eval_calc(skill_tables, skill.tohit_calc, env, skill.id, lvl, depth + 1);
     return skill.tohit + skill.levtohit * (lvl - 1);
+}
+
+// Psychic Hammer's do (FUN_005d3140, 0x5d31d9..0x5d3272) and Dragon Talon's
+// (FUN_005d5a30, 0x5d5aeb..0x5d5b71) read the target's level twice
+// (FUN_00625480 stat 0xc at both), so the level they clamp and ask the calc
+// at is the skill's own. The column: record +0x144 (calc4) for a player or
+// FUN_0063ee90's hireling classes, +0x140 (calc3) for FUN_0063e9f0 (MonStats
+// +0xc & 0x40), +0x13c (calc2) for FUN_005a0180 mask 8 (a champion's 1 | 4 |
+// 8, a plain unique's 1 | 8; a superunique is only 2), else +0x138 (calc1),
+// where Talon keeps 100. tools/emu/knockback_chance.py.
+int knockback_calc(bool player_or_hireling, bool boss, bool champion_or_unique) {
+    if (player_or_hireling) return 3;
+    if (boss) return 2;
+    return champion_or_unique ? 1 : 0;
+}
+
+// The chance's draw: inline at 0x5d327d (Psychic Hammer), FUN_0045c390 at
+// 0x5d5b85 (Talon), both on the caster's seed (+0x20) and only for a chance
+// above 0 (0x5d327b, 0x5d5b7b JLE); below it knocks back.
+bool knockback_roll(int chance, Rng& seed) { return chance > 0 && int(seed(100)) < chance; }
+
+// FUN_0056e0c0: the element's min (FUN_00644d50) and max (FUN_00644e40),
+// 256ths with the mastery, then min + FUN_0045c3e0(owner +0x20, max - min)
+// (0x56e12a..0x56e148). Do 66 (FUN_005cf3a0) and do 81 (FUN_005d0920) call
+// it once a pulse, before their walk over the units in range (0x5cf5d5 /
+// 0x5cf64e, 0x5d0b5b / 0x5d0bd4), even with none in range. tools/emu/aura_roll.py.
+int aura_element_roll(int elo, int ehi, Rng& seed) { return elo + seed(ehi - elo); }
+
+// FUN_005754b0 (PlayerPets.cpp), on the owner's relocation (its calls:
+// FUN_00554ea0's new room 0x555057, FUN_0053acc0 0x53aea6, FUN_005773d0 and
+// FUN_00579aa0; walking over a level's edge isn't one): for each PetType row from 1,
+// the row's flag byte (+4) bit 0 (warp) brings its pets to the owner's spot
+// (FUN_00574d90); else bit 1 (range) removes each one further than 0x640
+// squared subtiles from the owner (FUN_00575380, the 2D distance
+// FUN_006492a0); else every pet of the type is freed (FUN_00574c60).
+PetMove relocated_pet(bool warp, bool range, bool same_level, std::int64_t distance_squared) {
+    if (warp) return PetMove::follow;
+    return range && same_level && distance_squared <= 0x640 ? PetMove::stay : PetMove::drop;
+}
+
+// FUN_00575850: while a type's count is over its max, its list's head (the
+// oldest, FUN_005747b0) goes (FUN_005750e0(id, 1)).
+std::vector<std::size_t> pets_over_caps(std::span<const std::string_view> types, std::span<const std::pair<std::string_view, int>> caps) {
+    std::vector<std::size_t> out;
+    for (const auto& [type, cap] : caps) {
+        const auto count = std::ranges::count(types, type);
+        auto over = count - std::max(cap, 0);
+        for (std::size_t index = 0; index < types.size() && over > 0; ++index)
+            if (types[index] == type) { out.push_back(index); --over; }
+    }
+    std::ranges::sort(out);
+    return out;
 }
 
 // FUN_0056e520 (Skills.cpp line 0x12ab): a stat list with flags 4 hung on the
@@ -741,6 +794,9 @@ AttackLine attack_line(const SkillTables& skill_tables, const Skill& skill, cons
 }
 
 // One operand (FUN_00646460, codes in skillcalc.txt order).
+// dm12 / dm34 / dm56 are its calls at 0x6464be / 0x6464e0 / 0x646502: FUN_00645b70,
+// FUN_00645bc0 and FUN_00645c10, each 0 for a level under 1, else FUN_00645b20 (calc_dm)
+// on Param1/2 (+0x148), Param3/4 (+0x150) and Param5/6 (+0x158).
 // The missile operands (m1en.., 26..37, 43..48) go to env.desc_missile.
 
 // skpt (+0x170, the skill points calc) reads 0: no 1.14d calc (Skills.txt,
@@ -792,21 +848,20 @@ int calc_operand(const SkillTables& skill_tables, const Skill& skill, const Calc
     }
 }
 
-// Every skill with passive stats the player has a level in (env.level >
-// 0) but a summoner, its stats up to the first empty passivestat: the passives, and the
-// Paladin's auras — theirs sit in the passivestate while the aura is off
-// (the state at +0x80 holds FUN_00646d60 off) and in the aura's own state
-// while it's on (FUN_005cf3a0 fills it from +0x98), so they're always on.
-std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env) {
+// Every skill with a passivestate (+0x94, FUN_00646d60 0x646d9c..0x646db8) the player has
+// a level in (env.level > 0), up to the first empty passivestat (0x646e70..0x646ed5).
+// Skills without a passivestate (Holy Fire / Freeze / Shock, Fanaticism, Cloak of Shadows,
+// Blade Sentinel, Fade, and summoners) never grant passive stats here: their passivestats
+// are written only when active (FUN_005cf010 / FUN_005cf3a0 / FUN_005d0920 / FUN_005d6630 /
+// FUN_005c4470). When a skill also has an aurastate (+0x80) that is currently active on the
+// unit (Resist Fire / Cold / Lightning, Blessed Aim), FUN_00646d60 (0x646dd4..0x646e19)
+// removes its passivestate so the two do not stack.
+std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env,
+                                       const std::function<bool(std::string_view)>& has_state) {
     std::vector<PassiveStat> out;
     for (const auto& skill : skill_tables.rows) {
-        if (skill.id < 0 || skill.passive_stat[0] < 0 || !env.level) continue;
-        // A summoner's passive stats are its pet's (FUN_005c4470 puts
-        // them on the pet: Raise Skeleton's maxhp from Skeleton Mastery,
-        // the golems' speed, the spirits' resists), not the player's.
-        // FUN_00646f20 skips them too: it takes only a skill with a
-        // passivestate (+0x94 > 0), and none of these 17 or Revive has one.
-        if (!skill.summon.empty() || skill.srvdofunc == ServerDoFunction::kRevive) continue;
+        if (skill.id < 0 || skill.passive_state.empty() || skill.passive_stat[0] < 0 || !env.level) continue;
+        if (!skill.aurastate.empty() && has_state && has_state(skill.aurastate)) continue;
         const int lvl = env.level(skill.id);
         if (lvl < 1) continue;
         for (std::size_t k = 0; k < 5 && skill.passive_stat[k] >= 0; ++k)

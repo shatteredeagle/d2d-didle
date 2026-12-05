@@ -465,9 +465,10 @@ handles one case only: `srv_do == 14` with Param2 = the curse function
 
 These four sit in the **pSrvDmgFunc** table 0x73c960 (`+ slot × 4`: 0x73c964
 = 1, 0x73c968 = 2, 0x73c970 = 4, 0x73c990 = 12), not the hit table. They run
-with ECX game, EDX the missile, then a unit and the damage record. Cited from
-the decompile, no oracle run; the decompile drops ECX / EDX, so which operand FUN_00483360
-(a × b / c, here c = 100) got is a reading, not proof.
+with ECX game, EDX the missile, then a unit and the damage record. Read from
+the disassembly; FUN_00483360 (a × b / c, c = 100) gets the physical in ECX and
+the percentage in EDX for 1 and 12 (0x5ad0b4, 0x5ad160), the cold length in ECX and
+dParam1 in EDX for 2 (0x5ad1e7..0x5ad1f8). `tools/emu/missile_dmg.py` runs them.
 
 - **1, FUN_005ad050**: class gate, then FUN_0064b7c0(missile, owner, record
   +0x90 calc, -1, -1) > 0. Then the physical (damage +8) loses
@@ -484,9 +485,22 @@ the decompile, no oracle run; the decompile drops ECX / EDX, so which operand FU
   after FUN_00625480(missile, 0x38, 0) (stat 0x38 of the missile).
 - **4, FUN_005ad290**: no gate: damage +0x34 = +0x30, then +0x30 = 0.
 
-d2d: pSrvDmgFunc is read only for 5 (`dmg_func` in gamedata.hpp); 1, 2, 4
-and 12 are **not ported**. Which Missiles.txt rows use them needs the game's
-table, not read here.
+12's clear (FUN_005a91c0) also drops the bypass flags 0x700 and, but for a cold
+row (EType 4 keeps +0x30 / +0x34, 0x5a9234), the cold lengths. With no physical
+left, FUN_005ad730 passes FUN_0057dfb0 a can-block of 0: such a hit is never
+blocked.
+
+FUN_005adf10 calls the slot (0x5ae158..0x5ae17f) after FUN_005a89a0, on the
+missile's own hit alone: the bursts (FUN_0056bad0) hand out their record without it.
+Rows: 1 firearrow, magicarrow, coldarrow (DmgCalc1 `dl12`: dParam1 + (level − 1) ×
+dParam2); 2 icearrow, royalstrikechaosice; 4 iceblast; 7 warcry, shockwave; 8
+erruption crack 1 and 2; 9 twister; 10 bladesoficecubes; 11 rabiescontagion; 12
+lightningjavelin; 14 moltenboulder. 6 and 13 have no row that is made.
+
+d2d: 1, 2, 4, 7, 8, 9, 10, 12 and 14 in `rules/combat/missile_damage.hpp`,
+`player_blow` and `Fight::strike` (`test_missile_damage`, `test_missile_damage_hits`),
+for the player's and the merc's missiles. Not ported: 11, and 1 on a monster's
+Fire / Cold Arrow (skills 340 and 341, cr_archer6..8).
 
 ## Server damage function 3 — FUN_005ad220 (flag 0x4000 roll)
 
@@ -533,7 +547,7 @@ Slot 10 of pSrvDmgFunc (`0x73c988`). Cited from the decompile, no oracle run.
 - Then damage record +0x34 = +0x30. Unlike slot 4 (FUN_005ad290) it does
   **not** clear +0x30, and unlike slot 2 it calls nothing.
 
-d2d: **not ported**.
+d2d: `rules::missile_cold_lengths`.
 
 ## Server damage function 5 — FUN_005ad2f0 (Blessed Hammer)
 
@@ -578,8 +592,12 @@ paths I read in the decompile return 1.
   skills.md), at least 1; a skill out of range (`+0xba0`, 0x23c each)
   or null ends it.
 - Burst: FUN_0056bad0(x, y, radius, &rec, 0), which walks the units in the
-  radius with callback FUN_0056ba90 (0x8583 default, Skills.cpp); which of
-  them it hits is not read here.
+  radius with callback FUN_0056ba90 (0x8583 default, Skills.cpp). The filter
+  takes players (0x1) the owner is hostile to (0x8000, FUN_00554200), out of
+  town (0x100); FUN_0056ba90 copies the record and hands it to FUN_0056b9c0,
+  which lands it through FUN_0057cee0 with no unit-type test of its own, so a
+  hostile player in the radius is struck as a monster is. d2d: `Fight::area`
+  after its monsters; `tests/game/test_pvp_world.cpp`.
 - Then, when HitSubMissile1 (+0x24) ≥ 0: FUN_0056ede0(skill, level, class,
   x, y), one missile of that class made by FUN_0059fa30 flags 1 at the spot.
 
@@ -1597,4 +1615,31 @@ Recheck:
 | `FUN_004d7930` | Selects a frame-period row from a static table. On its cadence it creates id `0x272` at seeded offsets and stores its parent id; it also sets missile data based on whether frame is below `0xd2`, emits effects at selected frames `0x145`, `0x177`, `0x1a9`, or `0x1c2`, and may find a room unit of class `0x209` for an additional `004d2520` spawn. |
 | `FUN_004d7fc0` | Keeps the missile only while its z lies between negative missile height and target-y; otherwise calls the missile remove helper. |
 | `FUN_004d8000` | During the first `0x6e` frames emits type-1 id-`0x255` children at the current point plus `(2,2)`, with count 8 before frame `0x32`, 5 through frame `0x4f`, and 1 thereafter. At frame 5 it calls `FUN_00476a80(4000,3000)`; every seventh frame calls `004d2990` for two additional effects. |
-| `FUN_004d8400` | On every other frame, computes a point by combining path coordinates, missile height and target-y, redirects the route to it, then advances the standard step. |
+| `FUN_004d8400` | Client do 60 (Hurricane's debris). On an even frame of its age (`FUN_0064a3b0`), re-aims its path (`FUN_00648ad0`, `FUN_00649970`) at its subtile plus (y − data `+0x2c`, data `+0x28` − x): a quarter turn round the centre `FUN_004f1a30` stored, so it circles; then the standard step (`FUN_004d30c0`). d2d: `missiles_update`'s `circle` (missile_flight.hpp), `test_hurricane_debris`. |
+
+## Redemption aura pulse — FUN_005d0e90 / FUN_005d0d70 / FUN_006456d0
+
+- **`FUN_005d0e90`** (`srvdofunc` 82): applies the `redemption` aura state on the caster (`FUN_0056b740`), then checks `FUN_0061ab00(FUN_00620bb0(caster))` (`0x5d0fd2..0x5d0fe0`): in town it returns 1 without walking or stepping `caster->seed`. Out of town it evaluates `aurarangecalc` (`+0x64`) and calls `FUN_0056b7e0` with `skill->aurafilter` (`+0x50`, Redemption = `4354 = 0x1102`: `kCorpses | kNotInTown | kMonsters`; `0` defaults to `0x583`), callback `FUN_005d0d70`, and **`check_no_aura = 1`** (`0x5d1004`), so monsters with MonStats `noAura` (`FUN_00457490(class, 0x1b)`) and any walk with `radius <= 0` (`0x56b80d`) are skipped before the callback runs.
+- **`FUN_005d0d70`** -> **`FUN_006456d0`**: checks `type == 1`, `mode == 0xC` (`DD`), `FUN_0063a770 == 0` (not already redeemed/used/shattered), and `FUN_004638a0(class, 7) != 0` (MonStats2 `corpseSel`). Only corpses passing all checks roll `FUN_0045c390(caster->seed, 100) < calc1`; on success restores `calc2 << 8` life and `calc3 << 8` mana (clamped to max), sets state `0x63` (`redeemed`), and clears unit flags `0x6`.
+
+Oracle: `tools/emu/redemption.py` (`PASS 12/12`, `MUTATION PASS 5/5`, frozen into `tests/redemption_cases.inc`).
+d2d: `Fight::aura_pulse` (`components/game/fight/missiles.cpp`), verified by `tests/game/test_redemption_pulse.cpp` and `tests/game/test_redemption.cpp`.
+
+## Enemy aura & Holy Freeze pulse — FUN_005cf3a0 / FUN_005cf2a0 / FUN_005d0920 / FUN_005d07c0
+
+- **`FUN_005cf3a0`** (`srvdofunc` 66: Holy Fire, Holy Shock, Sanctuary) and **`FUN_005d0920`** (`srvdofunc` 81: Holy Freeze): after updating the caster's aura state (`FUN_0056b740`), both check `FUN_0061ab00(FUN_00620bb0(caster))` (`0x5cf4fa..0x5cf508`, `0x5d0a80..0x5d0a8e`). In town they return `1` immediately before `FUN_0056e0c0` rolls `caster->seed`, before `FUN_0056b7e0` walks, and before touching `nomanaregen` (`0x55`) or mana cost.
+- **`FUN_005d07c0`** (Holy Freeze callback): reads `MonStats.coldeffect[game->difficulty]` (`+0x168 + diff`) as a signed byte (`0x5d0811..0x5d081d`) and returns `0` immediately when `>= 0` (no slow, no pulse damage, and no shatter roll — `monster->seed` stays untouched). On chillable targets (`coldeffect < 0`) it applies the copied damage record through `FUN_0057c6c0` / `FUN_0057cee0` and then rolls `monster->seed.next() % 100 < 20` to set or clear state `0x6b` (`shatter`).
+- Both callbacks route damage through `FUN_0057c6c0` (hostility check `0x57c6d5` rejects non-enemies even when `aurafilter == 0 -> 0x583`).
+
+Oracle: `tools/emu/enemy_aura_pulse.py` (`PASS 12/12`, `MUTATION PASS 5/5`, frozen into `tests/enemy_aura_pulse_cases.inc`).
+d2d: `Fight::enemy_pulse` / `Fight::aura_pulse` (`components/game/fight/missiles.cpp`), verified by `tests/game/test_enemy_aura_pulse.cpp` and `tests/game/test_aura_pulse_radius.cpp`.
+
+## Fist of the Heavens hit — FUN_005add20 / FUN_005adcd0 / FUN_005ab630
+
+- **`FUN_005add20`** (server hit slot `22`, `fistoftheheavensdelay`): returns `1` immediately with no damage and no sub-missiles when `HitSubMissile1 < 0` (`0x5add6b`), when `FUN_00552fd0` finds no owner (`0x5add79`), or when `FUN_00552f60` finds no target unit for the missile's stored target `(type, id)` (`0x5addd2..0x5adde9`).
+- Applies lightning damage **only** to that single target unit via `FUN_005a89a0` + `FUN_005adcd0` (`0x5ade6c..0x5ade8d`) — not an area blast.
+- Evaluates `radius = sHitPar1 > 0 ? sHitPar1 : max(aurarange, 1)` (`0x5ade0d..0x5ade3b`) and `max_bolts = sHitPar2 > 0 ? sHitPar2 : max(calc4, 1)` (`0x5ade3b..0x5ade6c`; 1.14d FoH `calc4 = ln12 = 6 + (lvl - 1)`), then calls `FUN_0056b7e0(game, owner, missile_x, missile_y, radius, filter, FUN_005ab630, &ctx, check_no_aura=0)` (`0x5ade92..0x5adeea`) centered on the **missile's** subtile (`0x5addf9..0x5ade0a`) with `filter = skill->aurafilter != 0 ? skill->aurafilter : 0xa683` (1.14d FoH: `42375 = 0xa587` = `kPlayers | kMonsters | kUndead | kUnitFlag4 | kNotInTown | kUnitFlag8 | kSkipTownRooms | kEnemies`, no `kClearLine`).
+- **`FUN_005ab630`** stops once `count >= max_bolts` (`0x5ab63d..0x5ab654`) and spawns `HitSubMissile1` (`fistoftheheavensbolt`) with `flags = 0x20` from the missile aimed at each walked unit.
+
+Oracle: `tools/emu/fist_of_heavens.py` (`PASS 15/15`, `MUTATION PASS 10/10`, frozen into `tests/fist_of_heavens_cases.inc`).
+d2d: `Fight::burst` case 22 (`components/game/fight/missiles.cpp`), verified by `tests/game/test_fist_of_heavens.cpp`.

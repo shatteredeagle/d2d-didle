@@ -23,15 +23,18 @@
 #include "panels/store.hpp"
 #include "platform.hpp"
 #include "render/ingame.hpp"
+#include "render/overhead.hpp"
 #include "scene.hpp"
 #include "skills/pad.hpp"
 #include "skills/tree.hpp"
 #include "skills/tree_close.hpp"
 #include "ui.hpp"
 
+#include <ansi.hpp>
 #include <chat_commands.hpp>
 #include <cues.hpp>
 #include <d2gs/c2s.hpp>
+#include <d2s.hpp>
 #include <d2s_items.hpp>
 #include <hire_list.hpp>
 #include <hud_globe.hpp>
@@ -48,7 +51,11 @@
 #include <shop_action.hpp>
 #include <sound_ids.hpp>
 #include <stone_scroll.hpp>
+#include <text_units.hpp>
+#include <use_marks.hpp>
 #include <userdir.hpp>
+#include <voice_subtitle.hpp>
+#include <wear.hpp>
 #include <weather.hpp>
 
 #include <algorithm>
@@ -229,10 +236,12 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
         // the first choosable line stays lit (FUN_004b85f0, FUN_004b82f0).
         if (npc_menu.npc >= 0) npc_menu.track_mouse(mouse.x, mouse.y, touch_enabled ? touch::kNpcLinePad : 0);
         if (!gold_box && !game_menu.open) {
-            if (chat_typing) chat_typing->append(typed.substr(0, 255 - std::min<std::size_t>(chat_typing->size(), 255)));
+            // At most 255 units (the edit box's wchar buffer), each a code-page byte: the window is ANSI, so WM_CHAR
+            // hands the box bytes (tbl::box_units, FUN_0047ca70).
+            if (chat_typing) chat_typing->append(d2d::tbl::first_units(d2d::tbl::box_units(typed), 255 - std::min<std::size_t>(d2d::tbl::unit_count(*chat_typing), 255)));
             bool box_took_enter = false;
             for (const auto key : keys_this_frame) {
-                if (chat_typing && key == SDLK_BACKSPACE && !chat_typing->empty()) chat_typing->pop_back();
+                if (chat_typing && key == SDLK_BACKSPACE && !chat_typing->empty()) d2d::tbl::pop_unit(*chat_typing);
                 // The hire list's box takes Enter (FUN_004bebc0, its break queued before
                 // the draw count's test): the selected row is hired, as a release over it would.
                 // It's the menu's WM_CHAR row (table 0x7273e4: FUN_004b7a90 asks each widget first), so
@@ -270,9 +279,12 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
                             target = line.substr(1, space - 1);
                             message = line.substr(space + 1);
                         }
+                    // Without game.exe at the other end the line comes back as its 0x26 would: narrowed to send, widened
+                    // by the install's language (FUN_0049f490), shown or not.
+                    const auto echoed = d2d::tbl::chat_text(d2d::tbl::ansi_from_text(message, 255), scene->language, scene->language);
                     if (net_game) net_game->say(message, target);
-                    else if (lan_host || lan_client) { send(cmd::Say{ std::string(message) }); d2d::log::info("lan: said {}", message); }   // the LAN game's host hands it to everyone
-                    else add_chat(character.name + string_id(*scene, 0xfd0) + std::string(message), 0, character.name.size());
+                    else if (echoed && (lan_host || lan_client)) { send(cmd::Say{ *echoed }); d2d::log::info("lan: said {}", *echoed); }   // the LAN game's host hands it to everyone
+                    else if (echoed) add_chat(character.name + string_id(*scene, 0xfd0) + *echoed, 0, character.name.size());
                 }
                 chat_typing.reset();
             }
@@ -387,8 +399,9 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
             audio.play_sfx(*scene, audio_say, 1.f, int(rng.next() & 1), 0.f, 0, d2d::game::unit_key(d2d::game::kSoundOnPlayer, hero.id));
             audio_say = -1;
         }
-        if (net_game)                                      // the other players' Says
-            for (const auto& said : std::exchange(net_game->phrases, {})) audio.play_sfx(*scene, say_sound(said.cls, said.phrase), 1.f, int(rng.next() & 1));
+        if (net_game)                                      // the other players' Says, on their units (their subtitles)
+            for (const auto& said : std::exchange(net_game->phrases, {}))
+                audio.play_sfx(*scene, say_sound(said.cls, said.phrase), 1.f, int(rng.next() & 1), 0.f, 0, d2d::game::unit_key(d2d::game::kSoundOnPlayer, int(said.id)));
         // Run's key let go (0x4691c0): back to walking, unless the toggle runs.
         if (run_held && !function_held(keys::kRun)) { send(cmd::Run{ false }); run_held = false; }
         // The wheel's functions (Previous / Next Skill by default) when nothing else scrolls.
@@ -430,7 +443,9 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
             const auto action = game_menu.input(*scene, audio, mouse, keys_this_frame, frame_ms);
             if (game_menu.volume_changed && !cfg_file.empty()
                 && !d2d::userdir::save_cfg(cfg_file, { { "master_volume", std::to_string(audio.master_volume) },
-                                                      { "music_volume", std::to_string(audio.music_volume) } }))
+                                                      { "music_volume", std::to_string(audio.music_volume) },
+                                                      { "sound_mixer", std::to_string(audio.sound_mixer) },
+                                                      { "positional_bias", std::to_string(audio.positional_bias) } }))
                 d2d::log::warn("d2d.cfg: the volume not saved");
             game_menu.volume_changed = false;
             if (game_menu.video_changed && !cfg_file.empty()
@@ -634,7 +649,7 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
                     if (std::holds_alternative<cmd::Sell>(*click.cmd)) send(*click.cmd);
                     else net.send(*click.cmd);
                 }
-                if (click.refused)                           // a Ctrl sale no vendor takes (ctrl_click.hpp)
+                if (click.refused)                           // a Ctrl sale no vendor takes (ctrl_click.hpp), a full cube (FUN_0048ffe0)
                     if (const auto found = scene->sound_index.find(std::string(ctrl_click::impossible_voice(int(character.header.cls)))); found != scene->sound_index.end()) audio_say = found->second;
                 item_click = click.consumed;
             }
@@ -664,7 +679,13 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
                 identify_with = used->id;
                 audio.play_sfx(*scene, d2d::rules::sound_ids::kCursorIdentifyReady, 1.f, 0);
             }
-            else if (to_cursor && ((!(pad_playing && pad_config.skill_buttons) && !touch_enabled) || (used != character.items.end() && item_use(*used).kind != ItemUseKind::None))) net.send(cmd::UseItem{ to_cursor->item });
+            else if (to_cursor && ((!(pad_playing && pad_config.skill_buttons) && !touch_enabled) || (used != character.items.end() && item_use(*used).kind != ItemUseKind::None))
+                     && !d2d::rules::use_marked(use_marks, to_cursor->item)) {
+                // FUN_00487740: asked once (FUN_004786d0, C->S 0x20), the item marked (FUN_004c21f0) for 12 frames:
+                // refused again until then, and red in the grid.
+                net.send(cmd::UseItem{ to_cursor->item });
+                if (used == character.items.end() || used->code != "box") d2d::rules::use_mark(use_marks, to_cursor->item);   // the Cube's: its own branch below
+            }
         }
         // Quest log (FUN_004a3e40 press, FUN_004a42a0 release): a tab switches
         // on the press; an icon with something to say, close and questlast
@@ -753,9 +774,11 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
                 const bool in_inv = inv_open && item.panel == d2d::d2s::item_panel::kInventory, in_stash = stash_open && item.panel == d2d::d2s::item_panel::kStash;
                 if (!in_inv && !in_stash) continue;
                 const auto rect = grid_rect(*scene, in_inv ? lay : scene->stash_layout[character.expansion ? 1 : 0], item);
-                if (mouse.x >= rect[0] && mouse.x < rect[0] + rect[2] && mouse.y >= rect[1] && mouse.y < rect[1] + rect[3]) {
+                if (mouse.x >= rect[0] && mouse.x < rect[0] + rect[2] && mouse.y >= rect[1] && mouse.y < rect[1] + rect[3]
+                    && !d2d::rules::use_marked(use_marks, item.id)) {   // FUN_00487740's Transmogrify branch: once a mark
                     if (net_game) send(cmd::UseItem{ item.id });  // the host opens it (0x20 -> 0x77 0x15)
                     else { cube_open = true; stash_open = char_open = false; }
+                    d2d::rules::use_mark(use_marks, item.id);    // FUN_00478680, then FUN_004c21f0 (0x487830)
                 }
             }
         // The Cube's Transmute (FUN_0048a190): held on a press over it, sent
@@ -837,6 +860,7 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
             den_tick(frame_ms);
             spark_trail.tick(view.missiles, rain_ms + 40, level);
             staff_show_tick(frame_ms);
+            d2d::rules::use_marks_frame(use_marks);
             dip_tick();
             critter_tick(frame_ms);
             // The weather keeps to the unshifted view (0x7a520c); its draw moves it by the panel's quarter.
@@ -1064,18 +1088,34 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
                 const bool fill = mouse.rpress_this_frame && (SDL_GetModState() & SDL_KMOD_SHIFT) != 0 && base != scene->rules.item_base.end() && base->second.multibuy;
                 buy_stock(store_index, fill);
             }
-            // Sell: an inventory item; repair: that or a worn one.
+            // Sell: an inventory item; repair: that or a worn one, the one its body box picks (FUN_00487230:
+            // an empty hand's box its two-hander, arm_box_item).
+            const auto worn_at = [&](int slot) -> const d2d::d2s::Item* {
+                for (const auto& item : character.items)
+                    if (item.location == d2d::d2s::item_location::kEquipped && item.slot == slot) return &item;
+                return nullptr;
+            };
             if (mouse.press_this_frame && (store.mode == 3 || (store.mode == 2 && !pad_a_edge)))
                 for (std::size_t i = 0; i < character.items.size(); ++i) {
                     const auto& item = character.items[i];
-                    const bool worn = item.location == d2d::d2s::item_location::kEquipped && item.slot >= d2d::d2s::body_location::kFirst && item.slot <= d2d::d2s::body_location::kLast;
-                    if (!(item.location == d2d::d2s::item_location::kStored && item.panel == d2d::d2s::item_panel::kInventory) && !(worn && store.mode == 3)) continue;
-                    const auto rect = worn ? lay.slots[std::size_t(item.slot)] : grid_rect(*scene, lay, item);
+                    if (!(item.location == d2d::d2s::item_location::kStored && item.panel == d2d::d2s::item_panel::kInventory)) continue;
+                    const auto rect = grid_rect(*scene, lay, item);
                     if (mouse.x >= rect[0] && mouse.x < rect[0] + rect[2] && mouse.y >= rect[1] && mouse.y < rect[1] + rect[3]) {
                         if (store.mode == 2) send(cmd::Sell{ item.id });
                         else if (d2d::rules::repair_click_gate(scene->rules, item)) send(cmd::Repair{ item.id });   // FUN_004b1f80: nothing is asked for an item that wants no repair
                         break;
                     }
+                }
+            if (mouse.press_this_frame && store.mode == 3 && !held)
+                for (int slot = d2d::d2s::body_location::kFirst; slot <= d2d::d2s::body_location::kLast; ++slot) {
+                    auto rect = lay.slots[std::size_t(slot)];
+                    const bool arm = slot == d2d::d2s::body_location::kRightArm || slot == d2d::d2s::body_location::kLeftArm;
+                    if (character.header.weapon_set != 0 && arm) { rect[0] += 4; rect[1] -= 4; }   // set II's arm boxes, as draw_inventory's
+                    if (mouse.x < rect[0] || mouse.x >= rect[0] + rect[2] || mouse.y < rect[1] || mouse.y >= rect[1] + rect[3]) continue;
+                    const auto* picked = d2d::rules::arm_box_item(scene->rules, slot, worn_at(slot), worn_at(d2d::d2s::body_location::kRightArm),
+                                                                  worn_at(d2d::d2s::body_location::kLeftArm), character.header.cls == d2d::d2s::kBarbarian, true);
+                    if (picked && d2d::rules::repair_click_gate(scene->rules, *picked)) send(cmd::Repair{ picked->id });
+                    break;
                 }
         }
         // Waypoint panel: tabs switch acts, cancel (or the row of the
@@ -1174,6 +1214,7 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
         audio.quake(*scene, shake.step(frame_ms, shake_rng));
         play_cues(cues, audio, view.player.x, view.player.y, rng, frame_ms);
         object_sounds(audio, frame_ms, view.player.x, view.player.y);
+        take_heard_sounds(audio, frame_ms);
         audio.stop_owners([&](int owner) { return owner > 0 ? std::ranges::contains(view.missiles, owner, &d2d::game::View::Shot::sound) : std::ranges::contains(object_loops, owner) || std::ranges::contains(state_loops, owner); });
         audio.track(view.player.x, view.player.y, [&](int owner) -> std::optional<std::pair<float, float>> {
             if (const auto shot = std::ranges::find(view.missiles, owner, &d2d::game::View::Shot::sound); owner > 0 && shot != view.missiles.end()) return std::pair{ shot->x, shot->y };
@@ -1200,5 +1241,29 @@ auto ClientSession::update(std::vector<std::uint8_t>& framebuffer, const Mouse& 
             }
         }
     }
+
+// FUN_004a0200 after a voice line on a unit: in languages 6, 7 and 9 its
+// string id goes over the unit for min(length, 254) x 8 + 125 frames
+// (FUN_0049f410 -> FUN_00661110), its text "\xff\xff%d" for a player,
+// "%d" for a monster (rules::voice_subtitle).
+auto ClientSession::take_heard_sounds(Audio& audio, std::uint32_t frame_ms) -> void {
+    for (const auto& [unit, sound] : std::exchange(audio.heard, {})) {
+        if (!scene) continue;
+        const int type = int(unit >> 32) - 1;
+        const auto id = std::uint32_t(unit);
+        int cls = -1;
+        if (type == d2d::game::kSoundOnPlayer) {
+            if (id == std::uint32_t(hero.id)) cls = int(character.header.cls);
+            else if (const auto other = std::ranges::find(view.others, id, &d2d::game::View::OtherPlayer::id); other != view.others.end()) cls = other->cls;
+        }
+        const auto string = d2d::rules::voice_subtitle(scene->language, type, cls, sound);
+        if (!string) continue;
+        const auto length = std::to_string(*string).size() + (type == d2d::game::kSoundOnPlayer ? 2 : 0);
+        // The host's older message on it (FUN_0049f410): ours is under the host's id for us.
+        const bool on_us = type == d2d::game::kSoundOnPlayer && id == std::uint32_t(hero.id);
+        net_said.erase(on_us && net_game ? std::uint64_t(net_game->self_id) : std::uint64_t(type) << 32 | id);
+        subtitles[unit] = { std::uint16_t(*string), frame_ms + std::uint32_t(overhead_frames(length)) * kTickMs, {} };
+    }
+}
 
 }  // namespace d2d::client

@@ -18,6 +18,12 @@
 
 namespace d2d::rules {
 
+struct Rng;
+
+// Flavie's chat block (one run of her talk hook): a warning (0, 1) or a
+// beware (2..4), on the player's seed. A talk runs the hook twice.
+int flavie_block(bool warn, Rng& player_seed);
+
 // A difficulty's quest flags (the d2s block's 96 bytes): quest q's bit b
 // is bit q * 16 + b (FUN_0065c310 / 0065c360 / 0065c3a0).
 using QuestBits = std::array<std::uint8_t, 96>;
@@ -27,10 +33,16 @@ inline constexpr std::size_t kQuestLogCount = 41;
 inline constexpr std::size_t kQuestFlagCount = QuestBits{}.size() / 2;
 using QuestLogStates = std::array<std::uint8_t, kQuestLogCount>;
 using QuestGameFlags = std::array<std::uint16_t, kQuestFlagCount>;
+// A difficulty's quest words as a game takes them from the save: quests
+// 0..41 lose bits 13 and 14 and take bit 15 where bit 1 is set.
+void quest_bits_loaded(QuestBits& quest_bits);
 // Quest word `quest`'s flag `bit`: tested, set or cleared.
 namespace quest {
 [[nodiscard]] bool bit(const QuestBits& quest_bits, int quest, int bit);
 void set(QuestBits& quest_bits, int quest, int bit, bool set = true);
+// A record's state (+0xc) moves to `value`, kept as the record's unsigned byte (FUN_00544350; its
+// "changing state to %d" chat needs 0x8846dc, which nothing writes). tools/emu/quest_state.py.
+constexpr void state_to(int& state, int value) { state = int(std::uint8_t(value)); }
 // A record's list of players by unit id (game.exe: up to 32 ids, the count
 // at +0x80; FUN_005452c0 looks one up, FUN_00545240 drops one).
 struct Players {
@@ -284,6 +296,7 @@ struct RadamentQuest {
     int log = 0;        // +0xb
     int log_in = 0;     // quest steps to the kill's "return to Atma" (timer 0xc, LAB_00598f70)
     bool pending = false;          // data+8: Atma spoke, the log waits for the talk to close
+    bool notified = false;         // data+9: FUN_00599420 sent log 2 with flag 1 once
     quest::Players rewarded;         // in the +0x1c list
     bool reward_closed = false;    // data+0x10: joined closed with the reward due
     bool news = false;             // the log sent to each player (FUN_00544300 flag 1, FUN_005988b0) since the World last took it
@@ -324,6 +337,11 @@ struct RadamentQuest {
     void talk_closed(QuestBits& quest_bits, int npc);
     // The player went from level `from`: out of town.
     void enter(QuestBits& quest_bits, int from, int player);
+    // Radament thinks in Sewers Level 3 (FUN_00599420, from FUN_005f2b10 at
+    // 0x5f2c47): while open and state < 3 or log < 2, clears pending (+0xa8),
+    // raises state to 3, sets log 2 (flag 1 the first time, data+9, then 0),
+    // and returns true when each player's bits must be marked (0x5989e0).
+    bool engaged(int level_id);
     // Radament died (FUN_00599020). The books to drop at him (one each for a
     // player due one without one, LAB_00598fa0); `took_part` (FUN_00598e20:
     // the player's room is the killer's or next to it) also plays the
@@ -426,7 +444,7 @@ struct ArcaneQuest {
         mark(quest_bits);
     }
     // The chain reached it (LAB_0059b500): open; it passes on (+0x10 13).
-    bool chain() { if (state == 0 && open) state = 1; return true; }
+    bool chain() { if (state == 0 && open) quest::state_to(state, 1); return true; }
     // The Horadric Staff made.
     void staff_made(QuestBits& quest_bits);
     // The player joins.
@@ -560,7 +578,7 @@ struct SevenTombsQuest {
     void mark(QuestBits& quest_bits) const {    // FUN_0059c6c0
         if (!quest::bit(quest_bits, kQuest, 0) && state > 1) quest::set(quest_bits, kQuest, 2);
     }
-    bool chain() { if (state == 0 && open) state = 1; return true; }   // FUN_0059d450, on to +0x10's
+    bool chain() { if (state == 0 && open) quest::state_to(state, 1); return true; }   // FUN_0059d450, on to +0x10's
     // A later player joins (+0xd8, LAB_0059d4d0): their word 10 bit 9 cleared.
     static void join_more(QuestBits& quest_bits) { quest::set(quest_bits, 10, 9, false); }
     void join(QuestBits& quest_bits);
@@ -619,7 +637,9 @@ struct TaintedSunQuest {
     bool open = true;   // +9
     int state = 0;      // +0xc: 0 not yet, 1 dark, 2 Drognan told, 3 in the temple, 4 the altar used, 5 done
     int log = 0;        // +0xb
-    int dark_in = -1;   // data+1: ticks to the darkness (rand(17) on the quest seed), -1 not running
+    // The darkness's ticks (FUN_0059edc0): FUN_004bc500(quest seed, 15, 17), 15 + rand(2).
+    static constexpr int kDarkLow = 15, kDarkHigh = 17;
+    int dark_in = -1;   // data+1: ticks to the darkness (kDarkLow..kDarkHigh - 1), -1 not running
     bool dark = false;  // data+2: the sun's out (FUN_0061c450 .. FUN_0061c4d0)
     bool used = false;  // data+4: the altar's been used (data+8 its mode 2)
     int log_in = 0;     // the altar's timer (10 ticks, LAB_0059a700): log 3; in quest steps
@@ -638,7 +658,7 @@ struct TaintedSunQuest {
     // is flag 1 (0x59a364): the callers raise news, but for the join's.
     void darken() {
         log = 1;
-        if (state == 0) state = 1;
+        if (state == 0) quest::state_to(state, 1);
         dark = true;
     }
     // The player joins; done or closed: shut for the game.
@@ -777,7 +797,7 @@ struct CainQuest {
         if (quest::bit(quest_bits, kQuest, 0) || quest::bit(quest_bits, kQuest, 1) || resolved || state >= 6) return;
         resolved = true;
         if (!camp_cain) camp_due = true;
-        state = 7; log = 5; news = true;   // flag 1 (FUN_00596de0 0x596ff6, FUN_00597310 0x5973c4)
+        quest::state_to(state, 7); log = 5; news = true;   // flag 1 (FUN_00596de0 0x596ff6, FUN_00597310 0x5973c4)
         rescued_flag = true;
         missed_it(quest_bits, player);
     }
@@ -890,10 +910,10 @@ struct TowerQuest {
             bool changed = false;
             if (tome_early) {
                 if (log == 0) { log = 1; changed = true; }               // FUN_00594960: log 1, flag 1
-                if (log == 3) { log = 2; changed = true; if (state < 3) state = 3; }   // log 2, flag 1
+                if (log == 3) { log = 2; changed = true; if (state < 3) quest::state_to(state, 3); }   // log 2, flag 1
                 news = news || changed;
             }
-            if (state < 2) { state = 2; mark(quest_bits); }
+            if (state < 2) { quest::state_to(state, 2); mark(quest_bits); }
             else if (changed) mark(quest_bits);
             return false;
         }
@@ -901,7 +921,7 @@ struct TowerQuest {
                        || npc == monster_ids::kAkara || npc == monster_ids::kGheed;
         if (!town || string < 140 || string > 145) return false;
         bool chain = false;
-        if (quest::bit(quest_bits, kQuest, 13) && first_talk) { first_talk = false; state = 5; chain = true; }
+        if (quest::bit(quest_bits, kQuest, 13) && first_talk) { first_talk = false; quest::state_to(state, 5); chain = true; }
         if (due.has(player)) { due.remove(player); told.add(player); }
         return chain;
     }
@@ -1073,6 +1093,9 @@ inline constexpr std::array<std::array<std::uint16_t, 29>, 27> kQuestLogRecords 
 }
 // Whether an act 1 .. 5 record's log send (FUN_00544300 flag 1) reaches a player, by their bits: the record's per-player callback.
 [[nodiscard]] bool quest_log_goes_to(const QuestBits& quest_bits, int quest);
+// The log states a join sends the game's first player before the act test (FUN_00546270's +0xd4s: a2q3's and
+// a5q4's), 0 for the rest; `betrayal_open` a5q4's record +9.
+[[nodiscard]] QuestLogStates join_log_sends(const QuestBits& quest_bits, bool betrayal_open);
 // `state` is what the picker keeps as the quest's last shown state
 // (0x7bf380, -1 left as it was); `marks` when a change of it is news (+0x263:
 // the open log picks that quest, FUN_004a3220).

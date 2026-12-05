@@ -1,27 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// didle lab patch (atomic save, 2026-11-28): how a save file reaches the disk.
-// The bytes go to <file>.tmp in the same folder; every write, the fsync and
-// the close are checked; only then is the live file replaced by rename(2) and
-// the folder synced. On any error the temp file is removed and the live file
-// is left exactly as it was. Before the rename the live file can be kept as
-// <file>.bak (a hard link, so it costs no space on a full disk; a copy where
-// links don't work).
+// How a save file reaches the disk: the bytes go to <file>.tmp in the same
+// folder; every write, the flush to the disk and the close are checked; only
+// then is the live file replaced by a rename, and the folder synced. On any
+// error the temp file is removed and the live file is left as it was.
 //
-// Before this, CharacterStore checked the ofstream before its close: a save
-// small enough to sit in the stream buffer was flushed only at the close, so
-// ENOSPC there went unseen and an empty temp file was renamed over the live
-// .d2s (a 0 byte hero, 2026-11-28).
-//
-// Fault injection for lab drills, default off: D2D_SAVE_FAIL_AFTER=<n> makes
-// every save-file write fail with ENOSPC once <n> bytes of that file are
-// written (0: the first write fails). Unset or not a number: no effect.
+// A checked std::ofstream isn't enough: a save small enough to sit in the
+// stream's buffer reaches the disk only at the close, so a full disk shows up
+// there, after the check, and a short temp file was renamed over the live one.
 #pragma once
 
-#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <span>
@@ -29,7 +19,10 @@
 #include <system_error>
 #include <vector>
 
-#ifdef _WIN32
+// Windows and the consoles (no fsync / O_DIRECTORY there): a checked stdio
+// write, flush and close; elsewhere POSIX with fsync.
+#if defined(_WIN32) || defined(__vita__) || defined(__SWITCH__)
+#define D2D_SAVE_FILE_STDIO 1
 #include <cstdio>
 #else
 #include <fcntl.h>
@@ -39,113 +32,69 @@
 namespace d2d::d2s {
 
 namespace detail {
-inline long long save_fail_after() {
-    const char* text = std::getenv("D2D_SAVE_FAIL_AFTER");
-    if (!text || !*text) return -1;
-    char* end = nullptr;
-    const long long value = std::strtoll(text, &end, 10);
-    return end && *end == '\0' && value >= 0 ? value : -1;
+inline std::string errno_text(const char* what, const std::filesystem::path& path, int code) {
+    return std::string(what) + " " + path.string() + ": " + std::strerror(code) + " (errno " + std::to_string(code) + ")";
 }
-inline std::string errno_text(const std::string& what, const std::filesystem::path& path, int code) {
-    return what + " " + path.string() + ": " + std::strerror(code) + " (errno " + std::to_string(code) + ")";
-}
-}   // namespace detail
+}  // namespace detail
 
-// What write_file_atomic did besides the main write: why the .bak or the
-// folder sync didn't happen (the save itself still counts).
-struct SaveFileNotes { std::string bak, dir_sync; };
-
-// `bytes` as `file`. "" when done; else why not, and `file` is untouched.
-// `keep_bak`: the live file (when there is one) becomes <file>.bak first.
-inline std::string write_file_atomic(const std::filesystem::path& file, std::span<const std::byte> bytes, bool keep_bak = false,
-                                     SaveFileNotes* notes = nullptr) {
+// `bytes` as `file`: "" when done, else why not, and `file` is untouched.
+inline std::string write_file_atomic(const std::filesystem::path& file, std::span<const std::byte> bytes) {
     namespace fs = std::filesystem;
     const fs::path tmp = file.string() + ".tmp";
-    const long long fail_after = detail::save_fail_after();
-#ifdef _WIN32
+#ifdef D2D_SAVE_FILE_STDIO
     std::FILE* out = std::fopen(tmp.string().c_str(), "wb");
     if (!out) return detail::errno_text("open", tmp, errno);
-    std::size_t done = 0;
     int code = 0;
-    while (done < bytes.size()) {
-        std::size_t chunk = bytes.size() - done;
-        if (fail_after >= 0) {
-            if (done >= std::size_t(fail_after)) { code = ENOSPC; break; }
-            chunk = std::min(chunk, std::size_t(fail_after) - done);
-        }
-        const auto wrote = std::fwrite(bytes.data() + done, 1, chunk, out);
-        done += wrote;
-        if (wrote != chunk) { code = errno ? errno : EIO; break; }
-    }
+    if (std::fwrite(bytes.data(), 1, bytes.size(), out) != bytes.size()) code = errno ? errno : EIO;
     if (!code && std::fflush(out) != 0) code = errno ? errno : EIO;
     if (std::fclose(out) != 0 && !code) code = errno ? errno : EIO;
-    if (code) { std::error_code ignore; fs::remove(tmp, ignore); return detail::errno_text("write", tmp, code); }
+    if (code) {
+        std::error_code error;
+        fs::remove(tmp, error); (void)error;
+        return detail::errno_text("write", tmp, code);
+    }
 #else
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return detail::errno_text("open", tmp, errno);
+    const int handle = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (handle < 0) return detail::errno_text("open", tmp, errno);
     const auto fail = [&](const char* what, int code) {
-        ::close(fd);
+        ::close(handle);
         ::unlink(tmp.c_str());
         return detail::errno_text(what, tmp, code);
     };
-    std::size_t done = 0;
-    while (done < bytes.size()) {
-        std::size_t chunk = bytes.size() - done;
-        if (fail_after >= 0) {
-            if (done >= std::size_t(fail_after)) return fail("write", ENOSPC);
-            chunk = std::min(chunk, std::size_t(fail_after) - done);
-        }
-        const auto wrote = ::write(fd, bytes.data() + done, chunk);
-        if (wrote < 0) {
-            if (errno == EINTR) continue;
-            return fail("write", errno);
-        }
+    for (std::size_t done = 0; done < bytes.size();) {
+        const auto wrote = ::write(handle, bytes.data() + done, bytes.size() - done);
+        if (wrote < 0 && errno == EINTR) continue;
+        if (wrote < 0) return fail("write", errno);
         if (wrote == 0) return fail("write", EIO);
         done += std::size_t(wrote);
     }
-    if (::fsync(fd) != 0) return fail("fsync", errno);
-    if (::close(fd) != 0) {
+    if (::fsync(handle) != 0) return fail("fsync", errno);
+    if (::close(handle) != 0) {
         const int code = errno;
         ::unlink(tmp.c_str());
         return detail::errno_text("close", tmp, code);
     }
 #endif
     std::error_code error;
-    if (keep_bak && fs::exists(file, error)) {
-        const fs::path bak = file.string() + ".bak", bak_tmp = file.string() + ".bak.tmp";
-        fs::remove(bak_tmp, error);
-        fs::create_hard_link(file, bak_tmp, error);
-        if (error) {   // no links here: a copy (needs room, may fail on a full disk)
-            fs::remove(bak_tmp, error);
-            fs::copy_file(file, bak_tmp, fs::copy_options::overwrite_existing, error);
-        }
-        if (!error) fs::rename(bak_tmp, bak, error);
-        if (error) {
-            fs::remove(bak_tmp, error);
-            if (notes) notes->bak = "kept no " + bak.string() + ": " + error.message();
-        }
+    fs::rename(tmp, file, error); if (error) {
+        const std::string why = error.message();
+        fs::remove(tmp, error); (void)error;
+        return "rename " + tmp.string() + " -> " + file.string() + ": " + why;
     }
-    fs::rename(tmp, file, error);
-    if (error) {
-        std::error_code ignore;
-        fs::remove(tmp, ignore);
-        return "rename " + tmp.string() + " -> " + file.string() + ": " + error.message() + " (errno " + std::to_string(error.value()) + ")";
-    }
-#ifndef _WIN32
-    const auto folder = file.has_parent_path() ? file.parent_path() : fs::path(".");
+#ifndef D2D_SAVE_FILE_STDIO
+    // The rename itself reaches the disk with the folder's sync; a folder
+    // that can't be synced (some filesystems) still has the whole file.
+    const fs::path folder = file.has_parent_path() ? file.parent_path() : fs::path(".");
     if (const int dir = ::open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); dir >= 0) {
-        if (::fsync(dir) != 0 && errno != EINVAL && notes) notes->dir_sync = detail::errno_text("fsync", folder, errno);
+        ::fsync(dir);
         ::close(dir);
-    } else if (notes) {
-        notes->dir_sync = detail::errno_text("open", folder, errno);
     }
 #endif
     return {};
 }
 
-inline std::string write_file_atomic(const std::filesystem::path& file, const std::vector<std::uint8_t>& bytes, bool keep_bak = false,
-                                     SaveFileNotes* notes = nullptr) {
-    return write_file_atomic(file, std::as_bytes(std::span(bytes)), keep_bak, notes);
+inline std::string write_file_atomic(const std::filesystem::path& file, const std::vector<std::byte>& bytes) {
+    return write_file_atomic(file, std::span<const std::byte>(bytes));
 }
 
-}   // namespace d2d::d2s
+}  // namespace d2d::d2s

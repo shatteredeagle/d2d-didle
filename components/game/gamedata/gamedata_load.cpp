@@ -4,6 +4,7 @@
 
 #include "cof_anim.hpp"
 #include "gamedata.hpp"
+#include "language.hpp"
 #include "level.hpp"
 #include "log.hpp"
 
@@ -28,12 +29,15 @@
 #include <shrines.hpp>
 #include <skills.hpp>
 #include <sound_ids.hpp>
+#include <tbl.hpp>
 #include <txt.hpp>
 #include <wear.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -46,6 +50,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -257,6 +262,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
             type_info.can_knock_back = ms2.get(monstats2_row, "mKB") == "1";
             type_info.al_sel = ms2.get(monstats2_row, "alSel") == "1"; type_info.no_sel = ms2.get(monstats2_row, "noSel") == "1"; type_info.shift_sel = ms2.get(monstats2_row, "shiftSel") == "1";
             type_info.corpse_sel = ms2.get(monstats2_row, "corpseSel") == "1";
+            type_info.soft = ms2.get(monstats2_row, "soft") == "1";
             type_info.revive = ms2.get(monstats2_row, "revive") == "1";
             type_info.critter = ms2.get(monstats2_row, "critter") == "1";
             type_info.small = ms2.get(monstats2_row, "small") == "1"; type_info.large = ms2.get(monstats2_row, "large") == "1";
@@ -307,7 +313,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
     for (std::size_t row_index = 0; row_index < skills_table.size(); ++row_index) {
         skill_missiles.emplace(skills_table.get(row_index, "srvmissile"));
         skill_missiles.emplace(skills_table.get(row_index, "CltMissile"));
-        for (const char* column : { "srvmissilea", "srvmissileb", "srvmissilec" }) skill_missiles.emplace(skills_table.get(row_index, column));
+        for (const char* column : { "srvmissilea", "srvmissileb", "srvmissilec", "cltmissilea", "cltmissileb", "cltmissilec" }) skill_missiles.emplace(skills_table.get(row_index, column));
         const auto srvdofunc = d2d::rules::ServerDoFunction(num(skills_table.get(row_index, "srvdofunc")));
         if (const std::string missile_name(skills_table.get(row_index, "srvmissilea"));
             (srvdofunc == d2d::rules::ServerDoFunction::kVariantMissile || srvdofunc == d2d::rules::ServerDoFunction::kDoomKnightMissile) && !missile_name.empty())   // necromage1..4, undeadmissile1..4
@@ -380,6 +386,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         missile_info.to_hit = number("ToHit") == 1; missile_info.collide_kill = number("CollideKill") == 1; missile_info.pierce = number("Pierce") == 1; missile_info.return_fire = number("ReturnFire") == 1;
         missile_info.collide_friend = number("CollideFriend") == 1; missile_info.src_miss_dmg = number("SrcMissDmg"); missile_info.can_slow = number("CanSlow") == 1; missile_info.client_col = number("ClientCol") == 1;
         missile_info.clt_do = number("pCltDoFunc"); missile_info.srv_do = number("pSrvDoFunc"); missile_info.param1 = number("Param1"); missile_info.param2 = number("Param2"); missile_info.param3 = number("Param3"); missile_info.param4 = number("Param4"); missile_info.hit_par2 = number("sHitPar2"); missile_info.dmg_func = number("pSrvDmgFunc"); missile_info.dmg_par1 = number("dParam1"); missile_info.dmg_par2 = number("dParam2");
+        missile_info.dmg_calc_text = missiles_table.get(row_index, "DmgCalc1");
         missile_info.damage_rate = number("DamageRate");
         missile_info.hit_par3 = number("sHitPar3");
         missile_info.param5 = number("Param5");
@@ -397,6 +404,9 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         missile_info.explosion_name = missiles_table.get(row_index, "ExplosionMissile"); missile_info.always_explode = number("AlwaysExplode") == 1;
         static constexpr std::array<std::string_view, 6> kEl = { "fire", "ltng", "cold", "pois", "mag", "frze" };
         if (const auto element = std::ranges::find(kEl, missiles_table.get(row_index, "EType")); element != kEl.end()) missile_info.etype = *element == "frze" ? 2 : int(element - kEl.begin());
+        // ElemTypes.txt's Code column in row order (its row 0, None, has none).
+        static constexpr std::array<std::string_view, 13> kElemCodes = { "", "fire", "ltng", "mag", "cold", "pois", "life", "mana", "stam", "stun", "rand", "burn", "frze" };
+        if (const auto code = std::ranges::find(kElemCodes, missiles_table.get(row_index, "EType")); code != kElemCodes.end()) missile_info.elem_code = int(code - kElemCodes.begin());
         missile_info.emin = number("EMin"); missile_info.emax = number("Emax"); missile_info.hitshift = number("HitShift"); missile_info.hit_class = number("HitClass");
         for (auto [column, into] : { std::pair{ "TravelSound", &missile_info.travel_sound }, std::pair{ "HitSound", &missile_info.hit_sound },
                                     std::pair{ "ProgSound", &missile_info.prog_sound } })
@@ -431,8 +441,8 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
             const auto found = lookup_string(game_data, key);
             std::vector<int> mods;
             for (const char* column : { "Mod1", "Mod2", "Mod3" }) if (const int mod = num(superuniques_table.get(row_index, column)); mod > 0) mods.push_back(mod);
-            game_data.superuniques.push_back({ found ? u16_to_latin1(*found) : key, row(superuniques_table.get(row_index, "Class")), num(superuniques_table.get(row_index, "MinGrp")),
-                                           num(superuniques_table.get(row_index, "MaxGrp")), mods,
+            game_data.superuniques.push_back({ found ? u16_to_utf8(*found) : key, row(superuniques_table.get(row_index, "Class")), num(superuniques_table.get(row_index, "MinGrp")),
+                                           num(superuniques_table.get(row_index, "MaxGrp")), std::move(mods),
                                            { std::string(superuniques_table.get(row_index, "TC")), std::string(superuniques_table.get(row_index, "TC(N)")), std::string(superuniques_table.get(row_index, "TC(H)")) },
                                            { num(superuniques_table.get(row_index, "Utrans")), num(superuniques_table.get(row_index, "Utrans(N)")), num(superuniques_table.get(row_index, "Utrans(H)")) },
                                            num(superuniques_table.get(row_index, "AutoPos")) != 0, num(superuniques_table.get(row_index, "Stacks")) != 0,
@@ -441,17 +451,17 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
 
     // Random unique names: UniquePrefix / Suffix / Appellation (Name: a
     // string key) and the two formats the client builds them with.
-    for (auto [file, index] : { std::pair{ "UniquePrefix", 0 }, { "UniqueSuffix", 1 }, { "UniqueAppellation", 2 } }) {
+    for (auto [file, index] : { std::pair{ "UniquePrefix", 0 }, std::pair{ "UniqueSuffix", 1 }, std::pair{ "UniqueAppellation", 2 } }) {
         const auto table = txt(file);
         for (std::size_t row_index = 0; row_index < table.size(); ++row_index) {
             const std::string key(table.get(row_index, "Name"));
             if (key.empty() || key == "Expansion") continue;
             const auto found = lookup_string(game_data, key);
-            game_data.unique_names[std::size_t(index)].push_back(found ? u16_to_latin1(*found) : key);
+            game_data.unique_names[std::size_t(index)].push_back(found ? u16_to_utf8(*found) : key);
         }
     }
     for (int i = 0; i < 2; ++i)
-        if (const auto found = lookup_string(game_data, std::uint16_t(0x6b9 + i))) game_data.unique_formats[std::size_t(i)] = u16_to_latin1(*found);
+        if (const auto found = lookup_string(game_data, std::uint16_t(0x6b9 + i))) game_data.unique_formats[std::size_t(i)] = u16_to_utf8(*found);
 
     // MonUMod.txt: champion / unique mods and the constants column.
     if (const auto umod_table = txt("MonUMod"); umod_table.size() > 0)
@@ -491,7 +501,7 @@ void load_monsters(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         }
     }
 
-    game_data.mon_bin = ms_bin;
+    game_data.mon_bin = std::move(ms_bin);
     game_data.mon_is_npc.resize(monstats.size());
     for (std::size_t row_index = 0; row_index < monstats.size(); ++row_index) game_data.mon_is_npc[row_index] = monstats.get(row_index, "npc") == "1";
     // FUN_00659e60: a row's monster by Id (-1 unknown), a blank code "    ",
@@ -605,6 +615,10 @@ void load_skills(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         skill_row.do_sound = sound("dosound"); skill_row.tgt_sound = sound("tgtsound"); skill_row.prg_sound = sound("prgsound"); skill_row.clt_st_func = number("cltstfunc");
         skill_row.do_sound_a = sound("dosound a"); skill_row.do_sound_b = sound("dosound b"); skill_row.clt_do_func = number("cltdofunc");
         skill_row.clt_missile = text("cltmissile");
+        for (std::size_t i = 0; i < 3; ++i) {
+            skill_row.clt_missile_abc[i] = text("cltmissile" + std::string(1, char('a' + i)));
+            skill_row.clt_calc[i] = calc("cltcalc" + std::to_string(i + 1));
+        }
         for (std::size_t prg = 0; prg < skill_row.clt_prg_func.size(); ++prg) skill_row.clt_prg_func[prg] = number("cltprgfunc" + std::to_string(prg + 1));
         skill_row.st_sound_delay = text("stsounddelay") == "1"; skill_row.weapon_sound = text("weaponsnd") == "1"; skill_row.interrupt = text("interrupt") == "1";
         skill_row.st_success_only = text("stsuccessonly") == "1";   // FUN_004c6140: a failed cltstfunc mutes the start
@@ -630,6 +644,7 @@ void load_skills(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                 skill_row.passive_stat[std::size_t(i)] = found->second;
             skill_row.passive_calc[std::size_t(i)] = calc("passivecalc" + suffix);
         }
+        skill_row.passive_state = std::string(text("passivestate"));
         skill_row.passive_itype = std::string(text("passiveitype"));
         for (int i = 0; i < 3; ++i) skill_row.elen_lev[std::size_t(i)] = number("ELevLen" + std::to_string(i + 1));
         for (int i = 0; i < 6; ++i) {
@@ -727,6 +742,14 @@ void load_skills(GameData& game_data, const d2d::mpq::Stack& mpqs) {
             missile_info.srv_calc = d2d::rules::compile_calc(missile_info.srv_calc_text, skill_tables.names, &err);
             ++calcs;
             if (!err.empty()) bad.push_back(name + " SrvCalc1: " + err);
+        }
+    for (auto& [name, missile_info] : game_data.missiles)
+        if (!missile_info.dmg_calc_text.empty()) {
+            const auto& operands = skill_tables.names.miss_operands;
+            const auto operand = std::ranges::find(operands, missile_info.dmg_calc_text);
+            ++calcs;
+            if (operand != operands.end()) missile_info.dmg_calc = int(operand - operands.begin());
+            else bad.push_back(name + " DmgCalc1: " + missile_info.dmg_calc_text);
         }
     d2d::log::info("  Skills: {} rows, {} calcs, {} unreadable", skill_tables.rows.size(), calcs, bad.size());
     for (const auto& failed : bad) d2d::log::info("  not implemented: calc {}", failed);
@@ -957,10 +980,10 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
             state.rem_func = std::atoi(std::string(states_table.get(row, "remfunc")).c_str());
             state.gfx_class = std::atoi(std::string(states_table.get(row, "gfxclass")).c_str());
             state_sounds.push_back({ std::string(states_table.get(row, "state")), std::string(states_table.get(row, "onsound")), std::string(states_table.get(row, "offsound")) });
-            for (const auto& [bit, blue, red] : { std::tuple{ d2d::rules::kPanelDefense, "armblue", "armred" }, { d2d::rules::kPanelFire, "rfblue", "rfred" },
-                                                  { d2d::rules::kPanelCold, "rcblue", "rcred" }, { d2d::rules::kPanelLightning, "rlblue", "rlred" },
-                                                  { d2d::rules::kPanelPoison, "rpblue", "rpred" }, { d2d::rules::kPanelAttack, "attblue", "attred" },
-                                                  { d2d::rules::kPanelDamage, "damblue", "damred" } }) {
+            for (const auto& [bit, blue, red] : { std::tuple{ d2d::rules::kPanelDefense, "armblue", "armred" }, std::tuple{ d2d::rules::kPanelFire, "rfblue", "rfred" },
+                                                  std::tuple{ d2d::rules::kPanelCold, "rcblue", "rcred" }, std::tuple{ d2d::rules::kPanelLightning, "rlblue", "rlred" },
+                                                  std::tuple{ d2d::rules::kPanelPoison, "rpblue", "rpred" }, std::tuple{ d2d::rules::kPanelAttack, "attblue", "attred" },
+                                                  std::tuple{ d2d::rules::kPanelDamage, "damblue", "damred" } }) {
                 if (states_table.get(row, blue) == "1") state.panel_blue |= bit;
                 if (states_table.get(row, red) == "1") state.panel_red |= bit;
             }
@@ -977,17 +1000,40 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
 
     // Char panel: next-level experience (row "<level>", same for every
     // class) and the expansion's resistance penalty per difficulty.
+    // A cell that isn't a number reads as 0, as every other table's here (std::atoi), rather than
+    // throwing out of the whole load: a modded table's blank or text cell stopped it before the
+    // monsters loaded, and the game ran on with half its data (Sentry issue 164755631).
+    // A level past kMaxExperienceRow, or one that isn't a number in range, is skipped, so a bad one can't size
+    // the tables. `whole` says whether the cell held a number (std::from_chars: an overflow is no number, not UB).
+    constexpr std::size_t kMaxExperienceRow = 255;
+    auto whole = [](std::string_view text) -> std::optional<long long> {
+        while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+        if (text.starts_with('+')) text.remove_prefix(1);
+        long long value = 0;
+        if (std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc{}) return std::nullopt;
+        return value;
+    };
+    auto cell = [&](std::string_view text) { return whole(text).value_or(0); };
+    auto int_cell = [&](std::string_view text) { return int(std::clamp<long long>(cell(text), INT_MIN, INT_MAX)); };
     if (const auto experience_table = txt("experience"); experience_table.size() > 0) {
         for (std::size_t row = 0; row < experience_table.size(); ++row) {
             if (const auto level_text = experience_table.get(row, "Level"); !level_text.empty() && level_text[0] >= '0' && level_text[0] <= '9') {
-                const auto level = std::size_t(std::stoi(std::string(level_text)));
+                const auto parsed = whole(level_text);
+                if (!parsed || *parsed > std::int64_t(kMaxExperienceRow)) continue;
+                const auto level = std::size_t(*parsed);
                 if (level >= game_data.exp_next.size()) game_data.exp_next.resize(level + 1, -1);
-                game_data.exp_next[level] = std::stoll(std::string(experience_table.get(row, "Amazon")));
+                game_data.exp_next[level] = cell(experience_table.get(row, "Amazon"));
                 if (level >= game_data.exp_ratio.size()) game_data.exp_ratio.resize(level + 1, 0);
-                game_data.exp_ratio[level] = std::stoi(std::string(experience_table.get(row, "ExpRatio")));
+                game_data.exp_ratio[level] = int_cell(experience_table.get(row, "ExpRatio"));
             } else if (level_text == "MaxLvl") {
-                game_data.exp_ratio_shift = std::stoi(std::string(experience_table.get(row, "ExpRatio")));
-                game_data.max_level = std::stoi(std::string(experience_table.get(row, "Amazon")));
+                // ExpRatio: any number (0, or one past 31, doesn't scale: rules::exp_ratio_apply); the level only a
+                // positive one, as its 0 would award no kill experience. Else the default stays.
+                if (const auto shift = whole(experience_table.get(row, "ExpRatio")))
+                    game_data.exp_ratio_shift = int(std::clamp<long long>(*shift, INT_MIN, INT_MAX));
+                else d2d::log::warn("Experience.txt MaxLvl: ExpRatio isn't a number; using {}", game_data.exp_ratio_shift);
+                if (const auto most = whole(experience_table.get(row, "Amazon")); most && *most > 0)
+                    game_data.max_level = int(std::min<long long>(*most, kMaxExperienceRow));
+                else d2d::log::warn("Experience.txt MaxLvl: Amazon isn't a positive level; using {}", game_data.max_level);
             }
         }
     }
@@ -997,6 +1043,10 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
             pet.type = std::string(pet_table.get(row, "pet type"));
             const auto get = [&](const std::string& column) { return std::string(pet_table.get(row, column)); };
             pet.automap = get("automap") == "1";
+            pet.warp = get("warp") == "1";
+            pet.range = get("range") == "1";
+            pet.group = std::atoi(get("group").c_str());
+            pet.base_max = std::atoi(get("basemax").c_str());
             pet.draw_life = get("drawhp") == "1";
             pet.icon_type = std::atoi(get("icontype").c_str());
             pet.name = get("name");
@@ -1008,7 +1058,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         }
     if (const auto difficulty_table = txt("DifficultyLevels"); difficulty_table.size() >= 3)
         for (std::size_t row = 0; row < 3; ++row) {
-            game_data.resist_penalty[row] = std::stoll(std::string(difficulty_table.get(row, "ResistPenalty")));
+            game_data.resist_penalty[row] = cell(difficulty_table.get(row, "ResistPenalty"));
             game_data.cold_divisor[row] = std::atoi(std::string(difficulty_table.get(row, "MonsterColdDivisor")).c_str());
             game_data.static_field_min[row] = std::atoi(std::string(difficulty_table.get(row, "StaticFieldMin")).c_str());
             game_data.curse_divisor[row] = std::atoi(std::string(difficulty_table.get(row, "AiCurseDivisor")).c_str());
@@ -1101,7 +1151,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                                           table == &misc ? 0 : number("durability"), number("gamble cost"), number("minstack"), number("maxstack"),
                                           std::string(table->get(row, "normcode")), std::string(table->get(row, "ubercode")),
                                           std::string(table->get(row, "ultracode")), std::string(table->get(row, "BetterGem")),
-                                          number("bitfield1"), number("quest") > 0, number("unique") > 0, number("spawnstack"),
+                                          number("bitfield1"), number("quest"), number("unique") > 0, number("spawnstack"),
                                           table == &misc ? 0 : number("rarity") };
                 auto& base = game_data.rules.item_base[code];
                 if (table == &weapons) { base.min_misdam = number("minmisdam"); base.max_misdam = number("maxmisdam"); }
@@ -1125,6 +1175,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                 base.nameable = table->get(row, "Nameable") == "1";
                 base.version = number("version");
                 base.type2 = std::string(table->get(row, "type2"));
+                base.qnt_warning = number("qntwarning");
                 game_data.rules.item_order.push_back(code);
                 if (table != &misc && table->get(row, "spawnable") == "1" && number("quest") == 0)
                     game_data.rules.stand_bases[table == &weapons ? 1 : 0].push_back(code);
@@ -1413,7 +1464,8 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                                              sounds_table.get(row, "Defer Inst") == "1", sounds_table.get(row, "Stop Inst") == "1",
                                              sounds_table.get(row, "Solo") == "1",
                                              std::atoi(std::string(sounds_table.get(row, "Compound")).c_str()),
-                                             std::atoi(std::string(sounds_table.get(row, "Priority")).c_str()), index };
+                                             std::atoi(std::string(sounds_table.get(row, "Priority")).c_str()), index,
+                                             sounds_table.get(row, "Stereo") == "1" };
             game_data.sound_index.emplace(std::string(sounds_table.get(row, "Sound")), index);
         }
     // A group's members point at its first row (record +0x60, set at load; LAB_004822d3 walks them).
@@ -1445,13 +1497,13 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
         game_data.rules.unique_cost = pairs("UniqueItems", "cost mult", "cost add", false);
         game_data.rules.set_cost    = pairs("SetItems", "cost mult", "cost add", false);
         for (const auto& [target, file_name, column, all] : { std::tuple{ &game_data.prefix_req, "MagicPrefix", "levelreq", true },
-                                                          { &game_data.suffix_req, "MagicSuffix", "levelreq", true },
-                                                          { &game_data.automagic_req, "AutoMagic", "levelreq", true },
-                                                          { &game_data.unique_req, "UniqueItems", "lvl req", false },
-                                                          { &game_data.set_req, "SetItems", "lvl req", false } })
+                                                          std::tuple{ &game_data.suffix_req, "MagicSuffix", "levelreq", true },
+                                                          std::tuple{ &game_data.automagic_req, "AutoMagic", "levelreq", true },
+                                                          std::tuple{ &game_data.unique_req, "UniqueItems", "lvl req", false },
+                                                          std::tuple{ &game_data.set_req, "SetItems", "lvl req", false } })
             for (const auto& level : pairs(file_name, column, column, all)) target->push_back(level.first);
-        for (const auto& [target, file_name] : { std::pair{ &game_data.prefix_class_req, "MagicPrefix" }, { &game_data.suffix_class_req, "MagicSuffix" },
-                                                   { &game_data.automagic_class_req, "AutoMagic" } })
+        for (const auto& [target, file_name] : { std::pair{ &game_data.prefix_class_req, "MagicPrefix" }, std::pair{ &game_data.suffix_class_req, "MagicSuffix" },
+                                                   std::pair{ &game_data.automagic_class_req, "AutoMagic" } })
             if (auto bytes = mpqs.try_read(std::string(R"(data\global\excel\)") + file_name + ".txt")) {
                 static constexpr std::array<std::string_view, 7> kClassCodes = { "ama", "sor", "nec", "pal", "bar", "dru", "ass" };
                 const d2d::txt::Table table(*bytes, true);
@@ -1460,7 +1512,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                     target->emplace_back(found == kClassCodes.end() ? -1 : int(found - kClassCodes.begin()), std::atoi(std::string(table.get(row, "classlevelreq")).c_str()));
                 }
             }
-        for (const auto& [target, file_name] : { std::pair{ &game_data.unique_sounds, "UniqueItems" }, { &game_data.set_sounds, "SetItems" } })
+        for (const auto& [target, file_name] : { std::pair{ &game_data.unique_sounds, "UniqueItems" }, std::pair{ &game_data.set_sounds, "SetItems" } })
             if (auto bytes = mpqs.try_read(std::string(R"(data\global\excel\)") + file_name + ".txt")) {
                 const d2d::txt::Table table(*bytes, false);
                 for (std::size_t row = 0; row < table.size(); ++row)
@@ -1548,6 +1600,7 @@ void load_tables(GameData& game_data, const d2d::mpq::Stack& mpqs) {
                     special.ladder = table.get(row, "ladder") == "1";
                     special.index = std::string(table.get(row, "index"));
                     special.nolimit = table.get(row, "nolimit") == "1";
+                    special.carry1 = table.get(row, "carry1") == "1";
                     special.version = num(table.get(row, "version"));
                     if (const auto set_row = std::ranges::find(set_names, table.get(row, "set")); set_row != set_names.end() && code_col[0] == 'i')
                         special.set = int(set_row - set_names.begin());
@@ -1889,7 +1942,7 @@ std::optional<GameData> open_game_data(const fs::path& data_dir, const fs::path&
         // patch_d2.mpq first). An explicit patch (d2d.cfg `patch =`, which
         // the launcher sets for a non-1.14d install) wins over the install's
         // own patch_d2.mpq, which may be stale (1.13c, 1.14b). Then
-        // patch_d2.mpq, then LODPatch_114d.exe dropped next to the MPQs.
+        // LODPatch_114d.exe dropped next to the MPQs, then patch_d2.mpq.
         // A `.mpq` patch is a plain archive (a VirtualStore patch_d2.mpq),
         // anything else Blizzard's installer.
         bool patched = false;
@@ -1910,10 +1963,12 @@ std::optional<GameData> open_game_data(const fs::path& data_dir, const fs::path&
             if (fs::exists(patch_installer)) push_patch(patch_installer);
             else d2d::log::warn("patch {} not found", patch_installer.string());
         }
-        if (!patched)
-            if (const auto patch = find("patch_d2.mpq")) push_patch(*patch);
+        // On a 1.14d install both are 1.14d; an older one (1.13 and earlier)
+        // keeps a stale patch_d2.mpq that the installer is meant to replace.
         if (!patched)
             if (const auto installer = find("LODPatch_114d.exe")) push_patch(*installer);
+        if (!patched)
+            if (const auto patch = find("patch_d2.mpq")) push_patch(*patch);
         if (!patched)
             d2d::log::warn("no 1.14d patch data (patch_d2.mpq or LODPatch_114d.exe): "
                            "using CD-era tables and strings");
@@ -1948,25 +2003,23 @@ std::optional<GameData> open_game_data(const fs::path& data_dir, const fs::path&
 
         GameData game_data;
         game_data.tile_pixels = tile_pixels;
-        // Frontend button labels (IDs 0x13f2..0x13f7) live in the base
-        // string.tbl per probe. patchstring.tbl (826 entries) overrides
-        // specific IDs when Blizzard shipped patches; expansionstring.tbl
-        // (2788 entries) carries LoD-specific additions. For MVP we use
-        // string.tbl directly; when a subsystem needs a patch-shifted
-        // entry, load all three and query in order (patch → expansion →
-        // base).
-        game_data.strings = [&] {
-                auto bytes = mpqs.try_read(R"(data\local\LNG\ENG\string.tbl)");
-                return bytes ? d2d::tbl::Table(*bytes) : d2d::tbl::Table{};
-            }();
-        game_data.patch_strings = [&] {
-                auto bytes = mpqs.try_read(R"(data\local\LNG\ENG\patchstring.tbl)");
-                return bytes ? d2d::tbl::Table(*bytes) : d2d::tbl::Table{};
-            }();
-        game_data.exp_strings = [&] {
-                auto bytes = mpqs.try_read(R"(data\local\LNG\ENG\expansionstring.tbl)");
-                return bytes ? d2d::tbl::Table(*bytes) : d2d::tbl::Table{};
-            }();
+        {
+            const auto use = mpqs.try_read(R"(data\local\use)");
+            game_data.language = language_id(use && !use->empty() ? std::optional((*use)[0]) : std::nullopt);
+        }
+        // FUN_005259c0: string.tbl, patchstring.tbl and expansionstring.tbl
+        // from data\local\lng\<code>\ (no fallback folder). Lookups go
+        // patch → expansion → base.
+        const auto strings = [&](std::string_view file) -> d2d::tbl::Table {
+            const auto bytes = mpqs.try_read(std::format(R"(data\local\LNG\{}\{})", language_code(game_data.language), file));
+            if (!bytes) return {};
+            return d2d::tbl::Table(*bytes);
+        };
+        game_data.strings = strings("string.tbl");
+        game_data.patch_strings = strings("patchstring.tbl");
+        game_data.exp_strings = strings("expansionstring.tbl");
+        d2d::log::info("Language {} ({}), font folder {}", game_data.language,
+                       language_code(game_data.language), language_font_folder(game_data.language));
         d2d::log::info("Opened the MPQs and strings ({} ms)", d2d::log::ms() - start_ms);
         game_data.patched = patched;
         game_data.data_dir = data_dir;

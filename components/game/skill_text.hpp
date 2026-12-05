@@ -10,7 +10,9 @@
 #include "gamedata.hpp"
 #include "item_text.hpp"
 
+#include <colour_text.hpp>
 #include <skills.hpp>
+#include <text_units.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,7 +36,7 @@ inline constexpr std::uint16_t kPercentWord = 0x10b3, kAverage = 0x10e2, kOver =
 inline std::string key_text(const GameData& game_data, std::string_view key) {
     if (key.empty()) return {};
     const auto found = lookup_string(game_data, key);
-    return found ? u16_to_latin1(*found) : std::string{};
+    return found ? u16_to_utf8(*found) : std::string{};
 }
 
 inline std::string signed_number(int value, bool plus) { return (plus && value >= 0 ? "+" : "") + std::to_string(value); }
@@ -61,7 +63,7 @@ struct Builder {
     void id(std::uint16_t string) { text += string_id(game_data, string); }
     void key(std::string_view name) { text += key_text(game_data, name); }
     void newline() { id(kNewline); }
-    void colour(int code) { text += "\xff" "c"; text += char('0' + code); }
+    void colour(int code) { text += d2d::tbl::kColourLead; text += 'c'; text += char('0' + code); }
 
     // FUN_004edb30: frames as seconds, "<label>N[.N] second(s)".
     bool seconds(int frames, const std::string& label, bool plus) {
@@ -228,7 +230,7 @@ inline bool desc_line(Builder& out, const d2d::rules::SkillTables& skill_tables,
     };
     // case 18 / 25 / 40: a block of text in colour calc a, then a newline in the line's own colour.
     const auto coloured = [&](std::string block) {
-        if (calc_a > 0) block = "\xff" "c" + std::string(1, char('0' + calc_a)) + block;
+        if (calc_a > 0) block = std::string(d2d::tbl::kColourLead) + 'c' + char('0' + calc_a) + block;
         out.add(block);
         out.colour(line_colour); out.newline();
     };
@@ -452,32 +454,14 @@ inline bool desc_line(Builder& out, const d2d::rules::SkillTables& skill_tables,
     return true;
 }
 
-// Turns game.exe's string into lines top to bottom, each in the colour it
-// starts in (one change mid-line kept, TextLine's split).
+// Turns game.exe's string into lines top to bottom (text_lines), less the
+// empty ones at either end.
 inline std::vector<TextLine> to_lines(const std::string& text) {
-    static constexpr std::array<std::array<std::uint8_t, 3>, 10> kColour{ { kTxtWhite, kTxtRed, kTxtGreen, kTxtBlue, kTxtGold, kTxtGrey,
-                                                                           { 0, 0, 0 }, kTxtGold, kTxtOrange, kTxtYellow } };
-    std::vector<TextLine> lines;
-    auto colour = kTxtWhite;
-    TextLine line{ {}, colour };
-    bool started = false;
-    for (std::size_t at = 0; at < text.size(); ++at) {
-        if (text[at] == '\xff' && at + 2 < text.size() && text[at + 1] == 'c' && text[at + 2] >= '0' && text[at + 2] <= '9') {
-            colour = kColour[std::size_t(text[at + 2] - '0')];
-            if (!started) line.rgb = colour;
-            else if (line.split == std::string::npos) { line.split = line.text.size(); line.tail = colour; }
-            at += 2;
-            continue;
-        }
-        if (text[at] == '\n') { lines.push_back(std::move(line)); line = TextLine{ {}, colour }; started = false; continue; }
-        line.text.push_back(text[at]);
-        started = true;
-    }
-    lines.push_back(std::move(line));
-    while (!lines.empty() && lines.back().text.empty()) lines.pop_back();
-    std::vector<TextLine> top_down(lines.rbegin(), lines.rend());
-    while (!top_down.empty() && top_down.back().text.empty()) top_down.pop_back();
-    return top_down;
+    auto lines = text_lines(text, kTextWhite);
+    const auto blank = [](const TextLine& line) { return d2d::tbl::plain_text(line.text).empty(); };
+    while (!lines.empty() && blank(lines.back())) lines.pop_back();
+    while (!lines.empty() && blank(lines.front())) lines.erase(lines.begin());
+    return lines;
 }
 
 // `env` with the SkillDesc missiles' calc operands (desc_missile_operand).

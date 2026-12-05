@@ -9,6 +9,7 @@
 #include "ui.hpp"
 
 #include <ai/units.hpp>
+#include <ammo_alert.hpp>
 #include <automap_cells.hpp>
 #include <automap_miniature.hpp>
 #include <automap_scroll.hpp>
@@ -22,6 +23,7 @@
 #include <hud_glide.hpp>
 #include <hud_globe.hpp>
 #include <item_text.hpp>
+#include <language.hpp>
 #include <level_ids.hpp>
 #include <object_ids.hpp>
 #include <palette.hpp>
@@ -29,6 +31,7 @@
 #include <rules.hpp>
 #include <skills.hpp>
 #include <spawning.hpp>
+#include <use_marks.hpp>
 #include <wear.hpp>
 
 #include <algorithm>
@@ -103,7 +106,7 @@ void draw_kept_hover(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
 void draw_inventory(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const Scene::InvLayout& layout,
                     const std::vector<d2d::d2s::Item>& items, int mouse_x , int mouse_y , const d2d::rules::Wearer* wearer ,
                     const std::function<std::string(const d2d::d2s::Item&)>* price, bool weapon_set_two, const d2d::d2s::Header* header,
-                    bool player_state_36, KeptHover* tip) {
+                    bool player_state_36, KeptHover* tip, const std::vector<d2d::rules::UseMark>* use_marks, bool repairing) {
     const auto& pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
     // invchar6.dc6 holds two 2x2 panels (256+64 wide, 256+176 tall);
     // frames 4..7 are the inventory, 0..3 the character-stats page.
@@ -179,10 +182,33 @@ void draw_inventory(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
         if (rect[2] <= 0) continue;
         if (item.location == d2d::d2s::item_location::kStored && wearer) {
             const bool under_cursor = hand_empty && mouse_x >= rect[0] && mouse_x < rect[0] + rect[2] && mouse_y >= rect[1] && mouse_y < rect[1] + rect[3];
-            tint_cells(framebuffer, scene, item, *wearer, rect, header, under_cursor, false, player_state_36);
+            const bool marked = use_marks && d2d::rules::use_marked(*use_marks, item.id);   // FUN_00625760(item, 2): its use mark
+            tint_cells(framebuffer, scene, item, *wearer, rect, header, under_cursor, marked, player_state_36);
         }
         draw_in(item, rect[0], rect[1], rect[2], rect[3]);
         if (mouse_x >= rect[0] && mouse_x < rect[0] + rect[2] && mouse_y >= rect[1] && mouse_y < rect[1] + rect[3]) { hover = &item; hover_box = rect; }
+    }
+    // A body slot's box (FUN_00487230): none with an item on the cursor; an arm box picks by the hands (arm_box_item).
+    const auto worn_at = [&](int slot) -> const d2d::d2s::Item* {
+        for (const auto& item : items)
+            if (item.location == d2d::d2s::item_location::kEquipped && item.slot == slot) return &item;
+        return nullptr;
+    };
+    for (int slot = d2d::d2s::body_location::kFirst; slot <= d2d::d2s::body_location::kLast; ++slot) {
+        auto box = layout.slots[std::size_t(slot)];
+        const bool arm = slot == body::kRightArm || slot == body::kLeftArm;
+        if (weapon_set_two && arm) { box[0] += 4; box[1] -= 4; }
+        if (box[2] <= 0 || mouse_x < box[0] || mouse_x >= box[0] + box[2] || mouse_y < box[1] || mouse_y >= box[1] + box[3]) continue;
+        const auto* picked = !hand_empty ? nullptr
+                             : arm ? d2d::rules::arm_box_item(scene.rules, slot, worn_at(slot), worn_at(body::kRightArm), worn_at(body::kLeftArm),
+                                                             wearer && wearer->cls == d2d::d2s::kBarbarian, repairing)
+                                   : worn_at(slot);
+        hover = picked;
+        if (picked) {
+            hover_box = layout.slots[std::size_t(picked->slot)];        // where it's drawn: its sockets centre there
+            if (weapon_set_two && (picked->slot == body::kRightArm || picked->slot == body::kLeftArm)) { hover_box[0] += 4; hover_box[1] -= 4; }
+        }
+        break;
     }
     if (hover && hover->location == d2d::d2s::item_location::kStored) draw_sockets(framebuffer, scene, *hover, layout.box_w, layout.box_h, hover_box[0], hover_box[1], pal);
     if (hover && hover->location == d2d::d2s::item_location::kEquipped) {   // FUN_0048b540: the item's cells centred in its slot
@@ -191,7 +217,9 @@ void draw_inventory(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
                      hover_box[1] + (hover_box[3] - height * layout.box_h) / 2, pal);
     }
     if (hover) {
-        auto lines = item_lines(scene, *hover, wearer ? wearer->lvl : 1, wearer, &items);
+        // An NPC's store open (its sell price set), and the game's difficulty: where the hover is read.
+        const d2d::game::HoverPlace place{ header ? header->active_difficulty() : 0, price && *price, false };
+        auto lines = item_lines(scene, *hover, wearer ? wearer->lvl : 1, wearer, &items, place);
         if (price && *price) add_price_line(lines, (*price)(*hover));
         hover_text_or_keep(tip, framebuffer, scene, std::move(lines), hover_box[0], hover_box[0] + hover_box[2],
                            hover_box[1] + hover_box[3], hover_box[1]);
@@ -249,7 +277,7 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
     for (const auto& label : kCharLabels) {
         const auto found = lookup_string(scene, std::uint16_t(label.id));
         if (!found) continue;
-        const auto txt = u16_to_latin1(*found);
+        const auto txt = u16_to_utf8(*found);
         if (const auto newline = txt.find('\n'); newline != txt.npos) {
             text(font6, label.left, label.right, label.y - 4, txt.substr(0, newline));
             text(font6, label.left, label.right, label.y + 4, txt.substr(newline + 1));
@@ -295,11 +323,13 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
     // font16, font8 from 1000 (FUN_004e9940). The numbers come from the
     // server (rules::attack_line).
     // FUN_004eda20's y-1 (records 0 and 6, 0x72d844 / 0x72d88c) is for
-    // languages 6..9 (FUN_00525150); d2d reads LNG\ENG only, language 0.
+    // languages 6..9 (FUN_00525150, language_raises_text).
     // Two values (FUN_004e9870, from FUN_004e99f0 and the handlers like
     // it): each "%d" when its ends are equal, else as above with no min + 1;
-    // font6, the first at y-6 (y-7 for languages 6..9), the second at y+2
-    // (0x72d8d0), each in its own colour.
+    // font6, the first at y-6 (y-7 for languages 6..9, 0x72d8d4), the second
+    // at y+2 (0x72d8d0), each in its own colour.
+    const bool raised = d2d::game::language_raises_text(scene.language);
+    const int first_of_two = raised ? -7 : -6;
     // The hover tooltips (FUN_004a7340..): draw_char_tooltips, after the panel.
     for (std::size_t block = 0; block < 2; ++block) {
         const auto& line = panel.attack[block];
@@ -307,12 +337,12 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
         if (!skill) continue;
         const auto* rec = &kAttackBlock[block * 6];
         std::string skill_name;
-        if (auto found = lookup_string(scene, skill->str_alt)) skill_name = u16_to_latin1(*found);
-        else if (auto fallback = lookup_string(scene, std::uint16_t(0x1506))) skill_name = u16_to_latin1(*fallback);
+        if (auto found = lookup_string(scene, skill->str_alt)) skill_name = u16_to_utf8(*found);
+        else if (auto fallback = lookup_string(scene, std::uint16_t(0x1506))) skill_name = u16_to_utf8(*fallback);
         for (auto& letter : skill_name) letter = char(std::toupper(static_cast<unsigned char>(letter)));
-        text(font6, rec[0].left, rec[0].right, rec[0].y, skill_name);
+        text(font6, rec[0].left, rec[0].right, rec[0].y - (raised ? 1 : 0), skill_name);
         if (line.damage) {
-            if (auto found = lookup_string(scene, std::uint16_t(0xfdd))) text(font6, rec[1].left, rec[1].right, rec[1].y, u16_to_latin1(*found));
+            if (auto found = lookup_string(scene, std::uint16_t(0xfdd))) text(font6, rec[1].left, rec[1].right, rec[1].y, u16_to_utf8(*found));
             // FUN_004e96e0: "%d-%d", and past 9999 "%s%d-%dK" (max only) or
             // "%s%dK-%dK" (min too). The figure before K is (value + 500) /
             // 1000; the %s is 0x6cc837, an empty string.
@@ -322,7 +352,7 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
                 return std::to_string(low) + "-" + std::to_string(high);
             };
             if (line.two) {
-                text(font6, rec[2].left, rec[2].right, rec[2].y - 6, line.min == line.max ? std::to_string(line.min) : range_of(line.min, line.max), line.damage_colour);
+                text(font6, rec[2].left, rec[2].right, rec[2].y + first_of_two, line.min == line.max ? std::to_string(line.min) : range_of(line.min, line.max), line.damage_colour);
                 text(font6, rec[2].left, rec[2].right, rec[2].y + 2, line.min2 == line.max2 ? std::to_string(line.min2) : range_of(line.min2, line.max2), line.colour2);
             } else {
                 const auto range = range_of(line.min, std::max(line.max, line.min + 1));
@@ -332,7 +362,7 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
         }
         if (line.attack_rating != 0 || line.attack_rating2 != 0) {
             if (auto found = lookup_string(scene, std::uint16_t(line.skill == 0 ? 0xfe1 : 0xfdf))) {
-                auto label = u16_to_latin1(*found);
+                auto label = u16_to_utf8(*found);
                 if (const auto placeholder = label.find("%s"); placeholder != label.npos) label.replace(placeholder, 2, skill_name);
                 const auto newline = label.find('\n');
                 text(font6, rec[3].left, rec[3].right, rec[3].y - 4, label.substr(0, newline));
@@ -340,7 +370,7 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
             }
             // FUN_004ed570: a second rating (dual wield) draws both, "%d" each, as FUN_004e9870 does.
             if (line.attack_rating2 != 0) {
-                text(font6, rec[5].left, rec[5].right, rec[5].y - 6, std::to_string(line.attack_rating), line.ar_colour);
+                text(font6, rec[5].left, rec[5].right, rec[5].y + first_of_two, std::to_string(line.attack_rating), line.ar_colour);
                 text(font6, rec[5].left, rec[5].right, rec[5].y + 2, std::to_string(line.attack_rating2), line.ar_colour2);
             } else {
                 text(line.attack_rating < 1000 ? f16 : font8, rec[5].left, rec[5].right, rec[5].y, std::to_string(line.attack_rating), line.ar_colour);
@@ -348,7 +378,7 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
         }
     }
     std::string cls = class_idx >= 0 && class_idx < 7 ? kClassKey[class_idx] : "";
-    if (auto found = lookup_string(scene, cls)) cls = u16_to_latin1(*found);
+    if (auto found = lookup_string(scene, cls)) cls = u16_to_utf8(*found);
     const auto& fname = name.size() + 1 <= 11 ? f16 : name.size() + 1 < 14 ? font8 : font6;
     text(fname, 13, 13 + 0xa1 - 0xd - 1, 25, std::string(name));
     text(f16, 0xc1, 0x137 - 1, 25, cls);
@@ -366,7 +396,7 @@ void draw_char_panel(std::vector<std::uint8_t>& framebuffer, const Scene& scene,
         dc6(scene.points_box, 0, 3, 364);
         static constexpr std::pair<int, int> kPointLabels[] = { { 0xfeb, 355 }, { 0xfec, 363 } };    // string id, y
         for (auto [id, label_y] : kPointLabels)
-            if (auto found = lookup_string(scene, std::uint16_t(id))) text(font6, 11, 0x59 - 1, label_y, u16_to_latin1(*found));
+            if (auto found = lookup_string(scene, std::uint16_t(id))) text(font6, 11, 0x59 - 1, label_y, u16_to_utf8(*found));
         text(f16, 0x5c, 0x80 - 1, 360, std::to_string(pts));
         for (int i = 0; i < 4; ++i) {
             const auto& button = kStatButtons[i];
@@ -431,14 +461,14 @@ void draw_hud(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const 
     at_bottom(scene.globe_glass, 1, width - 0x6e, height - 9);
     auto str = [&](int id) {
         const auto found = lookup_string(scene, std::uint16_t(id));
-        return found ? u16_to_latin1(*found) : std::string{};
+        return found ? u16_to_utf8(*found) : std::string{};
     };
     auto put = [&](int x, int y, std::uint8_t red, std::uint8_t green, std::uint8_t blue) {
         if (x < 0 || y < 0 || x >= width || y >= height) return;
         auto* pixel = framebuffer.data() + (std::size_t(y) * kScreenWidth + std::size_t(x)) * 4;
         pixel[0] = red; pixel[1] = green; pixel[2] = blue;
     };
-    constexpr std::array<std::uint8_t, 3> kWhite{ 255, 255, 255 }, kBlue{ 105, 105, 255 };
+    constexpr int kWhite = game::kTextWhite, kBlue = game::kTextBlue;   // text colours 0 and 3
     std::vector<HudHover> hovers;   // drawn over the bars, or later in the frame (Hud::hovers)
     auto over = [&](int left, int top, int right, int bottom) { return mouse_x >= left && mouse_x <= right && mouse_y >= top && mouse_y <= bottom; };
     // Experience: the level's share of 119 px.
@@ -580,7 +610,7 @@ void draw_level_buttons(std::vector<std::uint8_t>& framebuffer, const Scene& sce
     auto button = [&](int x, int label_id, bool pressed) {
         if (x < 0 || scene.level_socket.frames_per_direction() == 0) return;
         if (const auto found = lookup_string(scene, std::uint16_t(label_id))) {
-            const auto label = u16_to_latin1(*found);
+            const auto label = u16_to_utf8(*found);
             const int socket_w = int(scene.level_socket.frame(0, 0).width);
             const int text_y = height - 0x8e - int(scene.font.sheet().frame(0, 0).height) + 1;
             scene.font.draw(framebuffer, kScreenWidth, kScreenHeight, pal, x + 1 + socket_w / 2 - scene.font.measure(label) / 2, text_y, label);
@@ -592,12 +622,21 @@ void draw_level_buttons(std::vector<std::uint8_t>& framebuffer, const Scene& sce
     button(buttons.skills_x, 0xf93, buttons.skills_down && over_skills_button(buttons.skills_x, mouse_x, mouse_y));
 }
 
-// FUN_00497cf0: FUN_004f6480(cel, x, bottom, -1, 1, 0), in the act's palette.
+// FUN_00497cf0: FUN_004f6480(cel, x, bottom, -1, 1, 0), in the act's palette:
+// draw mode 1, half over what's there (the PL2 50 % table).
 void draw_durability_icons(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<d2d::rules::DurabilityIcon>& icons) {
     const auto& pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
     for (const auto& icon : icons)
         if (icon.frame >= 0 && icon.frame < int(scene.duro_icon.frames_per_direction()))
-            blit_at_anchor(framebuffer, scene.duro_icon.frame(0, std::uint32_t(icon.frame)), pal, icon.x, icon.bottom);
+            blit_half_at_anchor(framebuffer, scene.duro_icon.frame(0, std::uint32_t(icon.frame)), pal, icon.x, icon.bottom);
+}
+
+// FUN_00497c50: FUN_004f6480(cel, x, bottom, -1, 5, 0), drawn as it is.
+void draw_ammo_icons(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<d2d::rules::AmmoIcon>& icons) {
+    const auto& pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
+    for (const auto& icon : icons)
+        if (icon.frame >= 0 && icon.frame < int(scene.ammo_icon.frames_per_direction()))
+            blit_at_anchor(framebuffer, scene.ammo_icon.frame(0, std::uint32_t(icon.frame)), pal, icon.x, icon.bottom);
 }
 
 std::array<int, 4> grid_rect(const Scene& scene, const Scene::InvLayout& layout, const d2d::d2s::Item& item) {
@@ -620,7 +659,8 @@ bool transmute_at(const Scene& scene, int mouse_x, int mouse_y) {
 
 void draw_storage(std::vector<std::uint8_t>& framebuffer, const Scene& scene, const std::vector<d2d::d2s::Item>& items,
                   const d2d::dc6::Sprite& art, const Scene::InvLayout& layout, int panel,
-                  int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer, bool transmute_down, KeptHover* tip) {
+                  int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer, bool transmute_down, KeptHover* tip,
+                  const d2d::game::HoverPlace& place) {
     const auto& pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
     if (panel == d2d::d2s::item_panel::kStash) {
         for (std::uint32_t quarter = 0; quarter < 4 && quarter < art.frames_per_direction(); ++quarter) {
@@ -653,7 +693,7 @@ void draw_storage(std::vector<std::uint8_t>& framebuffer, const Scene& scene, co
         blit_sprite(framebuffer, frame, pal, kCharPanelX + 0x90, cube_bottom(scene) - 0xbc - int(frame.height) + 1);
     }
     if (hover) draw_sockets(framebuffer, scene, *hover, layout.box_w, layout.box_h, hover_box[0], hover_box[1], pal);
-    if (hover) hover_text_or_keep(tip, framebuffer, scene, item_lines(scene, *hover, wearer ? wearer->lvl : 1, wearer, panel < 100 ? &items : nullptr), hover_box[0], hover_box[0] + hover_box[2], hover_box[1] + hover_box[3], hover_box[1]);
+    if (hover) hover_text_or_keep(tip, framebuffer, scene, item_lines(scene, *hover, wearer ? wearer->lvl : 1, wearer, panel < 100 ? &items : nullptr, place), hover_box[0], hover_box[0] + hover_box[2], hover_box[1] + hover_box[3], hover_box[1]);
 }
 
 namespace {
@@ -678,7 +718,8 @@ void shade(std::vector<std::uint8_t>& framebuffer, const std::array<int, 4>& box
 
 void draw_trade(std::vector<std::uint8_t>& framebuffer, const Scene& scene, int state, const std::string& with, const std::string& our_name,
                 const std::vector<d2d::d2s::Item>& theirs, const std::vector<d2d::d2s::Item>& ours, std::uint32_t their_gold,
-                std::uint32_t our_gold, const std::string* typing, int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer) {
+                std::uint32_t our_gold, const std::string* typing, int mouse_x, int mouse_y, const d2d::rules::Wearer* wearer,
+                int difficulty) {
     const auto& pal = scene.act_pal.entries().empty() ? scene.pal : scene.act_pal;
     auto centred = [&](const std::array<int, 4>& box, const std::string& text) {
         scene.font.draw(framebuffer, kScreenWidth, kScreenHeight, pal, (box[0] + box[2]) / 2 - scene.font.measure(text) / 2,
@@ -692,8 +733,10 @@ void draw_trade(std::vector<std::uint8_t>& framebuffer, const Scene& scene, int 
         centred(kTradeNo, state == 2 ? "Decline" : "Cancel");
         return;
     }
-    draw_storage(framebuffer, scene, theirs, scene.trade_panel, scene.trade_layout[0], 100, mouse_x, mouse_y, wearer);
-    draw_storage(framebuffer, scene, ours, d2d::dc6::Sprite{}, scene.trade_layout[1], 101, mouse_x, mouse_y, wearer);
+    // The trade panel is open (0x7bcbf0 0xb): no "Right Click to Open" under the Horadric Cube.
+    const d2d::game::HoverPlace trading{ difficulty, true, false };
+    draw_storage(framebuffer, scene, theirs, scene.trade_panel, scene.trade_layout[0], 100, mouse_x, mouse_y, wearer, false, nullptr, trading);
+    draw_storage(framebuffer, scene, ours, d2d::dc6::Sprite{}, scene.trade_layout[1], 101, mouse_x, mouse_y, wearer, false, nullptr, trading);
     // The buttons (the trade draw after the panel, 0x48fb20): buysellbtn
     // frame 0x10 (0x11 once accepted) for ours at x+0xdf and theirs at
     // x+0x113 bottom 0x116 up from the panel's foot; cancel 10 at x+0x113;
@@ -1106,7 +1149,7 @@ void draw_waypoints(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
             blit_sprite(framebuffer, frame, pal, kCharPanelX + 17, 60 + kWpIconBottom[i] - int(frame.height) + 1);
         }
         const auto name = lookup_string(scene, std::string_view(rows[i].name));
-        text(kCharPanelX + 80, 60 + kWpTextBase[i], name ? u16_to_latin1(*name) : rows[i].name,
+        text(kCharPanelX + 80, 60 + kWpTextBase[i], name ? u16_to_utf8(*name) : rows[i].name,
              !active ? kTxtGrey : here || hover == int(i) ? kTxtBlue : kTxtWhite);
     }
     const auto title = string_id(scene, others ? 0xf96 : 0xf97);
@@ -1118,7 +1161,7 @@ void draw_waypoints(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
     if (mouse_x - (kCharPanelX + 0x111) >= 0 && mouse_x - (kCharPanelX + 0x111) < 0x24 && mouse_y - 0x183 - 60 >= 0 && mouse_y - 0x183 - 60 < 0x22) {
         const auto cancel = string_id(scene, 0x1022);
         const int width = scene.font.measure(cancel);
-        draw_hover_text(framebuffer, scene, { { cancel, kTxtWhite } }, kCharPanelX + 0x126 - width / 2, kCharPanelX + 0x126 + width / 2, 0x183 + 60, 0x172 + 60);
+        draw_hover_text(framebuffer, scene, { { cancel, kTextWhite } }, kCharPanelX + 0x126 - width / 2, kCharPanelX + 0x126 + width / 2, 0x183 + 60, 0x172 + 60);
     }
 }
 
@@ -1254,7 +1297,7 @@ bool draw_quest_log(std::vector<std::uint8_t>& framebuffer, const Scene& scene, 
     // The buttons' hover texts (FUN_00502280, centred, bottom 0x5f above the panel's).
     if (const int button = quest_button_at(mouse_x, mouse_y); button) {
         const int centre = panel_x + (button == 1 ? 0x128 : 0xf1), hover_bottom = panel_y + 480 - 0x5f;
-        draw_hover_text(framebuffer, scene, { { string_id(scene, button == 1 ? 0x1030 : 0xe88), kTxtWhite } }, centre, centre, hover_bottom, hover_bottom);
+        draw_hover_text(framebuffer, scene, { { string_id(scene, button == 1 ? 0x1030 : 0xe88), kTextWhite } }, centre, centre, hover_bottom, hover_bottom);
     }
     if (!sel) return sound;
     quest_log.touch_notice.review(sel->quest);

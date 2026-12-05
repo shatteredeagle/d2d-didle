@@ -11,6 +11,14 @@ Each difficulty has 96 bytes of quest flags in the save (d2s +0x159), 16
 bits per quest. `FUN_0065c310` tests bit `q*16 + b`, `FUN_0065c360` sets
 it and `FUN_0065c3a0` clears it. `FUN_0065c3e0` clears bits 2..11.
 
+The save loader (`FUN_00532be0`, after "Woo!" version 6) copies each
+difficulty's block with `FUN_0065c4d0(dst, src, 0x60, 1)`: quest words
+0..41 (bit k = 14, 30, .. while k < 0x2ae) lose bits 13 and 14 and take
+bit 15 where bit 1 is set, so a game starts with no word's bit 13 or 14
+(`rules::quest_bits_loaded`, at `World::take_character`;
+`tools/emu/quest_load.py`). The client's copy of the packet (0x28, 0x29)
+passes 0 and takes the bytes as sent.
+
 Bit use in a1q1:
 
 | bit | meaning |
@@ -74,7 +82,15 @@ gossip line; `rules::DenQuest` itself is unaffected.
 `FUN_00590720` sets up the record. Each quest has one record per game.
 
 - **Fields:**
-  - +0xc: state, set by `FUN_00544350`, which logs "changing state to %d".
+  - +0xc: state, set by `FUN_00544350` (ECX the record, EDX the state, the
+    source file and line pushed; `ret 8`): it keeps EDX's low byte, read back
+    unsigned (`jc` at `0x590041`, `movzx` at `0x59004f`). Its "changing state to %d" chat
+    (`FUN_0054a930`) needs `0x8846dc`, which nothing writes. Not every write
+    goes through it (150 call sites): some moves store the byte directly
+    (`0x5b763b` Lam Esen into Lower Kurast, `FUN_005bc3c0`'s Durance
+    0 → 1, `FUN_00589d80`'s Plateau 1 and temple 6, `FUN_0059a3f0`'s 3, the Cairn
+    Stone's 5 in `FUN_00593710`). d2d's `rules::quest::state_to` stands for the
+    call, at the sites that make it; tools/emu/quest_state.py.
   - +0xb: the quest log's state.
   - +0xe0: the quest number (1); +0xe4: the respec quest (0x29).
   - +0xdc: the message table (`0x7366b0`); +0x18: 0x8c bytes of the quest's own data.
@@ -109,6 +125,24 @@ call (0x5344e9, 0) is an unreachable block. The game's quest list
   (0x546270's first loop, EDX {game, .., player} with the player at +4 /
   +0xc), then the quest states go to them (`FUN_0053d670`, `FUN_00544520`).
   No +0xd4, no closing.
+
+Both paths end at `LAB_0054652c`: S->C 0x5e (each record's +9), then
+`FUN_0053d670` (0x28 type 6, the player's 96 bytes of quest words) and
+`FUN_00544520` (0x29, the game's). None of them is a log (0x5d): that goes
+only through `FUN_00544300` with flag 1 (`FUN_005537d0` over the players,
+the record's per-player callback, `FUN_00544190`). Of the +0xd4s two send:
+a2q3's `FUN_0059a5d0`, with quest 11 bit 2 and neither bit 0 nor 1, calls
+`FUN_0059a570`, whose `FUN_0059a350` sends log 1 (0x59a364) before the
+join writes the record's own log (2 with bit 3 or 4); a5q4's `FUN_0058b990`,
+its record open (+9) and quest 38 bit 1 clear, sends log 2 with bit 3
+(0x58ba3a), else log 1 with bit 2 (0x58ba86). The rest only write +0xb
+(the Den's `LAB_00590690` at 0x5906dd) or nothing, so the client's log
+starts at 0 for them. Of the +0xd8s a3q1's (0x5b7c05) and a3q4's
+(0x5baa5a) send, to every player. Read in the disassembly
+(`uv run --project tools/emu python tools/emu/disasm.py 59a350`, `58b990`,
+and each +0xd4 / +0xd8 in the table below); no oracle run. d2d:
+`rules::join_log_sends`, the View's `sent_log` at a game's first View
+(tests/game/test_quest_log_as_sent.cpp).
 
 So a +0xd4 reads the game's first player's flags and items into the
 record; a +0xd8 only adds a later player's part. The init table
@@ -774,8 +808,9 @@ sites, read in game.exe, all pass flag 1: the Moldy Tome's message heard
 (`FUN_00595010`: into level 0x14 log 3 or 4, into 0x19 log 2) and the
 kill's timer (0x5954c0, state 5: log 0xd); the dead `FUN_00595160` isn't
 ported. Each goes to a player unless done (bit 0; bit 15 isn't read) without bit 13 / 14
-(`FUN_00594830`; `tools/emu/quest_log_sends.py`). a2q2, a3q2 and a4q1 are still a change in the View's log state (none
-for a repeat or a flag-0 move that changes it, none at a game's first View).
+(`FUN_00594830`; `tools/emu/quest_log_sends.py`). The View's log is what was sent
+(`World::Player::sent_log`): what the join sent at a game's first View ("Joins" above), then each `ev::QuestNews` that passes
+the act test; a record's log moving with no send leaves it (`tests/game/test_quest_log_as_sent.cpp`).
 
 Act 1's other records' `FUN_00544300` calls, read at each call site in game.exe (the flag is
 the first push, the log EDX; `tests/test_quest_log_sends_act1.cpp`). Each record's callback
@@ -834,7 +869,7 @@ order:
 | 0x5989bc | a2q1 | 1 | 1 | Atma's talk closes after 304 (`LAB_00598990`, data +8) | `RadamentQuest::talk_closed` |
 | 0x598b42 | a2q1 | 0xd | 1 | Atma's 334 with bits 1 and 13, state not 5 (`FUN_00598a70`) | `RadamentQuest::said` |
 | 0x598f8e | a2q1 | 3 | 1 | the kill's 12-tick timer, state 4 (`LAB_00598f70`) | `RadamentQuest::tick` |
-| 0x5994c1 | a2q1 | 2 | 1 the first time (data +9), then 0 | Radament thinks in Sewers 3 under state 3 or log 2 (`FUN_00599420`, from `FUN_005f2b10`) | not ported (d2d's Radament think calls no quest hook) |
+| 0x5994c1 | a2q1 | 2 | 1 the first time (data +9), then 0 | Radament takes a non-melee think (past the A1/A2 branches) in Sewers 3 under state 3 or log 2 (`FUN_00599420`, from `FUN_005f2b10` at `0x5f2c47`) | `RadamentQuest::engaged` (`World::act2_update`; verified by `tools/emu/radament_think_quest.py`) |
 | 0x59a364 | a2q3 | 1 | 1 | the sun goes out (`FUN_0059a350`): its timer (`LAB_0059ed80`), the altar's room, the join, into town with it pending | `TaintedSunQuest::tick`, `TaintedSunQuest::altar_seen`; the join's (`FUN_0059a5d0` -> `FUN_0059a570`) not ported (whether the joining player is on the list then isn't traced); the pending one (data +3, the act not loaded, `FUN_0059ee00`) d2d doesn't hold |
 | 0x59a455 | a2q3 | 2 | 1 | the altar's room comes up at log 0 (`FUN_0059a3f0`) | `TaintedSunQuest::altar_seen` |
 | 0x59a71e | a2q3 | 3 | 1 | the altar's 10-tick timer, state 4 (`LAB_0059a700`) | `TaintedSunQuest::tick` |

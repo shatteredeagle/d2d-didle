@@ -22,10 +22,23 @@ ai_think	0x08	ptr	target	target passed to a think's skill action	docs/research/r
 ai_think	0x14	u32	distance	initial distance for target search	docs/research/re/ai-control.md:72
 ai_think	0x18	u32	melee	initial melee flag for target search	docs/research/re/ai-control.md:72
 ai_think	0x1c	ptr	monstats	monster row used for think parameters	docs/research/re/ai-control.md:35
+damage	0x00	u32	dmg_flags	damage record flags (0x1000 bypasses hostile check for self-damage)	docs/research/re/skills.md:461
 damage	0x04	u32	flags	which fields the record carries (1 | 4 as FUN_0057b420's callers set it)	tools/emu/monster_damage.py:165
 damage	0x08	i32	physical	the physical field, in 256ths (what Bone Armor takes from)	docs/research/re/combat.md:274
+damage	0x10	i32	fire	fire damage in 256ths (FUN_0056e0c0)	tools/emu/release_area_hit.py:13
+damage	0x24	i32	cold	cold damage in 256ths (FUN_0056e0c0)	tools/emu/release_area_hit.py:13
+damage	0x30	i32	cold_len	cold chill length in frames (FUN_0056e0c0)	tools/emu/release_area_hit.py:13
+damage	0x48	i32	absorbed	gear absorb heal total, in 256ths (FUN_0057bf10)	tools/emu/death_blast_thorns.py:14
 damage	0x4c	i32	total	the record's total after the absorb and the reduction, in 256ths	docs/research/re/combat.md:274
+data_tables	0xc4	u32	state_count	number of States.txt rows	docs/research/re/monster-ai.md:1263
+data_tables	0xa78	ptr	monstats	MonStats.txt table pointer, stride 0x1a8	tools/emu/enemy_aura_pulse.py:14
 data_tables	0xa80	u32	spawn_class_count	bound for the AI spawner's class selection	docs/research/re/ai-control.md:41
+data_tables	0xb6c	u32	missile_count	number of Missiles.txt rows	tools/emu/thunder_storm.py:11
+data_tables	0xb98	ptr	skills	Skills.txt table pointer, stride 0x23c	docs/research/re/monster-ai.md:1263
+data_tables	0xba0	u32	skill_count	number of Skills.txt rows	docs/research/re/monster-ai.md:1263
+data_tables	0xbd4	u32	stat_count	number of ItemStatCost.txt rows (FUN_005d3da0)	tools/emu/release_area_hit.py:11
+data_tables	0xbe8	ptr	pet_types	the PetType.txt records, with stride 0xe0	docs/research/re/pet-ai.md:691
+data_tables	0xbf0	u32	pet_type_count	the number of PetType.txt records	docs/research/re/pet-ai.md:691
 data_tables	0xbf8	ptr	item_types	the ItemTypes records, with stride 0xe4	docs/research/re/items.md:53
 data_tables	0xbfc	u32	item_type_count	the number of ItemTypes records	docs/research/re/items.md:53
 drlg_astar_cell	0x00	u32	cost	visited grid entry	docs/research/re/drlg.md:2338
@@ -83,13 +96,25 @@ grid	0x14	u32	y_copy	see x_copy	tools/emu/sk_tele_spot.py:65
 grid	0x18	u32	w_copy	see x_copy	tools/emu/sk_tele_spot.py:65
 grid	0x1c	u32	h_copy	see x_copy	tools/emu/sk_tele_spot.py:65
 grid	0x20	ptr	cells	the u16 collision words, row-major (docs/research/re/collision.md)	docs/research/re/collision.md:20
+item_data	0x18	u32	flags	item flags bitfield (0x10000 ear, 0x200000 compact)	docs/research/re/items.md:455
+item_data	0x1c	u32	realm0	first realm dword stored by FUN_00629ea0	docs/research/re/items.md:460
+item_data	0x20	u32	realm1	second realm dword stored by FUN_00629ea0	docs/research/re/items.md:460
+item_data	0x28	u32	sub	ear class or unique/set index (FUN_00629da0 / FUN_00629df0)	docs/research/re/items.md:455
+item_data	0x30	u32	version	item format version (FUN_0062a670 / FUN_0062a6c0)	docs/research/re/items.md:454
+item_data	0x44	u8	body_loc	equipped body slot	docs/research/re/items.md:454
+item_data	0x45	u8	page	storage page minus one	docs/research/re/items.md:454
+item_data	0x48	u8	ear_level	ear victim level	docs/research/re/items.md:455
 item_record	0x80	u32	code	the item's 4-character code	docs/research/re/items.md:46
 item_record	0x84	u32	normcode	the normal item code returned instead of code when nonzero	docs/research/re/items.md:51
 item_record	0xc0	u32	field_c0	the value returned by FUN_00628500	docs/research/re/items.md:45
 item_record	0xfd	u8	level	the base item level	docs/research/re/items.md:48
 item_record	0x10f	u8	field_10f	the first byte returned by FUN_006286c0	docs/research/re/items.md:47
 item_record	0x110	u8	field_110	the second byte returned by FUN_006286c0	docs/research/re/items.md:47
+item_record	0x12a	u8	quest	quest item id (nonzero for quest items)	docs/research/re/items.md:459
+item_record	0x12b	u8	quest_diff	questdiffcheck flag (nonzero when quest difficulty is saved)	docs/research/re/items.md:459
+item_record	0x143	u8	compact_save	compactsave column (sets item flag 0x200000 in FUN_006312b0)	docs/research/re/items.md:454
 item_type	0x10	u8	field_10	the byte returned by FUN_00628860	docs/research/re/items.md:53
+key_panel	0x20	ptr	rows	the row array: 12-byte rows whose +4 dword takes the key code (FUN_004535f0)	docs/research/re/ui-module-frontier.md:70
 levels	0x04	u8	teleport	the Levels row's Teleport column (0 none, 1 and 2 allowed)	tools/emu/sk_tele_spot.py:124
 missiles_txt	0x18a	u8	size	the collision size FUN_006205a0 returns for a missile unit (zero-extended)	tools/emu/units_small.py:938
 missile_request	0x00	u32	flags	launcher request flags	docs/research/re/ai-control.md:220
@@ -109,6 +134,11 @@ monster_data	0x30	ptr	state_gate	pointer passed to FUN_00572dc0	docs/research/re
 monstats_spawn	0x56	u16	count	spawn count for normal difficulty	docs/research/re/ai-control.md:37
 monstats_spawn	0x5c	u16	range	activation range for normal difficulty	docs/research/re/ai-control.md:38
 monstats_spawn	0x62	u16	delay	spawn delay for normal difficulty	docs/research/re/ai-control.md:43
+monstats_spawn	0x68	u16	aip4	aip4 for normal difficulty (FUN_005ecc10)	tools/emu/raven_summon.py:13
+monstats_spawn	0x6e	u16	aip5	aip5 for normal difficulty (FUN_005ecc10)	tools/emu/raven_summon.py:13
+monstats_spawn	0x168	u8	coldeffect_n	signed coldeffect byte for Normal difficulty (FUN_005d07c0)	tools/emu/enemy_aura_pulse.py:14
+monstats_spawn	0x169	u8	coldeffect_nm	signed coldeffect byte for Nightmare difficulty (FUN_005d07c0)	tools/emu/enemy_aura_pulse.py:14
+monstats_spawn	0x16a	u8	coldeffect_h	signed coldeffect byte for Hell difficulty (FUN_005d07c0)	tools/emu/enemy_aura_pulse.py:14
 monstats_spawn	0x170	u16	skill	first monster skill ID	docs/research/re/ai-control.md:122
 monstats_spawn	0x180	u8	skill_mode	mode for the first monster skill	docs/research/re/ai-control.md:122
 monstats2_txt	0x09	u8	size_y	the collision size FUN_006205a0 returns for a monster unit, sign-extended (the field is a signed char)	tools/emu/units_small.py:938
@@ -134,23 +164,66 @@ path	0x7c	u32	velocity	a missile's velocity, 0 standing (FUN_006486c0)	docs/rese
 path	0x9c	u32	point_list	the path points inline, {u16 x, u16 y} each, 78 of them	docs/research/re/path.md:41
 path	0x1d4	u32	step_count	subtiles entered this move (FUN_00648f40)	docs/research/re/missiles.md:402
 path	0x1d8	ptr	step_list	{short x, short y} each, inline (FUN_00648f40)	docs/research/re/missiles.md:402
+pet_list_table	0x00	ptr	slots	array of 12-byte pet_slot entries indexed by PetType row	docs/research/re/pet-ai.md:724
+pet_node	0x00	u32	flags	bit 0: dead merc node skipped by FUN_00574ec0(row, 0)	docs/research/re/pet-ai.md:798
+pet_node	0x04	u32	pet_id	pet unit id (+0xc)	docs/research/re/pet-ai.md:734
+pet_node	0x14	ptr	next	next node in the pet slot list	docs/research/re/pet-ai.md:735
+pet_slot	0x00	ptr	head	first (oldest) pet_node in the slot	docs/research/re/pet-ai.md:724
+pet_slot	0x04	u32	count	number of pet_node entries in the slot	docs/research/re/pet-ai.md:724
+pet_slot	0x08	i32	max	maximum pets kept in the slot	docs/research/re/pet-ai.md:724
+pet_type	0x08	u16	group	signed i16 PetType.txt group (> 0: mutually exclusive, FUN_00575720)	docs/research/re/pet-ai.md:691
+pet_type	0x0a	u16	base_max	signed i16 PetType.txt basemax fallback cap	docs/research/re/pet-ai.md:720
+player_data	0x44	ptr	pet_lists	player pet_list_table pointer	docs/research/re/pet-ai.md:705
 room	0x4c	u32	x	the room's first subtile column	docs/research/re/act1-end.md:737
 room	0x50	u32	y	its first subtile row	docs/research/re/act1-end.md:737
 room	0x54	u32	w	its width in subtiles	docs/research/re/act1-end.md:737
 room	0x58	u32	h	its height in subtiles	docs/research/re/act1-end.md:737
+room	0x74	ptr	units	head of the room's unit list (FUN_0056b7e0)	tools/emu/thunder_storm.py:16
+sample_key	0x00	u32	first_word	must be nonzero or the key getter FUN_00515710 asserts	docs/research/re/names.tsv:991
+sample_key	0x1c	u32	key	the dword FUN_00515710 returns; FUN_004df9e6 requires it nonzero	docs/research/re/names.tsv:991
+sample_record	0x04	u32	match	compared with the lookup argument by FUN_004df9e6	docs/research/re/names.tsv:991
+sample_record	0x34	u32	rank	unsigned rank; the lowest wins, FUN_004df9e6	docs/research/re/names.tsv:991
+sample_slot	0x00	ptr	key_ptr	the key struct passed to FUN_00515710; slot array 0x7c8a78, stride 0x20	docs/research/re/names.tsv:991
+sample_slot	0x08	ptr	record_ptr	the record whose +4 and +0x34 FUN_004df9e6 reads	docs/research/re/names.tsv:991
 seed	0x00	u32	low	low word of the random seed	docs/research/re/drlg.md:2347
 seed	0x04	u32	high	high word of the random seed	docs/research/re/drlg.md:2347
+skill	0x04	u8	flags4	0x04: progressive charge-up skill (FUN_005d3da0)	tools/emu/release_area_hit.py:11
 skill	0x08	u8	flags	0x20: usemanaondo	tools/emu/sk_mana.py:88
 skill	0x2c	u16	srvst	the server start function id (srvstfunc)	tools/emu/sk_mana.py:87
 skill	0x2e	u16	srvdo	the server do function id (srvdofunc)	tools/emu/sk_mana.py:88
+skill	0x38	u32	prgcalc1	compiled prgcalc1 expression id (FUN_005d3da0)	tools/emu/release_area_hit.py:11
+skill	0x3c	u32	prgcalc2	compiled prgcalc2 expression id (FUN_005d3da0)	tools/emu/release_area_hit.py:11
+skill	0x40	u32	prgcalc3	compiled prgcalc3 expression id (FUN_005d3da0)	tools/emu/release_area_hit.py:11
+skill	0x48	u16	srvmissilea	Missiles.txt row for srvmissilea	tools/emu/thunder_storm.py:11
+skill	0x50	u32	aurafilter	Skills.txt aurafilter bitmask (FUN_005d3e80)	tools/emu/release_area_hit.py:10
 skill	0x54	u16	pool_stat	the stat that holds an absorb state's pool	tools/emu/monster_damage.py:128
 skill	0x56	u16	max_stat	the stat that holds its maximum	tools/emu/monster_damage.py:128
+skill	0x58	u16	aurastat3	Skills.txt aurastat3 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0x5a	u16	aurastat4	Skills.txt aurastat4 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0x5c	u16	aurastat5	Skills.txt aurastat5 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0x5e	u16	aurastat6	Skills.txt aurastat6 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0x60	u32	auralencalc	compiled auralencalc expression id	docs/research/re/monster-ai.md:1263
+skill	0x64	u32	aurarangecalc	compiled aurarangecalc expression id (FUN_005d3e80)	tools/emu/release_area_hit.py:10
 skill	0x80	u16	state	the state the skill turns on	tools/emu/monster_damage.py:128
+skill	0x82	u16	auratargetstate	States.txt row put on the target (-1 none)	docs/research/re/monster-ai.md:1263
+skill	0x98	u16	passivestat1	Skills.txt passivestat1 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0x9a	u16	passivestat2	Skills.txt passivestat2 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0x9c	u16	passivestat3	Skills.txt passivestat3 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0x9e	u16	passivestat4	Skills.txt passivestat4 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0xa0	u16	passivestat5	Skills.txt passivestat5 (-1 none; FUN_005d0920)	tools/emu/enemy_aura_pulse.py:12
+skill	0xbe	u8	pettype	signed PetType.txt row index (FUN_005c6910)	tools/emu/raven_summon.py:11
+skill	0xc0	u32	petmax	compiled petmax calc expression id (FUN_005c6910)	tools/emu/raven_summon.py:11
+skill	0x138	u32	calc1	compiled calc1 expression id	docs/research/re/monster-ai.md:1263
+skill	0x13c	u32	calc2	compiled calc2 expression id	docs/research/re/skills.md:461
+skill	0x158	i32	param5	Skills.txt Param5 (FUN_004efcb0)	tools/emu/raven_summon.py:12
+skill	0x15c	i32	param6	Skills.txt Param6 (FUN_004efcb0)	tools/emu/raven_summon.py:12
+skill	0x160	i32	param7	Skills.txt Param7 (FUN_005c8bc0)	tools/emu/thunder_storm.py:13
 skill	0x184	u16	startmana	Skills.txt startmana	tools/emu/sk_mana.py:86
 skill	0x186	u16	minmana	Skills.txt minmana (in points: the payment's floor is minmana x 256)	tools/emu/sk_mana.py:86
 skill	0x188	u8	manashift	Skills.txt manashift: the price is shifted left by it	tools/emu/sk_mana.py:86
 skill	0x18a	u16	mana	Skills.txt mana (the level 1 price)	tools/emu/sk_mana.py:87
 skill	0x18c	u16	lvlmana	Skills.txt lvlmana (added per level above 1)	tools/emu/sk_mana.py:87
+skill	0x1dc	u8	etype	ElemTypes.txt row id (1 fire, 4 cold; FUN_0056e0c0)	tools/emu/release_area_hit.py:13
 skill_entry	0x00	ptr	row	its Skills.txt record (FUN_00647960 reads +4 / +5 off it)	tools/emu/skill_status.py:117
 skill_entry	0x28	u32	level	the stored base level (FUN_006442a0, FUN_00647540)	tools/emu/skill_status.py:118
 skill_entry	0x30	u32	quantity	a scroll or tome's count (FUN_00647640: usable above 0)	tools/emu/skill_status.py:119
@@ -181,13 +254,13 @@ storm_event_node	0x04	u32	window	Storm event_node window	docs/research/re/source
 storm_event_node	0x0c	ptr	level	Storm event_node level	docs/research/re/source-module.md:67
 storm_event_node	0x10	ptr	next	Storm event_node next	docs/research/re/source-module.md:67
 storm_handler	0x0c	ptr	next	Storm handler next	docs/research/re/source-module.md:58
-storm_message	0x00	u32	window	Storm message window	docs/research/re/source-module.md:49
-storm_message	0x04	u32	message	Storm message message	docs/research/re/source-module.md:49
-storm_message	0x08	u32	wparam	Storm message wparam	docs/research/re/source-module.md:49
-storm_message	0x0c	u32	lparam	Storm message lparam	docs/research/re/source-module.md:49
-storm_message	0x10	u32	notification	Storm message notification	docs/research/re/source-module.md:49
-storm_message	0x18	u32	result	Storm message result	docs/research/re/source-module.md:49
-storm_message	0x1c	u32	handled	Storm message handled	docs/research/re/source-module.md:49
+storm_message	0x00	u32	window	Storm message window	docs/research/re/source-module.md:56
+storm_message	0x04	u32	message	Storm message message	docs/research/re/source-module.md:56
+storm_message	0x08	u32	wparam	Storm message wparam	docs/research/re/source-module.md:56
+storm_message	0x0c	u32	lparam	Storm message lparam	docs/research/re/source-module.md:56
+storm_message	0x10	u32	notification	Storm message notification	docs/research/re/source-module.md:56
+storm_message	0x18	u32	handled	record +0x18: the first out value of FUN_00420b00, which the window procedure FUN_00420cf0 tests; the D2Win handlers store 1 here	docs/research/re/d2win-messages.md:33
+storm_message	0x1c	u32	result	record +0x1c: the second out value of FUN_00420b00, which the window procedure returns; the D2Win handlers store 0 here	docs/research/re/d2win-messages.md:33
 unit	0x00	u32	type	0 player, 1 monster, 2 object, 3 missile, 4 item, 5 warp	components/rules/world/object_ids.hpp:10
 unit	0x04	u32	class	its row: MonStats, objects.txt, Missiles, ...	tools/emu/life_apply.py:50
 unit	0x0c	u32	id	unit ID used in a minion list	docs/research/re/ai-control.md:81
@@ -214,8 +287,10 @@ unit	0x88	u32	ambient_reserved	sign-edge toggle reserving its ambient sounds' gr
 unit	0x90	ptr	events	the head of its event list (FUN_005c0c30)	docs/research/re/combat.md:402
 unit	0xa0	u32	struck_by	who last struck it (FUN_00621d50 from FUN_0057c6c0)	components/game/ai/units.hpp:228
 unit	0xa4	ptr	chat_node	current chatter record	docs/research/re/ai-control.md:153
+unit	0xac	ptr	hit_records	head of the unit's pre-built melee hit-record list (FUN_0057ca80 / FUN_0057d690)	docs/research/re/combat.md:1142
 unit	0xb0	u32	hit_class	the last hit's class: the impact its GH / KB / DT plays	components/game/ai/units.hpp:227
 unit	0xc4	u32	flags	0x400: a sound event queued	docs/research/re/char-panel.md:182
 unit	0xc8	u32	flags_ex	0x80: an object drawn; 0x2000000: classic	docs/research/re/lighting.md:186
 unit	0xd0	u32	unit_list	which of game +0x10f8's lists holds it, 0xb none	docs/research/re/monster-ai.md:57
 unit	0xd4	u32	operate_time	an object's last change, ms	components/rules/world/shrines.hpp:157
+unit	0xe8	ptr	room_next	next unit in the room's unit list (FUN_0056b7e0)	tools/emu/thunder_storm.py:16

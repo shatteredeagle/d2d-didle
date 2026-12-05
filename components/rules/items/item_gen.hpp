@@ -80,20 +80,18 @@ int pick_affix(const Tables& tables, const std::vector<Affix>& list, const std::
 // A scroll's or tome's Books.txt row.
 int books_row(const Tables& tables, const std::string& code, bool scroll);
 
-// A new item of `code` at level ilvl and quality (4 magic, 5 set, 6 rare, 7 unique, 8 crafted; a set / unique
-// none fits is remade, below), identified, with its defence and durability rolled. `classic`: a classic game's
+// A new item of `code` at level ilvl and quality (4 magic, 5 set, 6 rare, 7 unique, 8 crafted; a set / unique none fits is
+// remade, below), identified, with its defence and durability rolled. `classic`: a classic game's
 // (version 0) item, by the classic rules. `record_flags`: the create record's +0x80 bits it reads,
-// kNoEthereal and kNoSockets (a new character's start items have both; the cube's outputs without eth / sock).
-// kForceEthereal (bit 4): ethereal whatever the draw (the draw still spent), as an imbue of an ethereal item
-// or a cube output with eth. kForceSockets (bit 0x10): sockets whatever the 33% draw (the draw still spent),
-// as a cube output with sock and no count. `forced`: the maker's forced affix rows (ForcedAffixes); none: a
-// drop's.
-inline constexpr int kNoEthereal = 0x2, kForceEthereal = 0x4, kNoSockets = 0x8, kForceSockets = 0x10;
-// Forced prefix / suffix rows per slot (FUN_00558d90's args +0x68 / +0x74, a row of its list counted from 1;
-// 0 none; magic: below 0 none at all). The cube passes its output's pre= / suf=; drops none.
-struct ForcedAffixes {
-    std::array<int, 3> prefixes{}, suffixes{};
-};
+// kNoEthereal and kNoSockets (a new character's start items have both).
+// kForceEthereal (bit 4): ethereal whatever the draw (the draw still spent), as an imbue of an ethereal item.
+// kSockets (bit 0x10): a normal or superior item's socket roll (still drawn) counts as a hit, as the cube's
+// `sock` output without a count asks (FUN_00565ab0).
+inline constexpr int kNoEthereal = 0x2, kForceEthereal = 0x4, kNoSockets = 0x8, kSockets = 0x10;
+// The create record's forced affix rows (+0x68 prefixes, +0x74 suffixes, a slot each; the cube's pre= / suf=):
+// a row of its list counted from 1, 0 none. FUN_005c1560 takes a forced row past its level window when the
+// item passes the row's other tests; one it doesn't is passed over. Magic reads slot 0 of each.
+struct ForcedAffixes { std::array<int, 3> prefixes{}, suffixes{}; };
 d2d::d2s::Item roll_item(const Tables& tables, const std::string& code, int ilvl, int quality, Rng& rng,
                          Rng* unit_seed = nullptr, std::vector<bool>* found_uniques = nullptr, bool bovine = false,
                          int difficulty = 0, int special_wanted = 0, bool classic = false, int record_flags = 0,
@@ -107,14 +105,6 @@ d2d::d2s::Item generate_item(const Tables& tables, const std::string& code, int 
                              Rng* unit_seed = nullptr, std::vector<bool>* found_uniques = nullptr, bool bovine = false,
                              int difficulty = 0, int special_wanted = 0, bool classic = false, int record_flags = 0,
                              const ForcedAffixes* forced = nullptr);
-
-// An item's three prefix and three suffix ids as game.exe keeps them (item
-// data +0x38 / +0x3e, FUN_00627ec0 / FUN_00627f80): an index into its one
-// affix list (FUN_00633ed0: MagicSuffix, then MagicPrefix, then AutoMagic),
-// 0 for none: a suffix's is our row, a prefix's our row + suffix rows - 1
-// (checked against drops.py igo). Magic fills slot 0, rare and crafted the
-// slots in turn.
-std::pair<std::array<int, 3>, std::array<int, 3>> game_affix_ids(const Tables& tables, const d2d::d2s::Item& item);
 
 // The item's unit seed: where the making left it while it's in play, else fresh from its fingerprint, as a
 // loaded item's.
@@ -154,9 +144,6 @@ d2d::d2s::Item socket_item(const Tables& tables, const d2d::d2s::Item& item);
 bool nameable(const Tables& tables, const d2d::d2s::Item& item);
 
 // The runeword `item`'s sockets spell, or null: not magic ..
-// A `ladder` row only in a ladder game, which d2d's never are, unless the d.idle mode switch `--ladder-runewords` is on
-// (ADR 0024 of the bot repo; lab patch, not in the original game; default off = vanilla).
-inline bool& ladder_runewords() { static bool on = false; return on; }
 const Tables::Runeword* runeword_row(const Tables& tables, const d2d::d2s::Item& item);
 
 // The last filler in.

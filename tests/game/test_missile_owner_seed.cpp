@@ -13,11 +13,13 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <exception>
+#include <utility>
 #include <vector>
 
 using namespace d2d::game;
 
-int main() {
+int main() try {
     Level open;
     open.ds1 = d2d::ds1::Map(9, 9, 1, 1);
     open.walk.assign(45 * 45, 0);
@@ -31,7 +33,7 @@ int main() {
     shot.src.a2_min = shot.src.a2_max = 5; shot.src.to_hit = 50; shot.src.level = 5;
     shot.owner = 7; shot.owner_align = 0;
     shot.seed = d2d::rules::Rng{ 99 };
-    std::vector<Missile> missiles{ shot };
+    std::vector<Missile> missiles{ std::move(shot) };
     std::array<Foe, 1> foes{};                                    // the player alone: the shooter isn't a foe
     foes[0].x = foes[0].y = 4.1f; foes[0].alive = true; foes[0].level = 1;
     d2d::rules::Rng rng(7), shooter(1234);
@@ -43,4 +45,7 @@ int main() {
     assert(rng.low == rng_before.low && rng.high == rng_before.high);   // the shared rng untouched
     std::puts("test_missile_owner_seed: ok");
     return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "test_missile_owner_seed: %s\n", error.what());
+    return 1;
 }

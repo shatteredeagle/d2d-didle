@@ -6,8 +6,8 @@
 #include "item_gen.hpp"
 #include "item_price.hpp"
 #include "replenish.hpp"
-#include "wear.hpp"
 #include "rules.hpp"
+#include "wear.hpp"
 
 #include <d2s_items.hpp>
 
@@ -211,13 +211,21 @@ std::optional<CubeMatch> cube_match(const Tables& tables, const CubeRecipe& reci
     return match;
 }
 
+// FUN_005665f0's row test (0x566653..0x5666bb; tools/emu/cube_row_gate.py):
+// a ladder row (+1) is refused only when the game's type (+0x6a) and ladder
+// flag (+0x74) are both 0, a Battle.net game.
+bool cube_row_open(const CubeRecipe& recipe, int difficulty, bool expansion, int cls, int inputs, bool ladder_allowed) {
+    return recipe.enabled && (expansion || recipe.version < 100) && (ladder_allowed || !recipe.ladder) && recipe.min_diff <= difficulty
+        && (recipe.cls < 0 || recipe.cls == cls) && recipe.numinputs == inputs;
+}
+
 int cube_recipe(const Tables& tables, const std::vector<CubeRecipe>& recipes, const std::vector<const d2d::d2s::Item*>& cube, int difficulty,
                 bool expansion, int cls, CubeMatch& match) {
     if (cube.empty()) return -1;
     for (std::size_t row = 0; row < recipes.size(); ++row) {
         const auto& recipe = recipes[row];
-        if (!recipe.enabled || recipe.ladder || (!expansion && recipe.version >= 100) || recipe.min_diff > difficulty) continue;
-        if ((recipe.cls >= 0 && recipe.cls != cls) || recipe.numinputs != int(cube.size()) || (recipe.op >= 1 && recipe.op <= 14)) continue;
+        // d2d's games are single player or a TCP/IP host: a ladder row is open.
+        if (!cube_row_open(recipe, difficulty, expansion, cls, int(cube.size()), true) || (recipe.op >= 1 && recipe.op <= 14)) continue;
         if (auto found = cube_match(tables, recipe, cube, difficulty, expansion)) { match = *found; return int(row); }
     }
     return -1;
@@ -268,19 +276,18 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
             if ((output.flags & kRegular) && source) { quality = source->quality; named = (source->quality == 5 ? source->set_id : source->unique_id) + 1; }
             unit = Rng{ game_seed.next() };
             own = Rng{ game_seed.next() };
-            // The creation args (0x565fee..0x5660c0): the forced rows, sock
-            // without a count 0x10 else 8, eth 4 else 2; FUN_00557450's
-            // type flags on the quality.
+            // The creation record's flags (FUN_00565ab0, 0x565fee..0x5660c0): `sock` without a count
+            // sockets for sure, else no drop sockets; `eth` always ethereal, else never.
+            const int record_flags = ((output.flags & kSock) && !output.qty ? kSockets : kNoSockets) | ((output.flags & kEthereal) ? kForceEthereal : kNoEthereal);
+            // FUN_00557450 rolls the quality first: a classic item's roll draws even when it's asked.
+            const int rolled = quality && expansion ? 0 : stand_quality(tables, code, level, own, !expansion);
+            quality = quality ? made_quality(tables, code, quality) : rolled;
+            // The forced rows (args +0x68 / +0x74): the output's pre= / suf=.
             ForcedAffixes forced;
             for (std::size_t k = 0; k < 3; ++k) {
                 if (k < output.prefixes.size()) forced.prefixes[k] = output.prefixes[k];
                 if (k < output.suffixes.size()) forced.suffixes[k] = output.suffixes[k];
             }
-            const int record_flags = ((output.flags & kSock) && !output.qty ? kForceSockets : kNoSockets)
-                                     | ((output.flags & kEthereal) ? kForceEthereal : kNoEthereal);
-            // FUN_00557450 rolls the quality first: a classic item's roll draws even when it's asked.
-            const int rolled = quality && expansion ? 0 : stand_quality(tables, code, level, own, !expansion);
-            quality = quality ? made_quality(tables, code, quality) : rolled;
             auto item = generate_item(tables, code, level, quality, own, &unit, found_uniques, false, difficulty, 0, !expansion, record_flags, &forced);
             if (named && quality == 7) item.unique_id = named - 1;
             if (named && quality == 5) item.set_id = named - 1;
@@ -300,13 +307,7 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
         // A copied input (useitem, mod: FUN_0055a2a0, a save and reload): a
         // fresh item unit, its unit and own seeds off the game seed
         // (FUN_00555230), each socketed item's too; the load restarts the
-        // unit seed from the fingerprint (FUN_00650e40 on unit+0x20). With
-        // mod the new base's stats are set (FUN_00557ab0 without the quality
-        // step) off that stream: a stack's quantity, then armor durability
-        // (max the base's, current dur/2 + rand(dur/2), at most 255) and
-        // defence (minac + rand(maxac - minac + 1)), a weapon's durability.
-        // The ethereal flag stays; its x1.5 defence and halved durability
-        // were written at creation only, so they're gone.
+        // unit seed from the fingerprint (FUN_00650e40 on unit+0x20).
         if (source && (output.kind == kUseItem || (output.flags & kMod))) {
             for (std::size_t copies = 0; copies <= source->socketed_items.size(); ++copies) {
                 game_seed.next();
@@ -314,17 +315,30 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
                 if (copies == 0) own = fresh_own;
             }
             unit = Rng{ item.uid };
+            item.ethereal_mods = 0;   // the reload makes its stats anew: the input's x1.5s go
+            // With mod the new base's stats are set (FUN_00557ab0 without
+            // the quality step) off that stream: a stack's quantity, then
+            // armor durability (max the base's, current dur/2 + rand(dur/2),
+            // at most 255) and defence (minac + rand(maxac - minac + 1)), a
+            // weapon's durability. The ethereal flag stays; its x1.5 defence
+            // and halved durability were written at creation only, so
+            // they're gone.
             if (output.flags & kMod) {
                 const auto new_base = tables.item_base.find(item.code);
                 const auto* new_info = info_of(tables, item);
                 if (new_base != tables.item_base.end() && new_info) {
-                    const auto& nb = new_base->second;
+                    const auto& tier_base = new_base->second;
                     auto durability = [&] {
-                        item.durability = std::min(unit(nb.durability >> 1) + (nb.durability >> 1), 255);
-                        item.max_durability = std::min(nb.durability, 255);
+                        item.durability = std::min(unit(tier_base.durability >> 1) + (tier_base.durability >> 1), 255);
+                        item.max_durability = std::min(tier_base.durability, 255);
                     };
-                    if (new_info->kind == 1) { durability(); item.defense = nb.minac + unit(nb.maxac - nb.minac + 1); }
-                    else if (new_info->kind == 2) { if (nb.stackable) item.quantity = std::max(nb.min_stack + unit(nb.max_stack - nb.min_stack), 1); durability(); }
+                    if (new_info->kind == 1) {
+                        durability();
+                        item.defense = tier_base.minac + unit(tier_base.maxac - tier_base.minac + 1);
+                    } else if (new_info->kind == 2) {
+                        if (tier_base.stackable) item.quantity = std::max(tier_base.min_stack + unit(tier_base.max_stack - tier_base.min_stack), 1);
+                        durability();
+                    }
                 }
             }
         }
@@ -337,8 +351,7 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
         // sockets, ac% lifts an armor's defence). A chance 1..99 draws
         // rand(100) on the unit seed (FUN_00565ab0 0x566204: unit+0x20 /
         // +0x24), taken when the roll <= it; values draw on the own seed
-        // (FUN_0065e9e0 -> FUN_00627d90). A new item's streams carry on from
-        // its making, a copy's as above.
+        // (FUN_0065e9e0 -> FUN_00627d90).
         const auto base = tables.item_base.find(item.code);
         const auto* info = info_of(tables, item);
         const auto type_found = info ? tables.types.find(info->type) : tables.types.end();
@@ -346,12 +359,13 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
                               type_found != tables.types.end() && type_found->second.throwable, false };
         for (const auto& [mod, chance] : output.mods) {
             if (mod.code.empty()) continue;
-            if (chance > 0 && chance < 100 && unit(100) > chance) continue;
+            if (chance > 0 && chance < 100 && int(unit(100)) > chance) continue;
             apply_mod(tables, mod, item.props, own, target.base ? &target : nullptr);
             // FUN_00660240 then runs FUN_0065e4d0 on an ethereal item: its
-            // x1.5 again, per mod (a weapon's base damage, not kept here;
-            // else the defence). V read, and run in the emulator (drops.py cube).
-            if (item.ethereal && !(info && info->kind == 2)) item.defense = item.defense * 3 / 2;
+            // x1.5 again, per mod: an armor's on its defence, a weapon's (ItemTypes
+            // 0x2d) on its base damage, which d2d makes as it's read (weapon_base_damage).
+            if (item.ethereal && info && info->kind == 2) ++item.ethereal_mods;
+            else if (item.ethereal) item.defense = item.defense * 3 / 2;
         }
         const bool stackable = base != tables.item_base.end() && base->second.stackable;
         if (output.flags & kRepair) {
@@ -367,10 +381,6 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
             if (item.quality >= 5 && item.quality <= 8 && sockets > 1) sockets = 1;
             if (sockets > 0) { item.socketed = true; item.sockets = sockets; }
         }
-        // The unit seed goes on in play from where the transmute left it (item_seed).
-        item.seed_low = unit.low;
-        item.seed_high = unit.high;
-        item.seed_kept = true;
         out.items.push_back(std::move(item));
         out.seeds.push_back({ own.low, unit.low });
         out.made = true;
@@ -378,47 +388,4 @@ CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMat
     return out;
 }
 
-// The dry transmute (cube.hpp, CubeDry).
-bool cube_output_fixed(const CubeOutput& output) {
-    return output.kind == cube_out::kCode && output.flags == 0 && output.mods.empty() && output.prefixes.empty() && output.suffixes.empty()
-           && output.named == 0 && (output.quality == 0 || output.quality == 2);
 }
-// The fingerprint (uid) and the seeds are the making's own draws, not the outcome: not compared.
-bool cube_same_item(const d2d::d2s::Item& a, const d2d::d2s::Item& b) {
-    const auto props = [](const d2d::d2s::Item& item) {
-        std::vector<std::array<int, 3>> out;
-        for (const auto& prop : item.props) out.push_back({ prop.stat, prop.param, prop.value });
-        return out;
-    };
-    return a.code == b.code && a.quality == b.quality && a.ilvl == b.ilvl && a.identified == b.identified && a.ethereal == b.ethereal
-           && a.socketed == b.socketed && a.sockets == b.sockets && a.defense == b.defense && a.durability == b.durability
-           && a.max_durability == b.max_durability && a.quantity == b.quantity && a.prefix == b.prefix && a.suffix == b.suffix && a.rare1 == b.rare1
-           && a.rare2 == b.rare2 && a.affixes == b.affixes && a.set_id == b.set_id && a.unique_id == b.unique_id && a.class_affix == b.class_affix
-           && a.picture == b.picture && a.qsub == b.qsub && props(a) == props(b) && a.socketed_items.size() == b.socketed_items.size();
-}
-CubeDry cube_dry(const Tables& tables, const std::vector<CubeRecipe>& recipes, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
-                 int difficulty, bool expansion, int cls) {
-    CubeDry dry;
-    CubeMatch match;
-    dry.row = cube_recipe(tables, recipes, cube, difficulty, expansion, cls, match);
-    if (dry.row < 0) return dry;
-    for (int index = 0; index < int(cube.size()); ++index) dry.consumed.push_back(index);
-    const auto& recipe = recipes[std::size_t(dry.row)];
-    if (const int kind = recipe.outputs[0].kind; kind >= cube_out::kCowPortal && kind <= cube_out::kFinale) { dry.portal = true; return dry; }
-    bool fixed = true;
-    for (const auto& output : recipe.outputs)
-        if (output.kind != 0 && !cube_output_fixed(output)) fixed = false;
-    if (!fixed) return dry;
-    Rng first{ 0x2545F491u }, second{ 0x9E3779B9u };
-    auto made = cube_make(tables, recipe, match, cube, clvl, expansion, difficulty, first, nullptr);
-    const auto again = cube_make(tables, recipe, match, cube, clvl, expansion, difficulty, second, nullptr);
-    if (!made.made || made.items.size() != again.items.size()) return dry;
-    for (std::size_t index = 0; index < made.items.size(); ++index)
-        if (!cube_same_item(made.items[index], again.items[index])) return dry;
-    dry.deterministic = true;
-    dry.items = std::move(made.items);
-    return dry;
-}
-
-
-}  // namespace d2d::rules

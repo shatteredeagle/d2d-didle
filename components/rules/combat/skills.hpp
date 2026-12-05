@@ -285,6 +285,8 @@ struct Skill {
     std::array<std::string, 2> etype_a, etype_b;
     std::string monanim;                   // +0x11: a monster's mode for it (FUN_00647110; xx: SQ)
     std::string clt_missile;                // +0xe8: the missile made on the client's action frame
+    std::array<std::string, 3> clt_missile_abc;   // cltmissilea..c (+0xea / +0xec / +0xee): a client func's rows (Hurricane's debris)
+    std::array<Calc, 3> clt_calc;                 // cltcalc1..3 (+0x114 / +0x118 / +0x11c)
     int aitype = 0, aibonus = 0;           // +0x230 / +0x232: how the Shadows' AIs score it (pet-ai.md)
     int attack_rank = 0;                   // attackrank (+0x18e): Diablo's target score weighs it (FUN_005e8530)
     bool progressive = false;              // flags +4 bit 2: a charge-up
@@ -349,6 +351,7 @@ struct Skill {
     Calc dmg_sym;                          // DmgSymPerCalc
     std::array<int, 5> passive_stat{ -1, -1, -1, -1, -1 };   // +0x98
     std::array<Calc, 5> passive_calc;      // +0xa4
+    std::string passive_state;             // +0x94: passivestate (States.txt name; empty = none, skipped by FUN_00646d60)
     std::string passive_itype;             // +0x96: the stats' layer, the weapon type they need ("" any)
     std::array<Calc, 6> aura_calc;         // aurastatcalc1..6
     std::array<int, 6> aurastat{ -1, -1, -1, -1, -1, -1 };   // aurastat1..6 (ItemStatCost ids)
@@ -490,6 +493,26 @@ MissileDamage row_damage(int etype, int emin, int emax, const std::array<int, 5>
 MissileDamage missile_damage(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
 // Attack rating bonus %: ToHitCalc, else ToHit + LevToHit x (lvl - 1).
 int skill_tohit(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl, int depth = 0);
+// The calc (0-based) a knockback's chance reads at its target, for Psychic
+// Hammer and Dragon Talon's last kick: calc4 a player or a hireling, calc3
+// a MonStats boss, calc2 a champion or a plain unique (monster data +0x16 &
+// 8), else calc1 (Talon: none, 100). Asked at the skill's level.
+int knockback_calc(bool player_or_hireling, bool boss, bool champion_or_unique);
+// A knockback at `chance` %: rand(100) on the caster's seed below it; no draw at 0 or less.
+bool knockback_roll(int chance, Rng& seed);
+// A pet when its owner is moved (a warp, a portal, a waypoint), by its
+// PetType row: `warp` comes along; `range` stays on the owner's level
+// within 40 subtiles (squared subtile distance at most 0x640); any other goes.
+enum class PetMove : std::uint8_t { follow, stay, drop };
+PetMove relocated_pet(bool warp, bool range, bool same_level, std::int64_t distance_squared);
+// The pets a cap cuts (FUN_00575850 for each capped type): `types` the
+// pets' PetTypes in list order (oldest first), `caps` each capped type's
+// cap. The indices that go, ascending: a type's oldest past its cap.
+std::vector<std::size_t> pets_over_caps(std::span<const std::string_view> types, std::span<const std::pair<std::string_view, int>> caps);
+// An enemy aura's element for one pulse, in 256ths: min + rand(max - min)
+// on the aura's owner's seed (no draw when max <= min). Every unit the
+// pulse strikes takes this one roll.
+int aura_element_roll(int elo, int ehi, Rng& seed);
 // The attackrate (stat 68) a skill's server start puts on its user until the next mode change: Dragon
 // Tail's Param4 (-40), the Bash family's calc3 (empty in the shipped rows); 0 for any other start.
 int start_attack_rate(const SkillTables& skill_tables, const Skill& skill, const CalcEnv& env, int lvl);
@@ -639,9 +662,11 @@ int calc_operand(const SkillTables& skill_tables, const Skill& skill, const Calc
 // changes (FUN_00646f20 walks every skill that has a passivestate).
 struct PassiveStat { int stat = -1, value = 0; std::string itype; };
 
-// Every skill with passive stats the player has a level in (env.level > 0) but a summoner, its stats up to the
-// first empty passivestat.
-std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env);
+// Every skill with a passivestate (+0x94) the player has a level in (env.level > 0) whose
+// aurastate (+0x80) is not currently active on the unit (FUN_00646d60 0x646d9c..0x646e19),
+// its stats up to the first empty passivestat.
+std::vector<PassiveStat> passive_stats(const SkillTables& skill_tables, const CalcEnv& env,
+                                       const std::function<bool(std::string_view)>& has_state = {});
 
 // ---- a summon's stats (FUN_005c4470: every summoning skill runs it on its pet)
 

@@ -245,8 +245,14 @@ path test (`rules::path_found`) as the merc does.
   in `pet_think_turn`; `tests/game/test_blade_sentinel.cpp` runs the cast in a game,
   `tests/test_blade_sentinel_init.cpp` holds the three values.
 - **Raven** (`0x5ecc10`, init `0x5ecb70`: +0x14 -1, +0x18 aip3 + 1, +0x1c
-  a seed step's low bit): +0x14 its hits (-1 at first: Skill1's
-  `FUN_004efcb0`, else 3); 0 and it dies (`FUN_0057ccb0`). Over 50 from the
+  a seed step's low bit): +0x14 its hits (-1 at first: owner's current Skill1
+  level through `FUN_004efcb0`, `Param5 + (lvl - 1) * Param6` or 0 at
+  `lvl <= 0`, else 3 without Skill1); 0 on a later think and it dies
+  (`FUN_0057ccb0`). Its summon do (`FUN_005c6910`, srvdofunc 114) clears
+  unit `+0xc4` bit 2 (`0x5c6a06`, untargetable) and zeroes stat `0x4a`
+  hpregen (`0x5c6a0d..0x5c6a14`) before forcing `max(calc2, 1)` (`0x5c6a29`);
+  `tools/emu/raven_summon.py` traces `FUN_005c6910`, `FUN_005ecb70`,
+  `FUN_005ecc10` and `FUN_004efcb0` natively. Over 50 from the
   owner mode 3, over 28 mode 0. The driver's target past the +0x18 frame,
   rand(100) under aip4 and under aip5 off: in melee a swing (a hit spent,
   +0x18 = frame + aip3 × 10), else a walk at it. Between aip2 and aip1 off
@@ -309,6 +315,17 @@ seed). Its `--dump` writes `tests/pet_ais_cases.inc`, which
 `tests/monsters/test_monster_ai.cpp` replays through the C++ (up to 16 an AI: the
 literal stays under 64 KB). d2d runs
 them in `Fight::pet_think_turn` / `pet_cast`.
+
+### What a pet's think makes in a town
+
+A revived monster runs its own MonStats think (`FUN_005c55c0` swaps no AI).
+What that think makes goes through `FUN_005b2a00`, which has no town test, so
+it is made in a town as anywhere. In a town no unit is an enemy (`FUN_005dc970`:
+alive and out of town), so a think that wants a foe makes nothing there; one
+that makes without one does. d2d keeps a monster list for a town as for any
+level (`Fight::enter`, from the game's start in the camp: `World::new_game`):
+the young go into it, think there (`World::tick_level`'s `monsters_about`),
+and are there again after leaving and coming back (`test_pet_young_town`).
 
 ## The Shadows
 
@@ -490,7 +507,7 @@ after the pets' turn (`Fight::pet_summons`).
 `FUN_0063a2b0` (`charged`) is "in a state of the data +0xdc mask": States
 pgsv, the six progressive_* states, so the Shadow holds charges. A
 monster's states for the AIs are its curse / cry (their auratargetstate).
-Blade Shield strikes as skills.md do 54 says, from the Shadow.
+Blade Shield strikes via `FUN_005d7e10` (skips `FUN_005d7ce0` in town without rolling `caster->seed`), `FUN_005d7ce0` (`FUN_005d3da0` `prgcalc1` else `aurarangecalc`, one `FUN_0056e170` physical roll on `caster->seed`, `HitClass` `+0x134`, `ResultFlags` `+0x12e`, `SrcDam` `+0x1a5`, `FUN_0056b7e0` with `aurafilter` defaulting `0` to `0x583` — Blade Shield's `33667 = 0x8383` enforces `kEnemies`, `kClearLine` LOS mask 4, `kNotInTown`, `kUnitFlag4` — and integer-subtile squared distance, returning immediately on `radius <= 0`), and `FUN_005d7c40` (copies that pre-rolled record per target, `FUN_0056e6f0` to-hit skipping `FUN_0057ec10` when `ResultFlags & 1`, `FUN_0057b7d0` weapon `SrcDam`). Oracle: `tools/emu/blade_shield.py` (`tests/blade_shield_cases.inc`); d2d: `Fight::blade_shield` (`components/game/fight/pets.cpp`, `test_blade_shield`).
 
 ### A pet's physical roll
 
@@ -689,16 +706,21 @@ array of one 0xc-byte slot per PetType.txt row (the row count is
   stack): the pets of the other rows that share this row's group word go
   before a pet of this row arrives. Guards: owner is a player (`*unit ==
   0`), row in `0..count`, the row (`[0x744304]+0xbe8`, 0xe0 bytes each)
-  has a short at `+8` above 0. For every other row whose short at `+8` is
-  equal, it takes that row's first live pet (`FUN_00574ec0(row, 1)`, the
-  unit found by id with `FUN_00552f60`) and removes it with
-  `FUN_005750e0(pet id, 1)`, going on while that row's slot still has a
-  head node. So summoning into a row empties the other rows that carry the
-  same group value. The short's column name is not in the repo (the PetType.txt
-  header was not read; no MPQ here), and which rows share a value is
-  data. d2d: **not ported**: `Fight::summon_one` trims only the cast
-  skill's own `pettype` (summons.cpp:154), and `GameData::PetType` has no
-  group (gamedata_load.cpp:847).
+  has a signed 16-bit `group` at `+8` above 0 (`FUN_00618d90` loads
+  `PetType.txt`'s `group` column at `+8`; in stock 1.14d, rows 11
+  `spiritwolf`, 12 `fenris` and 15 `grizzly` share `group = 1` and every
+  other row is 0). For every other row whose short at `+8` is equal, it
+  takes that row's first live pet (`FUN_00574ec0(row, 1)`, the unit found
+  by id with `FUN_00552f60`) and removes it with `FUN_005750e0(pet id, 1)`,
+  going on while that row's slot still has a head node. So summoning into
+  a row empties the other rows that carry the same positive group value,
+  leaving its own row for the cap step and ignoring rows with `group <= 0`.
+  Oracle: `tools/emu/pet_group_release.py` (135 cases across all 11 native
+  `PlayerPets` helpers, `MUTATION PASS 6/6`; 12 cases frozen in
+  `tests/pet_group_release_cases.inc`). d2d: `GameData::PetType::group`
+  (`gamedata_load.cpp`), `Fight::summon_one` (`summons.cpp`),
+  `tests/game/test_pet_group_release.cpp` (zero-MPQ differential against
+  the frozen oracle cases).
 - **`FUN_00575850`** (`pet_set_max`, owner in EDX, then row and max on the
   stack): sets a row's limit. The player data is fetched with
   `FUN_006221a0` (a 0 result would assert, line 0x200: dead). It acts
@@ -710,12 +732,15 @@ array of one 0xc-byte slot per PetType.txt row (the row count is
   `FUN_005750e0(id, 1)` drops it). So a lowered limit sheds the oldest
   pets at once, except the merc. Callers: `FUN_00575d90` (the cast skill's
   petmax), `FUN_00575900` (rebuild from the skills, below), `FUN_00575a80`,
-  `FUN_0056bd90`. d2d: **not ported**: it has no per-row limit; the
-  `Fight::summon_one` loop (summons.cpp:154) trims at the cast, to the
-  cast skill's petmax, which reads the same as the value game.exe stores at
-  a cast (cited from the decompile, no oracle run).
-  What d2d lacks is the trim when a skill point is removed or a limit
-  drops outside a cast (`// ponytail:` candidate).
+  `FUN_0056bd90`. d2d: `Fight::summon_one` (`summons.cpp`) trims at the
+  cast to the cast skill's petmax (verified natively by
+  `tools/emu/pet_group_release.py` and `tests/game/test_pet_group_release.cpp`);
+  outside a cast `Fight::pets_recap` (strike.cpp) runs
+  `FUN_00575900`'s rebuild once a frame: each type's highest petmax over
+  the skill list's nodes (the skills, and each active item's charged entry
+  with charges left: the stat hook at 0x55b800 drops it at 0 or with the
+  item), else the type's PetType basemax (0 for the summons), the oldest
+  cut first (`test_pet_caps`).
 - **`FUN_00575c70`** (`pet_list_add`, slot in ESI, then the pet unit and a
   pointer to three words on the stack, `PlayerPets.cpp`): appends a pet to
   a slot. A slot's fields: `+0` head node, `+4` count, `+8` max.
@@ -724,9 +749,9 @@ array of one 0xc-byte slot per PetType.txt row (the row count is
      (flags it `+0xc4 |= 0x4000000` and releases it; not traced here) and
      return 0. The two branches (pet null or not) are the same call.
   2. Count equals max: an empty list asserts (line 0x312); else
-     `FUN_00574850(slot, 1)` removes one node (its ECX, hidden, is the
-     node's pet id: the head's, read from the callers, not the asm), then
-     count still equal to max asserts (line 0x316).
+     `FUN_00574850(slot, 1)` removes the head node (`0x575cdd`: `mov ecx,
+     [eax+4]` passes the head node's pet id in ECX), then count still
+     equal to max asserts (line 0x316).
   3. A node of six words (0x18 bytes, line 0x322) is zeroed: `+4` = the
      pet's id (`unit +0xc`; -1 for no unit), `+8 / +0xc / +0x10` = the
      three words given (all zero from `FUN_00575d90`), `+0x14` next. It is
@@ -734,8 +759,8 @@ array of one 0xc-byte slot per PetType.txt row (the row count is
      Count + 1; above max asserts (line 0x330). Returns 1.
   So the list is oldest first and a full list loses its head: d2d's
   `std::ranges::find_if` + `erase` of the first same-pettype pet in
-  `Fight::summon_one` (summons.cpp:155) reads the same, cited from the
-  decompile, no oracle run (and ECX = the head's id is a reading). Caller `FUN_00575d90`
+  `Fight::summon_one` (`summons.cpp`) matches (verified natively by
+  `tools/emu/pet_group_release.py` and `tests/game/test_pet_group_release.cpp`). Caller `FUN_00575d90`
   and `FUN_00575e90`.
 - **`FUN_00575d90`** (`pet_add`, owner in EDX; stack: the pet unit, the
   PetType row, the limit): the entry that records a new pet. The reading
@@ -757,10 +782,13 @@ array of one 0xc-byte slot per PetType.txt row (the row count is
      (the callback is `FUN_00574930`; it skips a client for which
      `FUN_00639df0(client, 7)` is not 0), so those clients' pet lists get
      a 0x7a entry. A refusal sends nothing.
-  d2d: **partly ported**. `Fight::summon_one` (summons.cpp:154) keeps the
-  pets of the cast skill's pettype within petmax, dropping the oldest
-  (reads the same, cited from the decompile, no oracle run); the group release (`FUN_00575720`) is **not ported**, nor are
-  the broadcast and the limit shed outside a cast. One possible
+  d2d: **partly ported**. `Fight::summon_one` (`summons.cpp`) runs the
+  group release (`FUN_00575720` via `GameData::PetType::group`) and keeps
+  the pets of the cast skill's pettype within petmax, dropping the oldest
+  (verified against `FUN_00575d90`..`FUN_00575c70` by
+  `tools/emu/pet_group_release.py` and `tests/game/test_pet_group_release.cpp`);
+  the 0x7a client broadcast is not ported, and outside a cast
+  `Fight::pets_recap` handles the `FUN_00575900` limit rebuild. One possible
   difference: d2d clamps petmax to at least 1 in `summon_one`, Revive
   included, while game.exe clamps it only on `FUN_0056d8d0`'s path. A
   Revive petmax calc of 0 would store limit 0 only for a row other than
@@ -833,3 +861,24 @@ FUN_00555230's type-1 case): velocitypercent starts at 75 (FUN_00573cb0,
 it, and it walks at MonStats Velocity x that % (at least 25, FUN_00623f50).
 d2d: `Fight::pet_walking`'s sum and the revived monster's walk back to its owner
 from `kMonsterVelocityPct`; V: `tools/emu/walk_velocity.py` (pet cases).
+
+## PetType lookup and client RosterPets helpers
+
+Verified natively in `tools/emu/roster_pet_helpers.py` (`cd tools/emu && uv run
+python roster_pet_helpers.py --exe <game.exe> [--mutation-check]`: 30 cases,
+16 target mutations caught; `FUN_0040b3c0` hooked for the two freeing helpers,
+`d2d` not compared). Rows are in address order.
+
+| Address | Name | Calling convention | Reading |
+|---|---|---|---|
+| `FUN_00478a20` | `pettype_row` | `ECX` = row index (`ret 0`) | Signed bounds check `0 <= index < [tables+0xbf0]` (`tables = [0x744304]`); returns `[tables+0xbe8] + index * 0xe0`, else `0` (negative indices return `0` without reading `[0x744304]`). Callers: `FUN_0056bd90`, `FUN_00575900`, `0x56cbdf`. |
+| `FUN_00478a50` | `roster_pets_free_all` | `void` (`ret 0`) | `GAME/RosterPets.cpp`. Walks the client roster-pet list `DAT_007bb5bc` (next `+0x30`), freeing each node via `FUN_0040b3c0(ECX=node, EDX=0x6d7250, 0x2f, 0)` (`.\GAME\RosterPets.cpp`, line `0x2f`), then clears `DAT_007bb5bc = 0`. |
+| `FUN_00478ab0` | `roster_pets_remove_merc` | `EDX` = pet id (`ret 0`) | `GAME/RosterPets.cpp`. Walks `DAT_007bb5bc` for the first node with PetType `+4 == 7` (merc) and pet id `+8 == EDX`, unlinks it from head or middle, and frees it via `FUN_0040b3c0(ECX=node, EDX=0x6d7250, 0x59, 0)` (line `0x59`). |
+| `FUN_00478e40` | `roster_pet_data_by_id` | `ECX` = pet id (`ret 0`) | Walks `DAT_007bb5bc` and returns `node + 0x24` for the first node with `+8 == ECX`, else `0`. |
+| `FUN_00478f70` | `owner_has_pet` | `ECX` = owner unit (`ret 0`) | Takes `owner_id = -1` when `ECX == 0`, else `[ECX+0xc]`; walks `DAT_007bb5bc` and returns `1` if any node has `+0xc == owner_id`, else `0`. |
+
+## Pet enemy-aura & Holy Freeze pulses — FUN_005cf3a0 / FUN_005d0920
+
+- A summon running an enemy aura (Fire Golem's Holy Fire `do 66`, or Holy Freeze `do 81`) runs `FUN_005cf3a0` / `FUN_005d0920` with the pet monster unit (`type == 1`) as caster: skips in town (`0x5cf4fa`, `0x5d0a80`) before rolling `pet->seed`; passes the pet itself (no owner synergies) to `FUN_00646ca0` and `FUN_0056e0c0` (`FUN_00644d50` / `FUN_00644e40` / `FUN_00644f20`); rolls elemental damage once before walking (even when `radius <= 0`); walks via `FUN_0056b7e0(check_no_aura=0)` (`0x5cf638`, `0x5d0bbe`) enforcing `radius > 0`, integer-subtile `area_reach`, `aurafilter` (`0xa783` LOS/enemies/town, `0x4a283` + `kNoPrimeEvils`, `0 -> 0x583`), `MonStats.coldeffect[difficulty] < 0` + shatter roll on Holy Freeze (`FUN_005d07c0`), and `FUN_0057c6c0`'s hostility gate (`align != 2`).
+- Oracle: `tools/emu/pet_aura_pulse.py` (`PASS 12/12`, `MUTATION PASS 8/8`, frozen into `tests/pet_aura_pulse_cases.inc`).
+- d2d: `Fight::pet_aura` (`components/game/fight/pets.cpp`), verified by `tests/game/test_pet_aura_pulse.cpp`.

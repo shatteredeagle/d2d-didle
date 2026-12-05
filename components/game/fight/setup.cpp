@@ -70,7 +70,7 @@ auto Fight::monster_index(int id) const -> int {
 auto Fight::add_monster(Monster monster) -> int { return add_monster(std::move(monster), mon_level); }
 
 auto Fight::add_monster(Monster monster, const Level* where) -> int {
-        monster.id = next_id++;
+        monster.id = spawning.next_monster_id++;
         monster.classic = !game_expansion;
         const auto* made_level = where ? where : mon_level ? mon_level : level;
         if (made_level && (monster.boss == d2d::rules::Boss::unique || monster.boss == d2d::rules::Boss::superunique))
@@ -93,15 +93,21 @@ auto Fight::add_monster(Monster monster, const Level* where) -> int {
 // target (skill_unit) are remapped, -1 if left behind (a living bound pair
 // crosses together). Its spawn area goes, as FUN_00554670 clears monster
 // data +0x50 on a room change. Only from the level the player walks out
-// of: after a town portal `monsters` is still the wild level left (enter).
-// ponytail: only the walk over an edge with one screen (World::cross_level):
-// stage 9's split levels keep each level's own monsters.
-auto Fight::monsters_cross(const Level* destination, float dx, float dy) -> void {
+// of, out of a town or into one: neither comes along.
+// Stage 9's split levels (World::cross_level, `movers`): a player crossing
+// alone takes the monsters near them that no player staying is near; those
+// go to the next level's list, run on its own turn (take_turn).
+auto Fight::monsters_cross(const Level* destination, float dx, float dy, std::span<const UnitState* const> movers) -> void {
         if (remote_monsters || !mon_level || mon_level != level || destination == mon_level || in_town(mon_level) || in_town(destination)) return;
         std::vector<bool> carried(monsters.size(), false);
         for (std::size_t index = 0; index < monsters.size(); ++index) {
             const auto& monster = monsters[index];
-            if (!monster.alive() || !near_players(float(monster.unit.x) - dx, float(monster.unit.y) - dy)) continue;
+            const float at_x = float(monster.unit.x), at_y = float(monster.unit.y);
+            const auto close_to = [](const UnitState& unit, float x, float y) { return std::abs(x - unit.x) < 30 && std::abs(y - unit.y) < 30; };
+            const bool comes = movers.empty() ? near_players(at_x - dx, at_y - dy)
+                : std::ranges::any_of(movers, [&](const UnitState* mover) { return close_to(*mover, at_x - dx, at_y - dy); })
+                    && std::ranges::none_of(heroes, [&](const Hero* hero) { return !std::ranges::contains(movers, &hero->player) && close_to(hero->player, at_x, at_y); });
+            if (!monster.alive() || !comes) continue;
             carried[index] = true;
             if (monster.bound >= 0 && std::size_t(monster.bound) < monsters.size() && monsters[std::size_t(monster.bound)].alive()) carried[std::size_t(monster.bound)] = true;
         }
@@ -154,9 +160,10 @@ auto Fight::new_game(int difficulty) -> void {
         actor->marks = {};
         actor->chilled = 0;
         actor->stunned = 0;
+        actor->slow_until = 0;
         kept.clear();
         kept_missiles.clear();
-        next_id = 1;
+        spawning.next_monster_id = 1;
         revived_ids.clear();                                   // the ids start over
         missiles.clear();
         actor->regen.clear();
@@ -168,7 +175,7 @@ auto Fight::new_game(int difficulty) -> void {
         actor->potion_states = {};
         actor->life_sent = {};                    // the join's update is forced (FUN_00539760)
         actor->pets.clear();
-        actor->attack_mon = -1;
+        actor->attack_mon = actor->attack_player = -1;
         actor->item_charge = actor->attack_charge = {};            // no cast from a charged entry carried in
         actor->pmode = -1;
         actor->struck_class = actor->shown_class = 0;   // a new game's unit: no hit class yet
@@ -253,7 +260,7 @@ auto Fight::revive(std::uint32_t now_ms) -> void {
         actor->self_states.clear();
         actor->curses[0] = {}; actor->marks[0] = {};
         actor->stunned = 0;
-        actor->pmode = -1; actor->player.mode_ms = now_ms; actor->attack_mon = -1;
+        actor->pmode = -1; actor->player.mode_ms = now_ms; actor->attack_mon = actor->attack_player = -1;
         if (actor->merc) { actor->merc->unit.x = actor->player.x + 1; actor->merc->unit.y = actor->player.y + 1; actor->merc->unit.path.clear(); actor->merc->mode = "NU"; actor->merc_target = -1; }
     }
 
@@ -643,12 +650,14 @@ auto Fight::action_at() const -> std::uint32_t {
 auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
         actor->pmode = mode;
         actor->seq = {};                                           // a new mode's frames: start_sequence's, or a cast sequence's below
-        if (mode != kModeSC && mode != kModeA1) actor->owed = {};   // a cast cut off before its action frame pays nothing
+        if (mode != kModeSC && mode != kModeA1 && mode != kModeSQ) actor->owed = {};   // a cast cut off before its action frame pays nothing
         actor->player.mode_ms = now_ms;
         actor->seq_since = now_ms;
         actor->player.walking = false;
         actor->player.path.clear();
-        const auto& anim = player_anim(mode);
+        // SQ (0x12): the swing's numbers below stay the A1 record's, as before the mode had its own number;
+        // the sequence's rows and rate are start_sequence's.
+        const auto& anim = player_anim(mode == kModeSQ ? kModeA1 : mode);
         std::uint32_t len = anim.length_ms();
         std::optional<std::uint32_t> strike;   // an attack's action tick in ms
         if (attack_mode(mode) && anim.frames) {
@@ -663,7 +672,7 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             // flags-4 list is not queued for sending). tools/emu/client_attackrate.py.
             const int start_rate = swing_row && actor->swing_skill != 0
                 ? d2d::rules::start_attack_rate(game_data->skills, *swing_row, calc_env(), skill_level ? skill_level(actor->swing_skill) : 1) : 0;
-            const int rate = int(anim.speed ? anim.speed : 256), sias = actor->player_combat.sias + chill_rate(now_ms) + start_rate;
+            const int rate = int(anim.speed ? anim.speed : 256), sias = actor->player_combat.sias + chill_rate(now_ms) + slow_rate(now_ms) + start_rate;
             const auto ticks = d2d::rules::attack_ticks(int(anim.frames), rate, actor->player_combat.ias, actor->player_combat.wsm, sias, start);
             len = std::uint32_t(ticks) * 40;
             if (anim.action >= 0) strike = std::uint32_t(d2d::rules::attack_action_tick(anim.action, rate, actor->player_combat.ias, actor->player_combat.wsm, sias, start)) * 40;
@@ -672,7 +681,7 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             const int cls = actor->character.character_class;
             if (skill_sequence().empty() && (mode == kModeA1 || mode == kModeA2 || (mode == kModeS3 && cls == d2d::d2s::kBarbarian) || (mode == kModeS4 && cls == d2d::d2s::kAssassin))) {
                 const auto swing = d2d::rules::sound_ids::kSwing[std::size_t(actor->player_combat.hit_class & 0xf)];
-                const int speed = d2d::rules::attack_speed(int(anim.speed ? anim.speed : 256), actor->player_combat.ias, actor->player_combat.wsm, actor->player_combat.sias + chill_rate(now_ms));
+                const int speed = d2d::rules::attack_speed(int(anim.speed ? anim.speed : 256), actor->player_combat.ias, actor->player_combat.wsm, actor->player_combat.sias + chill_rate(now_ms) + slow_rate(now_ms));
                 cues.cue_on(unit_key(kSoundOnPlayer, actor->id), swing.sound, now_ms + std::uint32_t((swing.frames * 256 + 128) / speed) * 40, actor->player.x, actor->player.y);
             }
         } else if (mode == kModeSC && anim.frames) {
@@ -727,7 +736,7 @@ auto Fight::set_pmode(int mode, std::uint32_t now_ms) -> void {
             static constexpr std::array<std::string_view, 7> kClassCode = { "ama", "sor", "nec", "pal", "bar", "dru", "ass" };
             const auto swing = d2d::rules::sound_ids::kSwing[std::size_t(actor->player_combat.hit_class & 0xf)];
             const int rate = int(anim.speed ? anim.speed : 256);
-            const int speed = attack_mode(mode) ? d2d::rules::attack_speed(rate, actor->player_combat.ias, actor->player_combat.wsm, actor->player_combat.sias + chill_rate(now_ms)) : rate;
+            const int speed = attack_mode(mode) ? d2d::rules::attack_speed(rate, actor->player_combat.ias, actor->player_combat.wsm, actor->player_combat.sias + chill_rate(now_ms) + slow_rate(now_ms)) : rate;
             const int swing_ticks = (swing.frames * 256 + 128) / speed;
             const std::uint32_t start_at = now_ms + (skill->st_sound_delay ? std::uint32_t(std::max(swing_ticks - 3, 0)) * 40 : 0);
             const bool item = from_charges(skill->id) && skill->item_cast_sound > 0;   // a charged entry (its owner's guid, FUN_004c6140)
@@ -791,8 +800,10 @@ auto Fight::die(std::uint32_t now_ms) -> void {
     actor->character.stats.values[d2d::d2s::kLife] = 0;
     actor->killer = std::exchange(actor->struck_by, {});
     set_pmode(kModeDT, now_ms);
-    actor->attack_mon = -1;
+    actor->attack_mon = actor->attack_player = -1;
     actor->smove = {};           // a Whirlwind / Charge / Leap cut short isn't resumed by the next attack mode
+    actor->charge_next_do = 0;   // nor a Charge's do
+    actor->seq_loop = false;
     actor->kicks_left = 0;
     // FUN_0057f330 -> FUN_00639fb0 (a player, boss 0): each covered state whose States.txt row does not mark
     // plrstaydeath leaves the player's bitmap. The merc is a separate, living unit and is not passed to this call.

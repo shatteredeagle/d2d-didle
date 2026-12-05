@@ -18,12 +18,60 @@ caller" rows were byte-scanned and are in [stubs.md](stubs.md).
 
 | Packet | Handler → body | What the body does |
 |---|---|---|
+| 0x16 (third word set) | `FUN_0054aad0` → `FUN_00548b00` case 4 → `FUN_0055cf50` | A ground item (mode 3) into the hand: nothing while the cursor holds an item (`FUN_0063c1e0`) or the player is busy (`FUN_00535060`); "may it be taken" (`FUN_0055cc90`) failing says message 0x13; gold (item type 4, `FUN_0062b400`) to the purse (`FUN_0055c850`); anything else off the ground to the cursor (`FUN_0063c180`; mode 4 by `FUN_00624690`; item data `+0x14` bit 0x40), with no stacking, tome, belt or auto-equip, and event 4 (`FUN_00543d80` at `0x55d0ad`, as the bags' pick-up raises it); then `FUN_00553380`. The client's ground → cursor (S→C 0x9c action 1, `FUN_004c2650`) plays no sound. d2d: `Loot::take_to_cursor` |
 | 0x19 | `FUN_0054acd0` → `FUN_00560420` | A stored item to the cursor: refused while the cursor holds one (unless the last argument); for a player, page ≠ 0 also needs `FUN_00535060`. Out of the grid (`FUN_0063ad90`, line 0x965), page 0xff, cursor (except a player's page 1), mode 4; with arg 5 = 1 flags 0x20 (arg 6), page 2 `FUN_00567400`, flag 4, onto the changed list |
 | 0x1f | `FUN_0054b0f0` → `FUN_00561b00` | Swaps the cursor item (mode 4) with a stored one: the cube can't go into page 3 (its class from `box `, cached at `0x88c6fc`), page 2 is refused; the stored item to the cursor (flag 0x40000, line 0xf15), the cursor item into the grid at x, y (`FUN_0063bcc0`, `FUN_0063b210`). The later `page == 2` branch (`FUN_00568770`) can't run after that refusal |
+| 0x21 | `FUN_0054b300` → `FUN_0055e7c0` | The cursor's stack onto one of the player's items (both ids pass `FUN_00549220`; the same id twice refused): not on page 2 (a trade), `FUN_0062c850` (the held item's base Stackable, `stacks_with`), then `FUN_0055e590` merges (`rules::stack_onto`); the target's item data `+0x14` gets 0x100 (`FUN_00628170`), then `FUN_0063cc70`, `FUN_00621000`. d2d: `cmd::Stack`, and `cmd::ToBody` onto a hand |
 | 0x22 | `FUN_0054b380` → `FUN_0055e9a0` | `FUN_0055e9a0` is `return 0` |
 | 0x24 | `FUN_0054b450` → `FUN_00562250` | A belt item (mode 2) to an empty cursor: flag 0x800, then the column above drops (`FUN_0055edc0`) |
 | 0x25 | `FUN_0054b4e0` → `FUN_0055eb30` | A beltable cursor item (mode 4) swapped with a belt item (mode 2, lines 0x1290..0x12d8) |
-| 0x2a | `FUN_0054b790` → `FUN_005628c0` | An item (mode 3 or 4) into a stored Horadric Cube (`box `): page 3 through `FUN_00560200`; while the cube is open (`FUN_005678a0(1)`) and not on page 0, `FUN_00553380` instead |
+| 0x2a | `FUN_0054b790` → `FUN_005628c0` | An item (mode 3 or 4) into a stored (mode 0) Horadric Cube (`FUN_00628590` is `box `): page 3 (`FUN_00628280`), then `FUN_00560200` with automatic coordinates (`FUN_0063b950`, a player's best fit; no room leaves it where it was). While the player is interacting with another player (`FUN_005678a0`, collision.md) and the cube isn't on page 0, `FUN_00553380` instead. Neither it nor the client's click (`0x4905a4`) asks whether the item is a cube itself. d2d: `cmd::ToCube`, `rules::put_in_cube` |
+
+## The client's grid click with an item held
+
+`FUN_0048ffe0` (a grid's left click; callers `FUN_004912a0`,
+`FUN_00491d20`), from `0x490358`. It counts the stored items the held
+item's footprint covers at the hover cell (`FUN_0063b9d0`; the cell in
+`DAT_00721e4c` / `DAT_00721e50`), then (each send also checks
+`FUN_004c2240` and `FUN_00486d10`; the senders are `FUN_004786a0` and
+`FUN_00478700`, opcode in CL).
+
+`FUN_0063b9d0` reads the footprint only from a cell not left of or above
+the grid, row by row: a cell past the right edge ends that row, one past
+the bottom ends the read (`0x63ba98`, `0x63bab6`). An item counts when it
+isn't the one counted last, and one that is ends that row's read
+(`0x63bad3`): an item two rows tall hides what lies right of it on its
+second row. It returns whether the footprint fits: in the grid, no item.
+`FUN_0063bb20` passes only a footprint wholly in the grid (its row and column
+sums against the grid), reads its cells row by row (with flag 1 the first
+`box ` ends the read), and refuses more than one item.
+
+| Covers | Test | Sends | Where |
+|---|---|---|---|
+| two or more | one is a cube: `FUN_0063bb20` with flag 1 stops at the first `box ` (0x20786f62), row by row | the cube's row below | `0x4903c2` |
+| one | `FUN_0062c850` (it stacks) | 0x21 {held, target} | `0x490439` |
+| one | `FUN_004843e0` (a free socket) | 0x28 | `0x4904a7` |
+| one | held type 0x16 and target type 0x12 (`FUN_00629bb0`), one book kind (`FUN_00627f80`); not the tome's room, so a full one is asked and the host refuses | 0x29 | `0x49054d` |
+| one | the target is a cube, and `FUN_0063b850` finds the held item room on page 3 | 0x2a {held, cube} | `0x4905f2` |
+| one | the target is a cube without room | nothing; `FUN_004cb9c0` with 0x13 (the class's "impossible") | `0x490608` |
+| one | anything else, `FUN_0063bb20` with flag 0 passing | 0x1f {held, target, x, y} | `0x490693` |
+| one | anything else, `FUN_0063bb20` refusing | nothing | `0x49064b` |
+| none (or two or more, no cube) | a cube held over the cube's grid (page 3) | nothing | `0x4906cb` |
+| none (or two or more, no cube) | `FUN_0063b9d0` again at the cell `FUN_00486bd0` gives: it fits | 0x18 | `0x49073e` |
+| none (or two or more, no cube) | it doesn't fit | nothing | `0x49071d` |
+
+After a send the client plays a dropsound through `FUN_004c1d60`, which
+reads the Items row's `+0x124` (a unique's UniqueItems `+0x84` or a set
+item's SetItems `+0x82` instead, when above 0) of the item in ECX: the held item's after 0x18, 0x1f and 0x21 (`0x490750`),
+the target's after 0x28, 0x29 and 0x2a (`0x4904b5`, `0x49055b`,
+`0x490600`; for 0x2a the cube's). d2d: `rules::held_on_grid` (the
+table, `FUN_0063b9d0` and `FUN_0063bb20` as above), `apps/d2d/items/cursor.cpp`
+(the commands), `tests/test_held_drop.cpp`. **Verified** against game.exe:
+`tools/emu/held_drop.py` runs `FUN_0048ffe0` with those two, the grid ids and
+the cube's room search for real (20000 cases, 0 differences, 2026-12-03;
+1000 frozen in `tests/held_drop_cases.inc`); its `cursor` mode shows
+`FUN_004c2650` (S->C 0x9c action 1) setting the cursor whether it held an
+item or not (`FUN_0063c180`, `0x4c26cc`).
 
 ## ItemMode.cpp
 
