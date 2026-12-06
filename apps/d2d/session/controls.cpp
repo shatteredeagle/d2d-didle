@@ -84,7 +84,7 @@ auto ClientSession::load_keys() -> void {
 auto ClientSession::save_keys(bool shared) const -> void {
         if (key_dir.empty()) return;
         const auto write = [](const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {   // didle: atomic (save_file.hpp)
-            if (const auto why = d2d::d2s::write_file_atomic(path, bytes); !why.empty())
+            if (const auto why = d2d::d2s::write_file_atomic(path, std::as_bytes(std::span(bytes))); !why.empty())
                 d2d::log::error("SAVE FAILED, kept the previous {}: {}", path.string(), why);
         };
         write(key_dir / (character.name + ".key"), keys::write_character(key_table));
