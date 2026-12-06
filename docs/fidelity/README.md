@@ -16,6 +16,8 @@ These pages compare the behaviour of monsters in the original Diablo II Lord of 
 
 Each act page has a state summary, a deviation table with one row per behaviour family and one column per layer (stats, think, wake, melee roll, cadence, missile flight, status effects, regeneration, velocity, special skills, uniques and champions), the ranked list of layers nobody has compared yet, and the work order that closes them. Where the original audit notes had a longer section, it is carried over after the table; references such as "section 9" point to the original notes, which are not published here.
 
+Agents picking up work from these pages: read [agent-brief.md](agent-brief.md) first (how to pull an item, claim it, and update the rows and charts so work isn't duplicated).
+
 ## How to read the tags
 
 Every claim carries one tag.
