@@ -128,4 +128,24 @@ struct CubeMade { std::vector<d2d::d2s::Item> items; std::vector<std::array<std:
 CubeMade cube_make(const Tables& tables, const CubeRecipe& recipe, const CubeMatch& match, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
                    bool expansion, int difficulty, Rng& game_seed, std::vector<bool>* found_uniques);
 
+// A dry transmute (devctl `cube make`, the vault's UI cube): the row the
+// items answer and what it makes, on copies and private seeds, so no game
+// state moves (no game seed, no found-uniques list, no item leaves).
+// `deterministic`: every output is a fixed code with no flags, mods, forced
+// affixes or named row, its quality none or normal, and two runs on
+// different seeds make equal items (a gem or rune upgrade). Anything else
+// is a random roll: the caller says so and gets no items (a rolled result
+// must be rolled once and kept, docs/research/re/cube.md "Dry run").
+struct CubeDry {
+    int row = -1;
+    bool deterministic = false, portal = false;
+    std::vector<d2d::d2s::Item> items;
+    std::vector<int> consumed;   // the inputs the transmute takes: every item in the Cube
+};
+bool cube_output_fixed(const CubeOutput& output);
+bool cube_same_item(const d2d::d2s::Item& a, const d2d::d2s::Item& b);
+CubeDry cube_dry(const Tables& tables, const std::vector<CubeRecipe>& recipes, const std::vector<const d2d::d2s::Item*>& cube, int clvl,
+                 int difficulty, bool expansion, int cls);
+
+
 }  // namespace d2d::rules
