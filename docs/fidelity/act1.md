@@ -4,7 +4,26 @@
 
 ## State
 
-Families audited: 23. Verdicts: DEVIATES 3, MATCH 15, UNTESTED 5. Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
+Families audited: 23. Verdicts: DEVIATES 2, MATCH 16, UNTESTED 5 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
+
+## Updates
+
+### 2026-12-06
+
+- **A1-F17 Arach: MATCH (V run).** 0 of 3,000 think cases differ (seed 20261204) after upstream PR #972, merged 2026-12-06.
+  - **The charge is a walk.** `FUN_005ded40` calls `FUN_005deb60` with mode 2 (WL) after path type 13 (`FUN_005a6260`), as `FUN_005dec80` does; only `FUN_005defb0` and `FUN_005ded20` pass 0xf (RN). The earlier "charge is a run" (D2) was the oracle's label: `mon_ais.py` hooked `FUN_005ded40` as `run`. The outside sources that said "walk with path type 13" were right. The same mislabel had five other thinks running where game.exe walks; #972 fixes those too (issue #969).
+  - **Spider Lay** is cast at no unit (`FUN_005dead0` unit 0, 0x5f46f8..0x5f4712).
+  - **The leftover 101** were the oracle's flags-0 back-off rule, which named only Terror and Vampire. d2d's "think aidel on" was right.
+- **D7 / item 4, L12 pack integration:**
+  - **Near lists: V run.** Equal on Act 1 levels 2..18, map seeds 1, 20261205 and 777: 0 differences in 2,681 room lines (`near_rooms.py` against `test_room_near --near`).
+  - **The Fallen's dying scan: fixed upstream (PR #978, issue #974).** It reads each near room's ring of its last four deaths (`FUN_005f02c0`, `FUN_0061afa0`, `FUN_005a6ff0`), not the whole pack. V read, with tests.
+  - **The shaman's corpse search and the rally:** go through `near_order` (V read).
+- **A1-F15 Skeleton Mage, A1-F18 Vampire, and Corrupt Archer, Bighead, Arach: think V run.** 0 of 15,000 cases differ (3,000 each, `mon_ais_act1.py` seed 20261205) against upstream main plus PR #972.
+- **A1-F21 The Countess:** her fire wall's point is taken as it fires: the target unit's spot then, else her path's point (`FUN_005c9ea0`). Fixed upstream in PR #978 (issue #975; V read, `test_firewall_point`).
+- **A1-F2 Fallen Shaman, D4:** the raise (`FUN_005cc960`) reads the same as d2d's Resurrect. V read; the line test with real collision was not run.
+- **D8 unique effects:** Lightning Enchanted's sparks (`FUN_005a29a0`) read the same in full: the 10-frame gate, level mlvl / 2, 8 lightunique N / E / S / W x 2. V read. Fire Enchanted's blast has an upstream oracle (`death_blast_thorns.py`).
+- **Item 2, L6 monster missile flight:** `missiles.py` with the Act 1 shooters' rows added (bighead, spike, cr_arrow, shafire, skmage, vampirefireball) gives 1 mismatch in 23,000 flights. The one case is unexplained (U): cr_arrow4 passes a size-3 foe beside the shooter in game.exe, but the copy hits it.
+- **D4 Andariel spray (SQ):** at rate 256 game.exe files the SQ end at +18 (V run, `FUN_005539b0` driven by an emulator script), the same as d2d. The "19 against 18" isn't the mode's length.
 
 ## Deviation table, one row per behaviour family
 
@@ -26,10 +45,10 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | A1-F12 | Bighead | MATCH | proven | M | M | M | M | U? | U? | M | M | M | M | U? |
 | A1-F13 | Goatman | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |
 | A1-F14 | Wraith | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
-| A1-F15 | Skeleton Mage | UNTESTED | UNPROVEN | M | U? | M | M | U? | U? | M | M | M | U? | U? |
+| A1-F15 | Skeleton Mage | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | A1-F16 | Fetish | DEVIATES | proven | M | D | M | M | U? | - | M | M | M | D | U? |
-| A1-F17 | Arach | DEVIATES | proven | M | D | M | M | U? | - | M | M | M | D | U? |
-| A1-F18 | Vampire | UNTESTED | UNPROVEN | M | U? | M | M | U? | U? | M | M | M | U? | U? |
+| A1-F17 | Arach | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
+| A1-F18 | Vampire | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | A1-F19 | Gargoyle Trap | MATCH | proven | M | M | M | - | U? | U? | M | M | - | - | U? |
 | A1-F20 | Act 1 uniques and champions | UNTESTED | UNPROVEN | M | - | M | M | U? | U? | M | M | M | U? | U? |
 | A1-F21 | The Countess | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |

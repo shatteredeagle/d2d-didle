@@ -232,7 +232,7 @@
     "fetishshaman3",
     "fetishshaman4"
    ],
-   "verdict": "DEVIATES",
+   "verdict": "UNTESTED",
    "unproven": false,
    "layers": {
     "stats": {
@@ -302,11 +302,11 @@
      "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
     },
     "special": {
-     "value": "DEVIATES",
+     "value": "MATCH",
      "tag": "V read",
      "count": null,
      "unproven": false,
-     "note": "FetishAura (do 111, FUN_005ce670): game.exe scans the units about it and puts state 25 `fetishaura` (stat attackrate) on valid monsters through FUN_0056ebe0; d2d has no do-function and its skill list says no think casts it (ai.cpp:809): the pack's attack-rate buff is missing (D1); Resurrect2 outcome U",
+     "note": "FetishAura (Skill2, do 111 FUN_005ce670) is never cast in 1.14d: FUN_005f9a80's only FUN_005dead0 call (0x5f9b3a) casts Skill1 (+0x170 / +0x180), and nothing else calls FUN_005ce670; d2d casting none matches",
      "partial": true
     },
     "uniques_champions": {
@@ -1075,7 +1075,7 @@
     "arach4",
     "arach5"
    ],
-   "verdict": "DEVIATES",
+   "verdict": "UNTESTED",
    "unproven": false,
    "layers": {
     "stats": {
@@ -1086,11 +1086,11 @@
      "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
     },
     "think": {
-     "value": "DEVIATES",
+     "value": "MATCH",
      "tag": "V run",
      "count": 3000,
      "unproven": false,
-     "note": "Arach 832 of 3000 differ against the compared d2d build (this run, seed 20261206); the charge is a run in game.exe and a walk in the head, Spider Lay casts at no unit (the Act 1 deviation, 923 of 3,000 there; branch a fork branch reaches 101 residual there)"
+     "note": "Arach AI: 0 of 3,000 differ after upstream PR #972 (the charge is a walk, FUN_005ded40; Spider Lay at no unit); Act 3 rows not re-run separately (same think)"
     },
     "wake": {
      "value": "MATCH",
