@@ -13,7 +13,7 @@ Families audited: 34. Verdicts: DEVIATES 4, MATCH 8, UNTESTED 22 (updated 2026-1
 - **D4 / F12 Arach AI: think MATCH (V run).** The charge is a walk (`FUN_005ded40`, mode 2), not a run: the earlier row was the oracle's label. With Spider Lay at no unit, 0 of 3,000 cases differ after upstream PR #972, merged 2026-12-06. F12 is now UNTESTED, not DEVIATES: its melee and special layers are still open.
 - **D1 / F3 FetishAura: no deviation (V read).** FetishAura is the Fetish Shamans' Skill2 (do 111, `FUN_005ce670`). The shaman's think `FUN_005f9a80` has one `FUN_005dead0` call (0x5f9b3a), which casts Skill1 (MonStats +0x170 / +0x180), and nothing else calls `FUN_005ce670`. So 1.14d never casts it, and d2d casting none matches. F3 is now UNTESTED, not DEVIATES.
 - **D10 L12, the dying scan:** fixed upstream (PR #978, issue #974). The Fallen-family scan reads each near room's ring of its last four deaths.
-- **D2 Mosquito (do 107, `FUN_005cda00`):** confirmed open (V read, 2026-12-06). d2d's Mosquito think casts Skill1, but nothing handles do 107, so those swings do nothing. game.exe strikes the target in reach (`FUN_00622c40`) and raises the mosquito's own life by a calc share of the damage (`FUN_00646ca0`, `FUN_00483360`, stat 6).
+- **D2 Mosquito (do 107, `FUN_005cda00`):** confirmed open (V read, 2026-12-06). d2d's Mosquito think casts Skill1, but nothing handles do 107, so those swings do nothing. game.exe strikes the target in reach (`FUN_00622c40`) and raises the mosquito's own life by calc3 (25) percent of the record's +8 (`FUN_00646ca0`, `FUN_00483360`, stat 6, capped at its max). Filed upstream as issue #988.
 
 ## Deviation table, one row per behaviour family
 
