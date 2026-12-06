@@ -1,0 +1,2191 @@
+{
+ "act": 1,
+ "schema": "fidelity-chart-v1",
+ "compares": "game.exe 1.14d (classic) against d2d (upstream main plus fork changes)",
+ "date": "2026-12-06",
+ "value_legend": {
+  "MATCH": "compared or read and equal",
+  "DEVIATES": "a difference was found",
+  "UNTESTED": "not compared, or only a part compared (see partial)",
+  "NA": "the layer does not apply to the family"
+ },
+ "tag_legend": {
+  "V run": "game.exe's own code run against d2d's code, counts cited",
+  "V read": "read in the disassembly (address) or in the d2d source",
+  "S": "an existing trace or proof, not re-run",
+  "D": "derived from the game tables (no table content is included here)",
+  "I": "inferred",
+  "U": "unverified"
+ },
+ "unproven_rule": "UNPROVEN means the cell is UNTESTED, or its tag is I or U. These are leads, not claims.",
+ "layers": [
+  "stats",
+  "think",
+  "wake",
+  "melee_roll",
+  "cadence",
+  "missiles_flight",
+  "status_effects",
+  "regeneration",
+  "velocity",
+  "special",
+  "uniques_champions"
+ ],
+ "families": [
+  {
+   "id": "A1-F1",
+   "name": "Fallen",
+   "monster_ids": [
+    "fallen1",
+    "fallen2",
+    "fallen3",
+    "fallen4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "flee 416 of 416 before, 0 after; no-command 1,500 / 0; command word 2 unreachable (I)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "I",
+     "count": null,
+     "unproven": true,
+     "note": "rally and dying-kin scan read the room list (FUN_00619790) in game.exe, a cell radius in d2d (L12, G7)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F2",
+   "name": "Fallen Shaman",
+   "monster_ids": [
+    "fallenshaman1",
+    "fallenshaman2",
+    "fallenshaman3",
+    "fallenshaman4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 1500,
+     "unproven": false,
+     "note": "176 before, 0 after in the pace corpus; 1,500 / 0 after labels"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "ShamanFire has no physical record, unblockable (C7); flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 12000,
+     "unproven": true,
+     "note": "raise outcome (life, mode, delay, group links) and line test FUN_005fd470 never differenced; corpse callback run on 12,000 candidates game side"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F3",
+   "name": "Zombie",
+   "monster_ids": [
+    "zombie1",
+    "zombie2",
+    "zombie3"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "649 before, 0 after"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "run-when-aware rule inside aip2 = 10 is part of the think replay"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F4",
+   "name": "Skeleton",
+   "monster_ids": [
+    "skeleton1",
+    "skeleton2",
+    "skeleton3"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "0 before and after"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "SkeletonRaise is a spawn skill, unverified (audit F4)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F5",
+   "name": "Corrupt Rogue",
+   "monster_ids": [
+    "corruptrogue1",
+    "corruptrogue2",
+    "corruptrogue3",
+    "corruptrogue4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "917 before, 0 after"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "run-in rule (20 minus 3 x difficulty) is part of the think replay; Countess firewall is family F21"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F6",
+   "name": "Crows and nests",
+   "monster_ids": [
+    "foulcrow1",
+    "foulcrow2",
+    "crownest1",
+    "crownest2"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 1018,
+     "unproven": false,
+     "note": "Foul Crow Nest label gone vs die, 1,018 of 3,000 in the pace corpus (521 of 1,500 before), effect I; Blood Hawk 1,686 before, 0 after (crows MATCH)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "nests lay crows through a spawn skill, no missile"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 1018,
+     "unproven": false,
+     "note": "nest ends with mode 0 plus flag 0x20000 in game.exe, die in d2d (thinks/act1.hpp:207)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F7",
+   "name": "Corrupt Archer",
+   "monster_ids": [
+    "cr_archer1",
+    "cr_archer2",
+    "cr_archer3",
+    "cr_archer4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "0 differ (old trace, not re-run tonight)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MissA1 cr_arrow1-4 record V run; flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "second-target search, run-in, back-off under 6 are in the think replay"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F8",
+   "name": "Quill Rat",
+   "monster_ids": [
+    "quillrat1",
+    "quillrat2",
+    "quillrat3",
+    "quillrat4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "0 differ (old trace)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MissA2 spike1-4 physical brackets (C7); flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "spikes only when hit or aware inside aip1 = 10, in the think replay"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F9",
+   "name": "Corrupt Lancer",
+   "monster_ids": [
+    "cr_lancer1",
+    "cr_lancer2",
+    "cr_lancer3"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "1,656 before, 0 after; one input (params[8] + 0xe) unmodelled in both harnesses (U)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "runs in past aip5, strikes on arrival; one input U",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F10",
+   "name": "Brute",
+   "monster_ids": [
+    "brute1",
+    "brute2",
+    "brute3"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "1,820 before, 0 after"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "circle 4 in melee is in the think replay"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F11",
+   "name": "Skeleton Archer",
+   "monster_ids": [
+    "sk_archer1",
+    "sk_archer2",
+    "sk_archer3"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "1,482 label differences before, 0 after"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MissA1 skbowarrow1-3 record V run; flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "keep-distance rule in the think replay"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F12",
+   "name": "Bighead",
+   "monster_ids": [
+    "bighead1",
+    "bighead2",
+    "bighead3",
+    "bighead4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 1500,
+     "unproven": false,
+     "note": "0 differ (V run covmonai2, not re-run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MissA2 bighead1-4 elemental, no physical (I), record not in the 213 launch rows (U); flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 1500,
+     "unproven": false,
+     "note": "closes in above aip1 percent life, backs off below, in the think replay"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F13",
+   "name": "Goatman",
+   "monster_ids": [
+    "goatman1",
+    "goatman2",
+    "goatman3",
+    "goatman5"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no special mechanic on the row"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F14",
+   "name": "Wraith",
+   "monster_ids": [
+    "wraith1",
+    "wraith2"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "494 label differences before, 0 after"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "drift to 12 subtiles (keep) in the think replay"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F15",
+   "name": "Skeleton Mage",
+   "monster_ids": [
+    "skmage_fire1",
+    "skmage_fire2",
+    "skmage_ltng1",
+    "skmage_ltng2"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 48,
+     "unproven": true,
+     "note": "no own run; upstream corpus 48 recorded cases (tests/mon_ais_act1_cases.inc); not in the night generators"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MissA1 skmage3 / skmage4 elemental, unblockable (I); flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "raises skeletons? Skill SkeletonRaise is a spawn skill (U)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F16",
+   "name": "Fetish",
+   "monster_ids": [
+    "fetish1"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 14,
+     "unproven": false,
+     "note": "14 of 3,000 differ at head (182 before): d2d asks one more back-off than game.exe recorded; 0.5 percent"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 14,
+     "unproven": false,
+     "note": "pace 50 back-off rule, same 14 of 3,000; fetish1 minion packs"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F17",
+   "name": "Arach",
+   "monster_ids": [
+    "Arach"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 923,
+     "unproven": false,
+     "note": "923 of 3,000 at head (378 of 1,500 before): charge is a run in game.exe (723), Spider Lay at no unit (99), 101 unexplained"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 923,
+     "unproven": false,
+     "note": "web laying (Spider Lay) differs; fork branch a fork branch is a candidate, residual 101 of 3,000, not a PR"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F18",
+   "name": "Vampire",
+   "monster_ids": [
+    "vampire5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 88,
+     "unproven": true,
+     "note": "no own run; upstream corpus 88 recorded cases"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Fireball and Missile records at ai.cpp:2495-2498; Firewall and Meteor generic cast path, none of the 4 skills run; flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "flees under 33 percent life, casts every 11th think"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F19",
+   "name": "Gargoyle Trap",
+   "monster_ids": [
+    "Gargoyle Trap"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 1500,
+     "unproven": false,
+     "note": "0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "stationary spitter"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "spit record; flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "stationary"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "stationary, no special mechanic"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F20",
+   "name": "Act 1 uniques and champions",
+   "monster_ids": [
+    "corpsefire",
+    "bishibosh",
+    "rakanishu",
+    "treehead woodfist",
+    "coldcrow",
+    "bonebreak",
+    "griswold",
+    "pitspawn fouldog",
+    "flamespike",
+    "boneash"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "class think of each base row, see the other families"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Multishot volley and spark per hit not compared",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Fire / Cold / Lightning Enchanted, Mana Burn, Stone Skin, Extra Fast / Strong, Teleport, Spectral Hit, Multishot: inits V run, runtime effects not compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F21",
+   "name": "The Countess",
+   "monster_ids": [
+    "corruptrogue3 (superunique, Tower Cellar)"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "her think is the Corrupt Rogue's (F5)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "CountessFirewall@10 never run in game.exe; head ai.cpp:2500",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "firewall trigger, rate and tiles never run in game.exe"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F22",
+   "name": "Blood Raven",
+   "monster_ids": [
+    "bloodraven"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "985 of 1,500 before, 0 of 3,000 after in the pace corpus"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 and monster get-hit length 110,836 cases 0 differ (class-wide); action frame from tables (D), fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "arrows from her weapon, damage formula U (D10); flight, aim and collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs, not early Act 1",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen, plain rows under 1 hp per second (I); formula V run for pets (S)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "I",
+     "count": null,
+     "unproven": true,
+     "note": "home leash and the raise count (8 + 2 x difficulty) not run; think MATCH only"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A1-F23",
+   "name": "Griswold, Smith, Andariel",
+   "monster_ids": [
+    "griswold",
+    "smith",
+    "andariel"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows and units 0 differ (L1); resists 0 of 85,213 units differ"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3830,
+     "unproven": false,
+     "note": "Griswold and Smith 3,000 / 0; Andariel 3,830 / 0 (V run, monsterai2); Andariel pace-corpus 1,112 cases are a harness label, not a claim"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, L4)"
+    },
+    "cadence": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 13,
+     "unproven": false,
+     "note": "Andariel spray lasts 19 frames on game.exe (215 of 226) vs exactly 18 on d2d; next action 34 vs 33; under 1 percent of her damage rate; attack-start gap and melee swing equal (13 game.exe and 10 d2d windows, CHEATED hero, mechanics only); earlier 'd2d 15 percent shorter' retracted (crowd setup)"
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "speed, reach, aim tables equal by read (boss-fidelity-static S4); upstream flight oracle covers the bolt (S); hit share at a door open",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "poison on the hero: stronger or equal rate replaces, summed with potions, life floor one point, equal on both sides; no numeric differential run; game.exe damage and poison not measured",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "Andariel DamageRegen 0, no regeneration in either engine; her activity while the hero is in town differs by read (I)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide, L8)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "Smith is an act boss row without mods; Andariel action cycle +9 / +16 / +18 ticks equal by read",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 and boss_level 184,064 cases 0 real differ); runtime effects (death explosion, spark, teleport, volley) not compared",
+     "partial": true
+    }
+   }
+  }
+ ]
+}

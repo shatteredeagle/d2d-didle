@@ -1,0 +1,1875 @@
+{
+ "act": 4,
+ "schema": "fidelity-chart-v1",
+ "compares": "game.exe 1.14d (classic) against d2d (upstream main plus fork changes)",
+ "date": "2026-12-06",
+ "value_legend": {
+  "MATCH": "compared or read and equal",
+  "DEVIATES": "a difference was found",
+  "UNTESTED": "not compared, or only a part compared (see partial)",
+  "NA": "the layer does not apply to the family"
+ },
+ "tag_legend": {
+  "V run": "game.exe's own code run against d2d's code, counts cited",
+  "V read": "read in the disassembly (address) or in the d2d source",
+  "S": "an existing trace or proof, not re-run",
+  "D": "derived from the game tables (no table content is included here)",
+  "I": "inferred",
+  "U": "unverified"
+ },
+ "unproven_rule": "UNPROVEN means the cell is UNTESTED, or its tag is I or U. These are leads, not claims.",
+ "layers": [
+  "stats",
+  "think",
+  "wake",
+  "melee_roll",
+  "cadence",
+  "missiles_flight",
+  "status_effects",
+  "regeneration",
+  "velocity",
+  "special",
+  "uniques_champions"
+ ],
+ "families": [
+  {
+   "id": "A4F1",
+   "name": "Razor Pit Demon (sandleaper5)",
+   "monster_ids": [
+    "sandleaper5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 288,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "SandLeaper think 3,000 cases 0 differ (V run, seed 20261206; also S covmonai2 1,500 on the older d2d)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 59-118 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1077,
+     "unproven": true,
+     "note": "mode rate in every mode 1077 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "D",
+     "count": null,
+     "unproven": false,
+     "note": "Leap's missile leapknockback has no damage columns (D, range 2): the leap is the attack, see special"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 8 / 8 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Leap (Skill1 level 5, do-func 77, d2d kLeap): spot test FUN_005d9d50 and landing wait FUN_005da120 (S upstream leap_land_wait.py), knockback and the 15-frame think after a leap V read only; outcome never differenced"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F2",
+   "name": "Vile Mother line (vilemother1-3) with her Vile Dog young (vilechild1-3)",
+   "monster_ids": [
+    "vilemother1",
+    "vilemother2",
+    "vilemother3",
+    "vilechild1",
+    "vilechild2",
+    "vilechild3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 640,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "VileMother 3,000 and VileDog 3,000 cases 0 differ (V run, seeds 20261206, 20261207); the think's inputs (young within 25, the lay spot FUN_005f9e30) are fed by d2d's game/ai/act4.cpp, not by the replay"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 82-182 (young 44-76) in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 6399,
+     "unproven": true,
+     "note": "mode rate in every mode 6399 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "D",
+     "count": null,
+     "unproven": false,
+     "note": "no missile: the mother lays young (Nest), the young bite"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 7 / 7 (young 8-10 / 10-12) (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Nest (Skill1, do-func 91, d2d kNest FUN_005cbe00): the lay spot search FUN_005f9e30 (eight tries, FUN_005fd350), the young's class and count, d2d feeds them from game/ai/act4.cpp:2-8; Nest is never usable through the generic gate (FUN_005fd470 id 0xa7); outcome never run"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run); Taintbreeder (vilemother2) is a superunique, see the bosses part",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F3",
+   "name": "Finger Mage line: Groper, Strangler, Storm Caster (fingermage1-3)",
+   "monster_ids": [
+    "fingermage1",
+    "fingermage2",
+    "fingermage3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 611,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "FingerMage think 3,000 cases 0 differ (V run); the target's curse state test (FUN_006256b0) is fed by d2d's game/ai/act4.cpp:50"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 51-119 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 3339,
+     "unproven": true,
+     "note": "mode rate in every mode 3339 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "Skill1 FingerMageSpider (do-func 101, d2d kFingerMageSpider FUN_005ccfa0): missile fingermagespider physical 3-9 (HitShift 7) plus fire EMin 6 with a level bracket (D; Vel 6, Range 80, a sub-missile of itself); damage record and flight never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 10 / 16 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "the spider cast puts the target's auratargetstate fingermagecurse on a hit (the head names state 0x54 for it, game/ai/act4.cpp:8); what the state does to the hero is not read in either engine here"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run); the Grand Vizier of Chaos is a fingermage3 superunique (bosses part)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F4",
+   "name": "Regurgitator line: Corpulent, Corpse Spitter, Maw Fiend (regurgitator1-3)",
+   "monster_ids": [
+    "regurgitator1",
+    "regurgitator2",
+    "regurgitator3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 662,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Regurgitator think 3,000 cases 0 differ (V run); its corpse search within aip6 (a dead monster, not raised) is fed by d2d's game/ai/act4.cpp, not by the replay"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 82-148 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 3243,
+     "unproven": true,
+     "note": "mode rate in every mode 3243 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "MissA2 regurgitatorcorpse: record run in game.exe (25-55 phys + (level-1) x 15 per level bracket, HitShift 8, Vel 14, Range 200, S monster-missile-trace Q4; the Normal numbers equal d2d since the bracket fix, V read in the Act 1 audit); flight and the corpse eat (RegurgitatorEat FUN_005cdc10) not run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 6-8 / 12 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "RegurgitatorEat (do-func 108, calc1 33): eats the corpse it walked to, life back; d2d kRegurgitatorEat FUN_005cdc10 ported from reading, outcome never differenced"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run); Riftwraith the Cannibal is a regurgitator2 superunique (bosses part)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F5",
+   "name": "Doom Knight (doomknight1)",
+   "monster_ids": [
+    "doomknight1"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 1094,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "DoomKnight think 3,000 cases 0 differ (V run); pure melee row, no skills"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 69-151 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1050,
+     "unproven": true,
+     "note": "mode rate in every mode 1050 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "D",
+     "count": null,
+     "unproven": false,
+     "note": "no MissA or missile skill on the row (D)"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 6 / 7 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "no skills: the whole behaviour is the think plus A1, equal in the replay; run speed 7 comes from the think's pace (V run)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run); 17.4 percent of the Normal Act 4 room fill, the largest family",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F6",
+   "name": "Abyss Knight (doomknight2)",
+   "monster_ids": [
+    "doomknight2"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 275,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "AbyssKnight think 3,000 cases 0 differ (V run); the armor-up and the knight-near inputs are fed by d2d's game/ai/act4.cpp:188"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 71-153 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1119,
+     "unproven": true,
+     "note": "mode rate in every mode 1119 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "DoomKnightMissile (do-func 148, FUN_005cdfb0) fires undeadmissile1 (poison EMin 10, Vel 20, Range 40, D) and MonBoneSpirit (monbonespirit magic EMin 10, Vel 12, Range 128, D): records and flight never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 7 / 7 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MonBoneArmor (do-func 18, self state bonearmor) and MonBoneSpirit (do-func 10) cast cadence and absorb value ported by reading; the absorb amount is not compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F7",
+   "name": "Oblivion Knight (doomknight3; also the minion class doomknight1)",
+   "monster_ids": [
+    "doomknight3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 169,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "OblivionKnight think 3,000 cases 0 differ (V run); the knight-within-50 search for Bestow is fed by d2d's game/ai/act4.cpp, not by the replay"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 69-153 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1094,
+     "unproven": true,
+     "note": "mode rate in every mode 1094 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "DoomKnightMissile undeadmissile1 poison and MonBoneSpirit as the Abyss Knight (D); records and flight never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 8 / 7 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Decrepify (do-func 30: auratargetstate decrepify, halves the hero's walk/run), Bestow (do-func 96 FUN_005cc840: heals the knight it is at), MonCurseCast (do-func 112 FUN_005ce2b0: one of five curses on rand(5)); curse put rule differs for monsters as targets only); outcomes never differenced"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run); Lord De Seis is a doomknight3 superunique (bosses part)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F8",
+   "name": "Megademon line: Balrog, Pit Lord, Venom Lord (megademon1-3)",
+   "monster_ids": [
+    "megademon1",
+    "megademon2",
+    "megademon3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 862,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Megademon think 3,000 cases 0 differ (V run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 51-101 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 3226,
+     "unproven": true,
+     "note": "mode rate in every mode 3226 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "MegademonInferno (do-func 95, d2d kMonsterBreath FUN_005cc4e0, the Fetish inferno's function): missile megademoninferno fire EMin 3 (D, HitShift 8, Vel 12, Range 30); damage record, flight and burning state never run (the Venom Lord is 9.4 percent of the room fill)"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 10 / 16 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "the inferno's per-frame flames, ground fire and the burning state it puts on the hero (stat/state 0xc inferno) ported from reading only; fire resist 70 of the row is data (D), not a behaviour"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run); Winged Death and Infector of Souls are megademon3 superuniques (bosses part)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F9",
+   "name": "Burning Soul (willowisp3)",
+   "monster_ids": [
+    "willowisp3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 92,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "WillOWisp think 3,000 cases 0 differ on the reachable dance states (seed 20261208); unrestricted scenes 47 of 3,000 differ, all in a state the think never writes (word 3 = 0, I; S covmonai2 finding 4)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 36-153 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1077,
+     "unproven": true,
+     "note": "mode rate in every mode 1077 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "Skill1 Chain Lightning (do-func 26, SC mode): chainlightning missile has no damage columns (D, Vel 30, Range 25); the hop pick is equal (150,000 cases, S ch_pick) but the monster cast's damage and the candidate set are not"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 15 / 15 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "the wisp's step table dance and its Chain Lightning damage scale (calc1 ln34 / 5) read only"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F10",
+   "name": "Damned (bighead5)",
+   "monster_ids": [
+    "bighead5"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 333,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 1500,
+     "unproven": false,
+     "note": "Bighead think 1,500 cases 0 differ (S covmonai2 F4, older d2d; Act 1 chart F12 equal); not in this run's generator (the upstream mon_ais.py has no Bighead row, addressed by 0x5eff50 in covmonai2)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 71-106 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1074,
+     "unproven": true,
+     "note": "mode rate in every mode 1074 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "MissA2 bighead5: elemental lightning, no physical part (D: SrcDamage 128, EType ltng, HitShift 8, Vel 16, Range 40), so not blockable (I); record and flight never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 7 / 7 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "closes in above aip1 percent life, backs off below (S covmonai2, Act 1 audit F12)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F11",
+   "name": "Dark Familiar (batdemon5)",
+   "monster_ids": [
+    "batdemon5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 266,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "BatDemon think 3,000 cases 0 differ (V run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 65-101, A2 106-165 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1057,
+     "unproven": true,
+     "note": "mode rate in every mode 1057 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "D",
+     "count": null,
+     "unproven": false,
+     "note": "no MissA or missile skill on the row (D)"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 12 / 12 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "flight modes S2 / S3 / S4 and whether it can be hit aloft: unit flags not read here (same open item as the Act 2 Desert Wing, A2B-F14)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F12",
+   "name": "World Killer (sandmaggot5) with eggs and young (maggotegg5, maggotbaby5)",
+   "monster_ids": [
+    "sandmaggot5",
+    "maggotegg5",
+    "maggotbaby5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 289,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 9000,
+     "unproven": false,
+     "note": "SandMaggot 3,000, MaggotEgg 3,000 and MaggotLarva 3,000 cases 0 differ (V run, seeds 20261206 and 20261207)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 89-189 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 3282,
+     "unproven": true,
+     "note": "mode rate in every mode 3282 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "MissA2 goospit5: physical 3-5 + (level-1) x 4 bracket, poison EMin 8 (D, HitShift 1, Vel 10, Range 24); the poison is the attack (Act 2 trace D3, read not run); record and flight never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 4 / 4 (egg 1, young 6) (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MagottUp / Down / Lay burrow, emerge spot FUN_005cb170 and egg lay FUN_005cb3c0, hatch FUN_005cafa0: ported by reading (the same open item as the Act 2 maggots A2B-F8, A2C-C14); outcome never run"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F13",
+   "name": "Urdar (blunderbore4, PinHead AI)",
+   "monster_ids": [
+    "blunderbore4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 168,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "PinHead think 3,000 cases 0 differ (V run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 76-136, A2 121-151 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1117,
+     "unproven": true,
+     "note": "mode rate in every mode 1117 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "D",
+     "count": null,
+     "unproven": false,
+     "note": "no MissA or missile skill on the row (D)"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 4 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 8 / 8 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Smite (do-func 150, FUN_005ce9f0): A2 damage, stun calc2 frames, knockback; not run on the game side (same item as A2C-C10, where the verdict is MATCH because the think is the melee)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal after pr-mods (157,618 cases); runtime effects of the rolled mods (explosion, spark, teleport, volley) not compared; champion and unique packs of this class appear in the room fill (flagged units, V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F14",
+   "name": "Trapped Soul (trappedsoul1, trappedsoul2)",
+   "monster_ids": [
+    "trappedsoul1",
+    "trappedsoul2"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 481,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "TrappedSoul think 3,000 cases 0 differ (V run, seed 20261209; also S covmonai2 3,000); skills fire in S1 / S2 modes"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 16-37 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 2184,
+     "unproven": true,
+     "note": "mode rate in every mode 2184 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "D",
+     "count": null,
+     "unproven": false,
+     "note": "no MissA; the soul's skills are Skill rows with no missile (D)"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 0 / 0 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "stationary, drains on contact in the original (I); d2d's drain / hit rule for the soul is not compared; the bot treats 'soul' names as explode-range (internal/combat/target.go:79)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "fixed placement units in the room fill (13 and 14 per level), no uniques",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4F15",
+   "name": "Hell Meteor (hellmeteor, River of Flame)",
+   "monster_ids": [
+    "hellmeteor"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 38,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "HellMeteor think 3,000 cases 0 differ (V run, seed 20261209); an object-like AI that fires skill rolls (375 of 3,000 cases cast)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 none in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1083,
+     "unproven": true,
+     "note": "mode rate in every mode 1083 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "its missile (hellmeteor skill row) not read or run; damage record U"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 0 / 0 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "meteor timing, area, and fall damage never compared; placement in the room fill 6 per seed (V run) on River of Flame only"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "none",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4B1",
+   "name": "Izual (izual, Plains of Despair; quest boss)",
+   "monster_ids": [
+    "izual"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Izual think 3,000 cases 0 differ (V run, seed 20261206; S covmonai2 F1 3,000 0 differ, older d2d); aidel 15 / 12 / 8 by difficulty (D)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 132-237 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1028,
+     "unproven": true,
+     "note": "mode rate in every mode 1028 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "Frost Nova (Skill1, do-func 22, SC mode, level 8): frostnova missile has no damage columns (D, Vel 24, Range 14); the skill's cold damage record, the freeze length it puts on the hero and the chill never run for this caster"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 0 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 10 / 16 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "first-think greeting (a4q1 dialog), the melee-or-nova choice read in covmonai2 Q2; hero-kill and death-quest events not run; cold 75 and physical 30 resist (D)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "not applicable (act-boss row, no mods in Normal)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4B2",
+   "name": "Diablo (diablo, Chaos Sanctuary; act boss)",
+   "monster_ids": [
+    "diablo"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "72 of 3,000 differ (seed 20261206): act 4 skill cast with no unit and act 15 unit fields, the signature of covmonai2 D4 (pending Skill1 with the target gone, FUN_005dead0 third argument) and D5; the rest of the 72 not isolated (I); other cases 2,928 equal"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 77-197 (A1TH 313) in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1070,
+     "unproven": true,
+     "note": "mode rate in every mode 1070 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "seven skills: DiabLight (Lightning Hose, do-func 152, diablight ltng EMin 25, Vel 20), DiabCold (100, nova), DiabFire (22, diabfire fire EMin 20, Vel 30), DiabWall (102), DiabRun (103), PrimeFirewall (24) and DiabPrison (104): records and flights never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 0 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 6 / 6 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "weighted chooser over 17 acts (covmonai2 Q2) equal in the replay except D4 / D5; the skills' outcomes, Bone Prison fitting (FUN_005b34c0 dry run) and the seal / spawn event never run; DamageRegen 0, resists 33 fire / light / cold, 50 poison (D)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "not applicable (act-boss row)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4B3",
+   "name": "Hephasto the Armorer (superunique 41, class hephasto, Smith AI; River of Flame)",
+   "monster_ids": [
+    "hephasto"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Smith AI think 3,000 cases 0 differ (V run, seed 20261206); the same think as the Act 1 Smith"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 151-226 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1068,
+     "unproven": true,
+     "note": "mode rate in every mode 1068 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "D",
+     "count": null,
+     "unproven": false,
+     "note": "no MissA or missile skill on the row (D)"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 0 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 8 / 8 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "no skills (D); superunique mods 27 and 30 rolled at spawn (see uniques); Normal row 760 life, no regeneration (D); placed once per seed on River of Flame (V run, room fill)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "the superunique mod inits 27 and 30 equal); the runtime effects of both U; stats unit of class 409 is flagged 0xb in the room fill (V run)",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4B4",
+   "name": "Chaos Sanctuary seal bosses: Grand Vizier of Chaos (fingermage3), Lord De Seis (doomknight3), Infector of Souls (megademon3)",
+   "monster_ids": [
+    "fingermage3",
+    "doomknight3",
+    "megademon3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 1005,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 9000,
+     "unproven": false,
+     "note": "the three classes' thinks 3,000 cases each 0 differ (V run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 51-153 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 3325,
+     "unproven": true,
+     "note": "mode rate in every mode 3325 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "class skills as A4F3, A4F7 and A4F8; records and flights never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 8-10 / 7-16 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "the seal opens the boss and its group (5 to 9 units, superuniques.txt, D); which seal wakes which pack and the units' mods Mod1 5 / Mod2 9, 5 / 30 / 24, 6 / 27 are not read in game.exe or d2d here"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "superunique mod inits equal); runtime effects U; seal-triggered spawn not compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "A4B5",
+   "name": "Act 4 field superuniques: Winged Death (megademon3), The Tormentor (willowisp3), Taintbreeder (vilemother2), Riftwraith the Cannibal (regurgitator2)",
+   "monster_ids": [
+    "megademon3",
+    "willowisp3",
+    "vilemother2",
+    "regurgitator2"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 925,
+     "unproven": false,
+     "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 12000,
+     "unproven": false,
+     "note": "the four classes' thinks 3,000 cases each 0 differ (V run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "aidist blank for every row (D, 0 of 735), so 35 subtiles; aidel 15 in Normal (D); stand 85,820 and aidel 55,268 cases 0 differ (S mon-wake-trace, class-wide)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "A1 51-182 in Normal (D); physical roll, to-hit and get-hit 100,000 / 100,000 / 100,672 cases 0 differ (S monster-attack-trace, class-wide)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 4318,
+     "unproven": true,
+     "note": "mode rate in every mode 4318 cases on this family's rows 0 differ (a4_rates.sh, FUN_00623f50 vs rules::monster_mode_rate); get-hit length 110,836 cases 0 differ (S, class-independent); action frame D; the fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "D",
+     "count": null,
+     "unproven": true,
+     "note": "class skills as the plain rows (A4F2, A4F4, A4F8, A4F9); records and flights never run"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun not re-run; curse put rule differs (S)",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "DamageRegen 2 (D); stat 0x4a set at spawn, per-frame loss in the head's fight/strike.cpp:1031 (V read, same as the Act 1 audit)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "Velocity / Run 7-15 (D); 122,646 cases x 2 seeds 0 mismatches (S fid-monster-move, class-wide); the think's paces are in the think replay (V run)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "which Act 4 level places each of the four (superuniques.txt has no area column: placement comes from the level maps, not read here); the group of 5 to 8 units per boss (D)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "mod inits equal); runtime effects U",
+     "partial": true
+    }
+   }
+  }
+ ]
+}

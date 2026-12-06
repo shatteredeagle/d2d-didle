@@ -1,0 +1,2033 @@
+{
+ "act": 5,
+ "schema": "fidelity-chart-v1",
+ "compares": "game.exe 1.14d (classic) against d2d (upstream main plus fork changes)",
+ "date": "2026-12-06",
+ "value_legend": {
+  "MATCH": "compared or read and equal",
+  "DEVIATES": "a difference was found",
+  "UNTESTED": "not compared, or only a part compared (see partial)",
+  "NA": "the layer does not apply to the family"
+ },
+ "tag_legend": {
+  "V run": "game.exe's own code run against d2d's code, counts cited",
+  "V read": "read in the disassembly (address) or in the d2d source",
+  "S": "an existing trace or proof, not re-run",
+  "D": "derived from the game tables (no table content is included here)",
+  "I": "inferred",
+  "U": "unverified"
+ },
+ "unproven_rule": "UNPROVEN means the cell is UNTESTED, or its tag is I or U. These are leads, not claims.",
+ "layers": [
+  "stats",
+  "think",
+  "wake",
+  "melee_roll",
+  "cadence",
+  "missiles_flight",
+  "status_effects",
+  "regeneration",
+  "velocity",
+  "special",
+  "uniques_champions"
+ ],
+ "families": [
+  {
+   "id": "F1",
+   "name": "Reanimated Horde (RotWalker ... Defiled Warrior)",
+   "monster_ids": [
+    "reanimatedhorde1",
+    "reanimatedhorde2",
+    "reanimatedhorde3",
+    "reanimatedhorde4",
+    "reanimatedhorde5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Skill1 Self-resurrect and Skill2 Charge (monster skill do-functions) never compared: how often it rises, with what life, and the charge speed"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F2",
+   "name": "Siege Beast (Crush Biest) and its Imp riders",
+   "monster_ids": [
+    "siegebeast2"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1024,
+     "unproven": true,
+     "note": "riding imp init 1,024 cases 0 differ (ai_imp_ride_init, this run); Siege Beast Stomp (do 134, FUN_005d2320) and Charge effects never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F3",
+   "name": "Snow Yeti (Brute AI)",
+   "monster_ids": [
+    "snowyeti1",
+    "snowyeti2",
+    "snowyeti4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Brute think replayed at the compared d2d build with the Act 1 pace corpus (this run, section 6 of the doc): 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no skill; Cold resist 75 is a table value (D)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F4",
+   "name": "Minion line (Hell Spawn, Slayer, Ice Spawn, Greater Hell Spawn)",
+   "monster_ids": [
+    "minion1",
+    "minion2",
+    "minion6",
+    "minion7"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "no skill; Bloodlust and the Cry Help command arrive as inputs of the think, in the 3,000 cases"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F5",
+   "name": "Frenzied Ice Spawn (Suicide Minion)",
+   "monster_ids": [
+    "suicideminion6"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "walks in and dies (the think, 3,000 cases 0 differ); what its death does to the hero (damage record, cold) never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F6",
+   "name": "Succubus line (Vile Temptress, Stygian Harlot, Hell Temptress, Blood Temptress)",
+   "monster_ids": [
+    "succubus2",
+    "succubus3",
+    "succubus4",
+    "succubus5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "curse put rule differs in d2d for monsters); how a curse of a monster lands on the hero not compared",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Defense Curse and Blood Mana (skills 1 to 3) as put on the hero never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F7",
+   "name": "Succubus Witch line (Vile Witch, Stygian Fury)",
+   "monster_ids": [
+    "succubuswitch2",
+    "succubuswitch3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "as F6",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Amplify Damage, Weaken, Defense Curse, Blood Mana put on the hero never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F8",
+   "name": "Overseer line (Shenk the Overseer's class, Lasher, Over Lord, Blood Boss)",
+   "monster_ids": [
+    "overseer1",
+    "overseer2",
+    "overseer3",
+    "overseer4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "Cry Help, Overseer Whip (bloodlust on a minion), Healing Vortex, Smite: read upstream (monster-ai.md, do 128 / 131); the Cry Help overlay has its own d2d test; effects never compared with game.exe"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F9",
+   "name": "Imp line (Imp1, Imp2, Imp4, Imp5)",
+   "monster_ids": [
+    "imp1",
+    "imp2",
+    "imp4",
+    "imp5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 29471,
+     "unproven": true,
+     "note": "impmiss21 / 22 / 24 / 25 records 0 differ (this run); the skills ImpBolt, Imp Fireball, Imp Fire Missile go through the skill path: not compared; flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 1088,
+     "unproven": true,
+     "note": "teleport destination 1,088 cases 0 differ and ride init 1,024 cases 0 differ (this run); the bolt, fireball and fire missile skill effects never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F10",
+   "name": "Frozen Horror",
+   "monster_ids": [
+    "frozenhorror1",
+    "frozenhorror2",
+    "frozenhorror3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Horror Arctic Blast (skill 4 / 5) is a skill missile: record and flight never compared"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Arctic Blast effect (cold, length, hit on the hero) never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F11",
+   "name": "Blood Lord",
+   "monster_ids": [
+    "bloodlord1",
+    "bloodlord2",
+    "bloodlord3",
+    "bloodlord5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "BloodLordFrenzy (a self buff: state, rate, damage) never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F12",
+   "name": "Death Mauler",
+   "monster_ids": [
+    "deathmauler1",
+    "deathmauler2",
+    "deathmauler3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "Death Maul (skills 1 to 3): timing of the sequence run in game.exe (death_maul_timing.py, S upstream), the damage record never compared with d2d"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F13",
+   "name": "Putrid Defiler",
+   "monster_ids": [
+    "putriddefiler1",
+    "putriddefiler2",
+    "putriddefiler3",
+    "putriddefiler4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": true,
+     "note": "8 of 3000 differ in the cast skill number where the generated scene leaves the skill slot unset (never in the data), 0 in the other 2,992; the think's two find callbacks have an upstream oracle (S act5_search)",
+     "partial": true
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "Impregnate (do 133): find and order checked upstream (act5_search); state 0x6e and the painworm on its death never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F14",
+   "name": "Burning Dead Archer (SkeletonBow AI)",
+   "monster_ids": [
+    "sk_archer6"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "SkeletonBow think replayed at the compared d2d build with the Act 1 pace corpus (this run): 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 29471,
+     "unproven": true,
+     "note": "record (physical, element, poison, can-block) 0 differ in the mm_diff run on the Act 5 shooter rows (29,471 cases); flight, aim, collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no special rule beyond the think"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F15",
+   "name": "Afflicted (Bighead6)",
+   "monster_ids": [
+    "bighead6"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 29471,
+     "unproven": true,
+     "note": "record (physical, element, poison, can-block) 0 differ in the mm_diff run on the Act 5 shooter rows (29,471 cases); flight, aim, collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no special rule beyond the think"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F16",
+   "name": "Quill Rat (QuillRat6)",
+   "monster_ids": [
+    "quillrat6"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "QuillRat think replayed at the compared d2d build with the Act 1 pace corpus (this run): 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 29471,
+     "unproven": true,
+     "note": "record (physical, element, poison, can-block) 0 differ in the mm_diff run on the Act 5 shooter rows (29,471 cases); flight, aim, collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no special rule beyond the think"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F17",
+   "name": "Ancient Barbarians (Talic, Madawc, Korlic; Rocky Summit)",
+   "monster_ids": [
+    "ancientbarb1",
+    "ancientbarb2",
+    "ancientbarb3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "0 differ when the target's spot and the AI distance agree (the real feed); the raw random scenes (distance and spots independent) give 468 of 3,000: the generator's scene, D1; Korlic 1,024 and Madawc 1,152 no-skill oracles 0 differ (this run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Ancient throwing axe (Madawc's MissA1) cannot be a case-line word in the missile oracle: not compared"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 0, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Whirlwind@15, Shout@5, Leap Attack@5 never compared; the altar, the wake and the death chain of the quest (a5q5) read upstream only"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run), the rows are also superuniques 43 to 45; runtime effects never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F18",
+   "name": "Nihlathak",
+   "monster_ids": [
+    "nihlathakboss"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "fresh game.exe cases (seed 20261206) replayed through rules::mon_think at the compared d2d build <build>: act, pace, effects, seed after, 0 differ"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 0, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "his teleport, Corpse Explosion, Bone Armor-like skills and the minion call never compared; the quest marker tries have an upstream oracle (S nihlathak_tries)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F19",
+   "name": "Baal (throne Baal, Vile Effigy clone, tentacles, minions, the wave Subjects)",
+   "monster_ids": [
+    "baalthrone",
+    "baalcrab",
+    "baalclone",
+    "baaltentacle1",
+    "baalminion1",
+    "baalminion2",
+    "baalminion3",
+    "baalhighpriest",
+    "venomlord",
+    "fallenshaman5",
+    "unraveler5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "BaalCrab, BaalCrabClone, BaalTentacle, BaalMinion, HighPriest, Megademon, GreaterMummy: 3,000 each, 0 differ; Baal's choice oracles 2,048 / 1,536 / 1,536 / 1,536 cases 0 differ once the room spot input is supplied (D2); clone count 24, portal range 11, target score 10 cases 0 differ (this run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 0, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "BaalThrone (waves, MonAI 134, game/ai/act5.cpp:239-298) and BaalToStairs have no think generator; the skills Nova, Inferno, Tentacle, Cold Missiles, Teleport, Clone effects, the wave timing and the leave rule never compared"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F20",
+   "name": "Act 5 superuniques and champions (Shenk, Eyeback ... Frozenstein, Nihlathak Boss, Baal Subjects)",
+   "monster_ids": [
+    "overseer1",
+    "siegebeast3",
+    "snowyeti4",
+    "deathmauler1",
+    "bloodlord3",
+    "imp3",
+    "minion1",
+    "reanimatedhorde2",
+    "reanimatedhorde5",
+    "frozenhorror1",
+    "succubus4",
+    "succubuswitch2"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "the class think of each host row, as its family"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "I",
+     "count": null,
+     "unproven": true,
+     "note": "the 18 Act 5 superunique mod sets and their minion packs: inits equal (boss_level), runtime effects never compared; Shenk's quest rules U"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F21",
+   "name": "Siege engines and spawners (Catapult, Catapult Spotter, Barricade Tower, Minion Spawner, Evil Hut, Act 5 Barbarians, Baal Taunt)",
+   "monster_ids": [
+    "catapult1",
+    "catapultspotter1",
+    "barricadetower",
+    "minionspawner1",
+    "evilhut",
+    "act5barb1",
+    "baaltaunt"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": false,
+     "note": "boss_level.py at the compared d2d build: 45,348 of 136,624 cases on Act 5 rows (plain, champion, unique, superunique, minion kinds) 0 differ; monstats.py 2,202 row x difficulty cases equal (this run)"
+    },
+    "think": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": true,
+     "note": "Catapult, SiegeTower, MinionSpawner, NpcBarb 0 differ; Catapult Spotter 4 and Generic Spawner 7 of 3,000 differ where the scene leaves a skill slot unset (I)",
+     "partial": true
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); the oracle draws the damage range itself, so the Act 5 rows' ranges are not special (I)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate 100,000 cases drawn from the Act 5 rows only 0 differ; get-hit length 110,836 cases 0 differ (this run); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": false,
+     "note": "moving-mode rate from the row's Velocity / Run inside the 100,000-case mode-rate run 0 differ (this run); velocity base 75 percent 122,646 cases x 2 seeds 0 differ (class-wide)"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 5,
+     "unproven": true,
+     "note": "catapult launcher 5, spawner lay 9, minion detach / remove / retreat cases 0 differ (this run); the quest chain, the Baal Taunt effect (600 runs S) and the siege events never compared",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 45348,
+     "unproven": true,
+     "note": "boss_level 45,348 Act 5 cases 0 differ (this run); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,3226 @@
+{
+ "act": 3,
+ "schema": "fidelity-chart-v1",
+ "compares": "game.exe 1.14d (classic) against d2d (upstream main plus fork changes)",
+ "date": "2026-12-06",
+ "value_legend": {
+  "MATCH": "compared or read and equal",
+  "DEVIATES": "a difference was found",
+  "UNTESTED": "not compared, or only a part compared (see partial)",
+  "NA": "the layer does not apply to the family"
+ },
+ "tag_legend": {
+  "V run": "game.exe's own code run against d2d's code, counts cited",
+  "V read": "read in the disassembly (address) or in the d2d source",
+  "S": "an existing trace or proof, not re-run",
+  "D": "derived from the game tables (no table content is included here)",
+  "I": "inferred",
+  "U": "unverified"
+ },
+ "unproven_rule": "UNPROVEN means the cell is UNTESTED, or its tag is I or U. These are leads, not claims.",
+ "layers": [
+  "stats",
+  "think",
+  "wake",
+  "melee_roll",
+  "cadence",
+  "missiles_flight",
+  "status_effects",
+  "regeneration",
+  "velocity",
+  "special",
+  "uniques_champions"
+ ],
+ "families": [
+  {
+   "id": "F1",
+   "name": "Flayer, Soul Killer, Undead Flayer line (Fetish AI)",
+   "monster_ids": [
+    "fetish2",
+    "fetish3",
+    "fetish4",
+    "bonefetish3",
+    "bonefetish4",
+    "bonefetish5"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Fetish 13 of 3000 differ against the compared d2d build (this run, seed 20261206); one extra back-off ask (the Act 1 deviation, 14 of 3,000, same code)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "I",
+     "count": null,
+     "unproven": true,
+     "note": "SkeletonRaise (seq_fethisraise) is a spawn skill U; the pack walks as a rally group (L12 U); pack leader is a shaman whose FetishAura is missing in d2d (see F3, D1)",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F2",
+   "name": "Flayer dart (Fetish Blowgun AI: fetishblow2 to 4)",
+   "monster_ids": [
+    "fetishblow2",
+    "fetishblow3",
+    "fetishblow4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "FetishBlowgun 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": null,
+     "unproven": true,
+     "note": "blowgun missile record V run (fetishblow1 and 2 rows, S monster-missile-trace: physical, ToHit set, blockable, reach 84.4); flight, aim, collision U (L6)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "I",
+     "count": null,
+     "unproven": true,
+     "note": "SkeletonRaise spawn skill U; poison El row is blank on the Normal rows (no damage on either side, I)",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F3",
+   "name": "Flayer Shaman, Soul Killer Shaman (Fetish Shaman AI)",
+   "monster_ids": [
+    "fetishshaman2",
+    "fetishshaman3",
+    "fetishshaman4"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "FetishShaman 0 of 6000 differ against the compared d2d build (this run, seed 20261206) (3,000 own think + 3,000 other think)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "FetishInferno fire breath (do 95): d2d has the do-function (V read), record fetishinferno1 is not in the launch table (U)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "DEVIATES",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "FetishAura (do 111, FUN_005ce670): game.exe scans the units about it and puts state 25 `fetishaura` (stat attackrate) on valid monsters through FUN_0056ebe0; d2d has no do-function and its skill list says no think casts it (ai.cpp:809): the pack's attack-rate buff is missing (D1); Resurrect2 outcome U",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F4",
+   "name": "Zakarumite, Faithful, Zealot (Zakarum Zealot AI)",
+   "monster_ids": [
+    "zealot1",
+    "zealot2",
+    "zealot3"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "ZakarumZealot 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no skill; Run 8 / 9 / 11"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F5",
+   "name": "Sexton, Cantor, Heirophant (Zakarum Priest AI)",
+   "monster_ids": [
+    "cantor1",
+    "cantor2",
+    "cantor3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "ZakarumPriest 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El lightning 45 percent 28 to 57 (Sexton) or cold 55 / 65 percent (Cantor, Heirophant); points against 256ths U",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "ZakarumLightning (monsterlight), MonBlizzard (monblizcenter) records not in the launch table (U); flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "ZakarumHeal (do 96 as Bestow, ai.cpp:2814), MonTeleport (ai.cpp:2821), summons its zealot; the effects never compared ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F6",
+   "name": "Thorned Hulk, Bramble Hulk, Thrasher (Thorn Hulk AI)",
+   "monster_ids": [
+    "thornhulk1",
+    "thornhulk2",
+    "thornhulk3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "ThornHulk 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A2 El type stun 100 percent, duration 7: d2d types stun and mana as -2 (no effect, gamedata_load.cpp:205-210, monsters.cpp:320-321, V read), game.exe side I (D3)",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 4, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MonFrenzy (do 109): d2d has it (ai.cpp:2986), state `monfrenzy` velocity percent; not compared by value",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F7",
+   "name": "Preserved Dead, Cadaver (Mummy AI)",
+   "monster_ids": [
+    "mummy4",
+    "mummy5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Mummy 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El poison 10 percent, 33 over 200 frames: the conversion of a long poison row is not understood ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "family mod 10: corpse poison cloud four frames after death, read on both sides, never run ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F8",
+   "name": "Horadrim Ancient and the Horror skeletons it raises (Greater Mummy, Skeleton AI)",
+   "monster_ids": [
+    "unraveler4",
+    "skeleton5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "Greater Mummy 3,000 and Skeleton 3,000 of 3,000 differ 0 against the compared d2d build (this run, seeds 20261206 and 20261207)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); Ancient A1 El poison 30 percent, 120 to 153 over 1,500 frames: conversion of a long row U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "UnHolyBolt rows 1 to 3 record 3,416 cases 0 differ (S); the Ancient's own row and flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 3 (Ancient), 2 (Horror), applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Resurrect2 and Bestow (seq_mummyres): raise outcome and the line or corpse test were never differenced ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F9",
+   "name": "Hell Buzzard, Winged Nightmare (Vulture AI)",
+   "monster_ids": [
+    "vulture3",
+    "vulture4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Vulture 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "flyer: crowd and door path cases U (L9)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F10",
+   "name": "Cloud Stalker (Blood Hawk AI, plain unit)",
+   "monster_ids": [
+    "foulcrow4"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "BloodHawk 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no skill; A1 El poison row has no numbers (no damage on either side, I)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F11",
+   "name": "Drowned Carcass (Zombie AI)",
+   "monster_ids": [
+    "zombie4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Zombie 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El cold 75 percent, 21 to 42, duration 25; roll unit U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "runs when aware inside aip2"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F12",
+   "name": "Poison Spinner, Flame Spider, Spider Magus (Arach AI)",
+   "monster_ids": [
+    "arach3",
+    "arach4",
+    "arach5"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "DEVIATES",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Arach 832 of 3000 differ against the compared d2d build (this run, seed 20261206); the charge is a run in game.exe and a walk in the head, Spider Lay casts at no unit (the Act 1 deviation, 923 of 3,000 there; branch a fork branch reaches 101 residual there)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El poison 33 / 50 percent (Spinner, Magus), fire 40 percent (Flame Spider); roll U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 3, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "SpiderLay (do 23, A2): web laying effect read on both sides, never compared",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F13",
+   "name": "Fiend, Gloombat, Blood Diver (Bat Demon AI)",
+   "monster_ids": [
+    "batdemon2",
+    "batdemon3",
+    "batdemon4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "Bat Demon 3,000 own think and 3,000 other (curse) think, 0 differ against the compared d2d build (this run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A2 El lightning 70 to 80 percent, 61 to 100; roll U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "flyer: crowd and door path cases U (L9)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F14",
+   "name": "Hell Swarm (Swarm AI)",
+   "monster_ids": [
+    "swarm4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Swarm 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El type stam 90 percent, 78 to 92: d2d gives no effect (V read), game side I ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "Swarm Move (do 90, seq_swarmmove) never compared; Normal physical resist 90 on the row (D)",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F15",
+   "name": "Water Watcher limb and head (Tentacle, Tentacle Head AI)",
+   "monster_ids": [
+    "tentacle1",
+    "tentacle2",
+    "tentacle3",
+    "tentaclehead1",
+    "tentaclehead2",
+    "tentaclehead3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "Tentacle 3,000 and Tentacle Head 3,000, 0 differ against the compared d2d build (this run, seed 20261207)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "the head spits tentaclegoo: record not in the launch table (U); flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "stationary (Velocity 0); sits in the swamp levels"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F16",
+   "name": "Night Lord, Dark Lord, Blood Lord (Vampire AI)",
+   "monster_ids": [
+    "vampire2",
+    "vampire3",
+    "vampire4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Vampire 0 of 3000 differ against the compared d2d build (this run, seed 20261206) (the first own run of this AI; Act 1 had only the upstream corpus)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El cold 65 to 75 percent, 40 to 68, duration 25; roll U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "vampirefirewallmaker and vampiremeteorcenter records V run (S monster-missile-trace); VampireFireball and VampireMissile records U; flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 3, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "four skills at SC; Firewall (do 24) and Fireball go through the generic skill path (ai.cpp:1713); never compared",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F17",
+   "name": "Sucker, Feeder, Blood Wing (Mosquito AI)",
+   "monster_ids": [
+    "mosquito1",
+    "mosquito2",
+    "mosquito4"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Mosquito 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El type stam 60 to 90 percent, 357 to 562: d2d no effect (V read), game side I ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "DEVIATES",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "Mosquito skill (do 107, FUN_005cda00; table 0x7322b0 entry 107): game.exe strikes (FUN_0057c6c0) and heals the mosquito by a share of the damage; d2d has no do-function 107 (skills.hpp), so the aip4 percent of melee thinks that cast it do nothing (D2); effect size I",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F18",
+   "name": "Swamp Dweller, Bog Creature, Slime Prince (Frog Demon AI)",
+   "monster_ids": [
+    "frogdemon1",
+    "frogdemon2",
+    "frogdemon3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "Frog Demon 3,000 own think and 3,000 other think, 0 differ against the compared d2d build (this run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); Slime Prince A1 El poison 10 percent, 100 over 600; conversion U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "frogfire and frogpois missiles (MissA2): records not in the launch table (U); flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Submerge and Emerge: d2d kEmerge path (ai.cpp:1712, 1760); never compared",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F19",
+   "name": "Gloam (Will-o-Wisp AI)",
+   "monster_ids": [
+    "willowisp1"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "52 of 3,000 differ, all at dance state 5 with word 3 = 0, which the effects never set (they set word 3 = 1..5, I): 325 of 325 state-5 cases with word 3 >= 1 equal (this run); counted MATCH on the reachable inputs"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "DEVIATES",
+     "tag": "V read",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll 0 differ (S); A1 El type mana 40 percent, 14 to 64: d2d types mana as -2, no effect (V read, D3), game side V read in act2 c D1 "
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "chainlightning and willowisplightningbolt records U; flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "dance of four or five wisps and the magic-find blessing: d2d effect `bless` (ai.cpp:1536); value never compared",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F20",
+   "name": "Arrow traps (Trap-LeftArrow, Trap-RightArrow AI)",
+   "monster_ids": [
+    "trap-vertmissile",
+    "trap-horzmissile"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "Trap-LeftArrow 3,000 and Trap-RightArrow 3,000, 0 differ against the compared d2d build (this run, seed 20261207)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "missile `trap spike left / right`: record not in the launch table (U); flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "an object-like unit that fires on sight"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F21",
+   "name": "Jungle Hunter, Doom Ape, Temple Guard (Baboon AI)",
+   "monster_ids": [
+    "baboon3",
+    "baboon4",
+    "baboon5"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Baboon 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "Run 13 / 13 / 14: fast runner, path and crowd cases U (L9)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F22",
+   "name": "Flesh Hunter (Corrupt Rogue AI) and Sarina's row",
+   "monster_ids": [
+    "corruptrogue5"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "Corrupt Rogue 6,000 cases (two seeds) 0 differ against the compared d2d build (this run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "runs in past `20 - 3 x difficulty`"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F23",
+   "name": "Flesh Archer (Corrupt Archer AI)",
+   "monster_ids": [
+    "cr_archer5"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "CorruptArcher 0 of 3000 differ against the compared d2d build (this run, seed 20261206) (not in the Act 1 night run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "cr_arrow1 to 4 records V run (S monster-missile-trace); the row-5 missile is the same mechanism, its record not in the table (U); flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no skill slot; second-target search, back-off"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F24",
+   "name": "Albino Roach (Scarab AI)",
+   "monster_ids": [
+    "scarab5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Scarab 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El lightning 30 percent, 18 to 25; roll U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 6 (three times the plain rows), applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "Jab (seq_scarabjab) and family mod 20 (buglightning) read on both sides, never run ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F25",
+   "name": "Tree Lurker (Sand Leaper AI)",
+   "monster_ids": [
+    "sandleaper4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "SandLeaper 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "leapknockback record V run (S monster-missile-trace)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Leap landing wait and spot test read, never run; Run 8",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F26",
+   "name": "Mauler (Pin Head AI)",
+   "monster_ids": [
+    "blunderbore3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "PinHead 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 4, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Smite (do 150, seq_pinheadsmite): d2d kSmite at strike.cpp:803 and ai.cpp:2953; effect U ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F27",
+   "name": "Giant Lamprey (Sand Maggot AI)",
+   "monster_ids": [
+    "sandmaggot4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "Sand Maggot 3,000 own think and 3,000 other think, 0 differ against the compared d2d build (this run)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "goospit4 record not in the launch table (goospit1 to 3 are, S); flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "MagottUp, MagottDown, MagottLay and the egg and hatch loop: d2d ai.cpp:1758; never compared ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F28",
+   "name": "Serpent Magus (Claw Viper AI)",
+   "monster_ids": [
+    "clawviper5"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "ClawViper 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); A1 El cold 100 percent, 50 to 93, duration 100; roll U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Serpent Charge (do 67): path mask 0xc01 read, never run ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F29",
+   "name": "Wailing Beast (Brute AI)",
+   "monster_ids": [
+    "brute5"
+   ],
+   "verdict": "MATCH",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Brute 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no skill; A1 El fire row has no numbers (I)"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F30",
+   "name": "Dark Shape (Wraith AI)",
+   "monster_ids": [
+    "wraith5"
+   ],
+   "verdict": "DEVIATES",
+   "unproven": false,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "pace corpus 0 of 3,000 differ against the compared d2d build (this run, seed 20261206); the act-file run shows 516 differing cases, the `keep` y label of the Act 1 audit"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "DEVIATES",
+     "tag": "V read",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll 0 differ (S); A1 El type mana 70 percent, 50 to 107: d2d types mana as -2, no effect (gamedata_load.cpp:205-210, monsters.cpp:320-321, V read), game.exe writes the mana stats (FUN_005a4f50, S act2 c D1) (D3)"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "drifts to 12 subtiles (keep); phys 60 resist, poison 50"
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F31",
+   "name": "Infidel (Sand Raider AI)",
+   "monster_ids": [
+    "sandraider4"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "SandRaider 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 100000,
+     "unproven": true,
+     "note": "physical roll 100,000 cases 0 differ (S); S1 El cold 100 percent, 100 to 130, duration 75 on Fire Hit; roll U ",
+     "partial": true
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Fire Hit (seq_firehit) read on both sides, never run ",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F32",
+   "name": "High Council: Ismail Vilehand, Geleb Flamefinger, Bremm Sparkfist, Toorc Icefist, Wyand Voidfinger, Maffer Dragonhand (High Priest AI, Hydras)",
+   "monster_ids": [
+    "councilmember1",
+    "councilmember2",
+    "councilmember3",
+    "hydra1",
+    "hydra2",
+    "hydra3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 6000,
+     "unproven": false,
+     "note": "High Priest 3,000 and Hydra 3,000, 0 differ against the compared d2d build (this run, seed 20261206)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "HydraMissile (fire), ZakarumHeal: records U; Hydra do 144 read (kHydra)",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 0, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "V read",
+     "count": null,
+     "unproven": true,
+     "note": "Hydra and ZakarumHeal skills (S1 mode); three of six spawn per game (U which); placement is a DS1 preset (U)",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "superunique mods: inits S, runtime U",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F33",
+   "name": "Mephisto (act boss, Durance of Hate 3) and the dummy spirit",
+   "monster_ids": [
+    "mephisto",
+    "mephistospirit"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": 3000,
+     "unproven": false,
+     "note": "Mephisto 3,000 of 3,000, 0 differ against the compared d2d build (this run; also covmonai2, S); aidel 15 / 10 / 6 (D)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "UNTESTED",
+     "tag": "U",
+     "count": null,
+     "unproven": true,
+     "note": "six A2 skills: PrimeLightning and ZakarumLightning (monsterlight), PrimeBolt (chargedstrikebolt), PrimePoisonNova (primepoisoncloud, do 99), MephistoMissile, MephFrostNova (do 22), Blizzard: no record run; flight U",
+     "partial": true
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 0, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "NoShldBlock 1, ToBlock 20: a player's melee blows block in game.exe (decomp43 B2, S), the head's state of that gate not read here (U); regen 0 (D); boss rows are not in the plain-unit compare",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  },
+  {
+   "id": "F34",
+   "name": "Act 3 superuniques and champions: Web Mage the Burning, Witch Doctor Endugu, Stormtree, Sarina the Battlemaid, Icehawk Riftwing",
+   "monster_ids": [
+    "arach4",
+    "fetishshaman4",
+    "thornhulk3",
+    "corruptrogue5",
+    "batdemon3"
+   ],
+   "verdict": "UNTESTED",
+   "unproven": true,
+   "layers": {
+    "stats": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "rows 242,220 cases 0 differ (S monster-stats-trace R1); Act 3 units: 29,429 plain units of the game.exe population (12 seeds, Levels 75 to 102) 0 differ in level, life range, experience, defence, resists (this run)"
+    },
+    "think": {
+     "value": "MATCH",
+     "tag": "V run",
+     "count": null,
+     "unproven": false,
+     "note": "class thinks as in their rows above (the class think runs the unique)"
+    },
+    "wake": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
+    },
+    "melee_roll": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 100000,
+     "unproven": false,
+     "note": "physical roll oracle 0 differ (class-wide, S monster-attack-trace); no numeric El side part on the row"
+    },
+    "cadence": {
+     "value": "UNTESTED",
+     "tag": "V run",
+     "count": 100000,
+     "unproven": true,
+     "note": "mode rate of the 68 Act 3 classes: 100,000 cases (seed 20261206) 0 differ (this run); get-hit length 110,836 cases 0 differ (S, class-free inputs); action frame D, fight loop U (L7, L10)",
+     "partial": true
+    },
+    "missiles_flight": {
+     "value": "NA",
+     "tag": "I",
+     "count": null,
+     "unproven": false,
+     "note": "no ranged skill or missile on the row"
+    },
+    "status_effects": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": null,
+     "unproven": false,
+     "note": "freeze, chill, Static Field equal); poison and stun on monsters not re-run; curse put rule differs, not met by an Act 3 monster",
+     "partial": true
+    },
+    "regeneration": {
+     "value": "MATCH",
+     "tag": "V read",
+     "count": null,
+     "unproven": false,
+     "note": "stat 0x4a from DamageRegen 2, applied each frame (head fight/strike.cpp:1031, S act1 C5)"
+    },
+    "velocity": {
+     "value": "MATCH",
+     "tag": "S",
+     "count": 122646,
+     "unproven": false,
+     "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
+    },
+    "special": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": null,
+     "unproven": true,
+     "note": "records and inits S; placement is a DS1 preset (U); the Council uniques are F32",
+     "partial": true
+    },
+    "uniques_champions": {
+     "value": "UNTESTED",
+     "tag": "S",
+     "count": 157618,
+     "unproven": true,
+     "note": "mod inits 157,618 cases 0 differ (S); runtime effects (death explosion, spark per hit, teleport, volley) never compared",
+     "partial": true
+    }
+   }
+  }
+ ]
+}
