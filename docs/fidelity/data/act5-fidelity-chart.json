@@ -208,7 +208,7 @@
      "tag": "V run",
      "count": 1024,
      "unproven": true,
-     "note": "riding imp init 1,024 cases 0 differ (ai_imp_ride_init, this run); Siege Beast Stomp (do 134, FUN_005d2320) and Charge effects never compared"
+     "note": "riding imp init 1,024 cases 0 differ (ai_imp_ride_init, this run); Siege Beast Stomp (do 134, FUN_005d2320) and Charge effects never compared PR #1007 (merged 2026-12-07) fixed FUN_005e1720 friends() + align == 0 and mon_bin bounds check in mount_search (21/21 cases in tools/emu/act5_search_filters.py)."
     },
     "uniques_champions": {
      "value": "UNTESTED",
@@ -1814,7 +1814,7 @@
      "tag": "U",
      "count": null,
      "unproven": true,
-     "note": "BaalThrone (waves, MonAI 134, game/ai/act5.cpp:239-298) and BaalToStairs have no think generator; the skills Nova, Inferno, Tentacle, Cold Missiles, Teleport, Clone effects, the wave timing and the leave rule never compared"
+     "note": "BaalThrone (waves, MonAI 134, game/ai/act5.cpp:239-298) and BaalToStairs have no think generator; the skills Nova, Inferno, Tentacle, Cold Missiles, Teleport, Clone effects, the wave timing and the leave rule never compared PR #1007 (merged 2026-12-07) fixed FUN_005dc870 near-rooms, near_distance < 0x40, and friends() in BaalThrone search (21/21 cases in tools/emu/act5_search_filters.py)."
     },
     "uniques_champions": {
      "value": "UNTESTED",
@@ -2016,7 +2016,7 @@
      "tag": "V run",
      "count": 5,
      "unproven": true,
-     "note": "catapult launcher 5, spawner lay 9, minion detach / remove / retreat cases 0 differ (this run); the quest chain, the Baal Taunt effect (600 runs S) and the siege events never compared",
+     "note": "catapult launcher 5, spawner lay 9, minion detach / remove / retreat cases 0 differ (this run); the quest chain, the Baal Taunt effect (600 runs S) and the siege events never compared PR #1007 (merged 2026-12-07) fixed FUN_005e2b70 near-rooms and mon_bin bounds checks in MinionSpawner and FUN_005e1720 friends() in mount_search (21/21 cases in tools/emu/act5_search_filters.py).",
      "partial": true
     },
     "uniques_champions": {

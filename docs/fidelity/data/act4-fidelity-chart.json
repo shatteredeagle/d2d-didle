@@ -393,7 +393,7 @@
      "tag": "V read",
      "count": null,
      "unproven": true,
-     "note": "RegurgitatorEat (do-func 108, calc1 33): eats the corpse it walked to, life back; d2d kRegurgitatorEat FUN_005cdc10 ported from reading, outcome never differenced"
+     "note": "RegurgitatorEat (do-func 108, calc1 33): eats the corpse it walked to, life back; d2d kRegurgitatorEat FUN_005cdc10 ported from reading, outcome never differenced PR #1003 (merged 2026-12-07) fixed FUN_005fa690 align == 0 and near_order <= ties in Regurgitator corpse search (tools/emu/act4_search.py)."
     },
     "uniques_champions": {
      "value": "UNTESTED",
@@ -666,7 +666,7 @@
      "tag": "V read",
      "count": null,
      "unproven": true,
-     "note": "Decrepify (do-func 30: auratargetstate decrepify, halves the hero's walk/run), Bestow (do-func 96 FUN_005cc840: heals the knight it is at), MonCurseCast (do-func 112 FUN_005ce2b0: one of five curses on rand(5)); curse put rule differs for monsters as targets only); outcomes never differenced"
+     "note": "Decrepify (do-func 30: auratargetstate decrepify, halves the hero's walk/run), Bestow (do-func 96 FUN_005cc840: heals the knight it is at), MonCurseCast (do-func 112 FUN_005ce2b0: one of five curses on rand(5)); curse put rule differs for monsters as targets only); outcomes never differenced PR #1003 (merged 2026-12-07) fixed FUN_005fae40 BaseId == 0x136, friends(), align == 0, near_order, < 2500 in OblivionKnight Bestow search (tools/emu/act4_search.py)."
     },
     "uniques_champions": {
      "value": "UNTESTED",

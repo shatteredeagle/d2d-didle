@@ -306,7 +306,7 @@
           "tag": "V read",
           "count": null,
           "unproven": false,
-          "note": "FetishAura (Skill2, do 111 FUN_005ce670) is never cast in 1.14d: FUN_005f9a80's only FUN_005dead0 call (0x5f9b3a) casts Skill1 (+0x170 / +0x180), and nothing else calls FUN_005ce670; d2d casting none matches",
+          "note": "FetishAura (Skill2, do 111 FUN_005ce670) is never cast in 1.14d: FUN_005f9a80's only FUN_005dead0 call (0x5f9b3a) casts Skill1 (+0x170 / +0x180), and nothing else calls FUN_005ce670; d2d casting none matches PR #999 (merged 2026-12-07) fixed FUN_005f99a0 align == 0 corpse filter in FetishShaman search (tools/emu/fetish_shaman_search.py).",
           "partial": true
         },
         "uniques_champions": {

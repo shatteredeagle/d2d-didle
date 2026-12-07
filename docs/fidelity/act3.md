@@ -13,7 +13,7 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 - **F17 Mosquito (`special` D2 and `melee_roll` stamina drain): MATCH (V run).** Upstream commits `4a0de480b` / `07d4d619a` / `e6a1f340e` ported Mosquito `srvstfunc 55` / `srvdofunc 107` (`FUN_005cd910` / `FUN_005cda00`; 2,000 cases in `tools/emu/mosquito_bite.py`, issue #988), and `9baf321c1`..`ac114c90f` ported monster `El` drains (`4,000` cases in `tools/emu/monster_drain.py`). `F17` moves from `DEVIATES` to `MATCH` (`proven`).
 - **F19 Gloam (`melee_roll` mana drain D3): `UNTESTED` (`UNPROVEN`).** Monster `El` mana drain fixed upstream (`9baf321c1`..`ac114c90f`, `4,000` cases in `tools/emu/monster_drain.py`); `melee_roll` moves from `D` to `M`, while `missiles_flight` / `special` stay `U?`.
 - **F30 Dark Shape (`melee_roll` mana drain D3): MATCH (V run).** Monster `El` mana drain fixed upstream (`9baf321c1`..`ac114c90f`, `4,000` cases in `tools/emu/monster_drain.py`); `melee_roll` moves from `D` to `M` and `F30` moves from `DEVIATES` to `MATCH` (`proven`).
-- **In progress (Gemini 4 Neon, 2026-12-07):** F3 Flayer Shaman (`FetishShaman` corpse search `FUN_005f99a0` at `005f9a1a`): enforce `align == 0` (`FUN_006259b0`) instead of `other.align == 1` in `components/game/ai/act3.cpp`.
+- **F3 Flayer Shaman (`special` corpse search):** fixed upstream in PR #999 (`64701aae7`, merged 2026-12-07) to require `align == 0` (`FUN_006259b0`) in `FUN_005f99a0` (verified by `tools/emu/fetish_shaman_search.py`). `F3` stays `UNTESTED` (`UNPROVEN`) while FetishInferno (`missiles_flight`) and raise outcome remain open.
 
 ### 2026-12-06
 

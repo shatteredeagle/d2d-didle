@@ -11,6 +11,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-07, see Up
 ### 2026-12-07
 
 - **F13 Putrid Defiler (`special` search distance):** fixed upstream in PR #996 (`ce498c64e`, merged 2026-12-07) to use `FUN_005dc380` `near_distance` (18/18 oracle cases in `tools/emu/ai_near_search.py`). `F13` stays `UNTESTED` (`UNPROVEN`) while Impregnate state and painworm outcomes remain open.
+- **Act 5 AI searches (`F2` Siege Beast, `F19` BaalThrone, `F21` Minion Spawner / Siege Tower):** fixed upstream in PR #1007 (`d82f9ffd5`, merged 2026-12-07) to match `FUN_005dc870` (near-rooms, `near_distance < 0x40`, `friends`), `FUN_005e2b70` (near-rooms, bounds-checked `0x1c5`/`0x1cd`), and `FUN_005e1720` (`friends` + `align == 0`, bounds-checked `0x1ec`; 21/21 oracle cases in `tools/emu/act5_search_filters.py`). `F2`, `F19`, and `F21` stay `UNTESTED` (`UNPROVEN`) while skill effects and wave logic remain open.
 
 ## Deviation table, one row per behaviour family
 

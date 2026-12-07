@@ -12,6 +12,7 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 - **A4B2 Diablo (think, D1): `UNTESTED` (`UNPROVEN`), think `MATCH` (`V run`).** Fixed upstream in PR #994 (`39b189c60` / `8caf3f3e6`, merged 2026-12-07) for `FUN_005e8810` difficulty gate `+0xc`, null target unit (`005e93b5..005e93cf`), and act 15 portal-prison `(0, id, 2)` args (`005e9655`). `A4B2` moves from `DEVIATES` to `UNTESTED` (`UNPROVEN`) while Diablo's skill effects, missile flight, and cadence stay open.
 - **A4F2 Vile Mother line (`special` young scan):** fixed upstream in PR #996 (`ce498c64e`, merged 2026-12-07) to use `FUN_005dc380` `near_distance` (18/18 oracle cases in `tools/emu/ai_near_search.py`). `A4F2` stays `UNTESTED` (`UNPROVEN`) while Nest outcomes remain open.
+- **A4F4 Regurgitator & A4F7 Oblivion Knight (`special` unit searches):** fixed upstream in PR #1003 (`55bea5778`, merged 2026-12-07) to enforce `align == 0` with `<=` tie updates in `near_order` (`FUN_005fa690`) and `BaseId == 0x136`, `friends()`, `align == 0`, `near_order`, `< 2500` (`FUN_005fae40`; 12/12 oracle cases in `tools/emu/act4_search.py`). `A4F4` and `A4F7` stay `UNTESTED` (`UNPROVEN`) while skill effects remain open.
 
 ## Deviation table, one row per behaviour family
 
