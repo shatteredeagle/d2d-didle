@@ -4,11 +4,14 @@
 
 ## State
 
-Families audited: 23. Verdicts: DEVIATES 2, MATCH 16, UNTESTED 5 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
+Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
 
 ## Updates
 
 ### 2026-12-06
+
+- **A1-F6 Crows and nests: MATCH (V run).** Fixed upstream in PR #986 (`ff94232f0`): `FoulCrowNest` (`FUN_005f6650`) ends with `FUN_005ddfc0(0, 0, 0)` (gone) rather than `die`. Fresh `Game.exe` replay (`mon_ais_pace.py`, seed `20261206`): `0 of 3,000` differ.
+- **A1-F16 Fetish: MATCH (V run).** Upstream commit `70a2d11a6` fixed the target life input feed (`FUN_00621f20`). Fresh `Game.exe` replay (`mon_ais_act1.py`, seed `20261206`): `0 of 3,000` differ (think and pace back-off rule).
 
 - **A1-F17 Arach: MATCH (V run).** 0 of 3,000 think cases differ (seed 20261204) after upstream PR #972, merged 2026-12-06.
   - **The charge is a walk.** `FUN_005ded40` calls `FUN_005deb60` with mode 2 (WL) after path type 13 (`FUN_005a6260`), as `FUN_005dec80` does; only `FUN_005defb0` and `FUN_005ded20` pass 0xf (RN). The earlier "charge is a run" (D2) was the oracle's label: `mon_ais.py` hooked `FUN_005ded40` as `run`. The outside sources that said "walk with path type 13" were right. The same mislabel had five other thinks running where game.exe walks; #972 fixes those too (issue #969).
@@ -36,7 +39,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | A1-F3 | Zombie | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
 | A1-F4 | Skeleton | MATCH | proven | M | M | M | M | U? | - | M | M | M | U? | U? |
 | A1-F5 | Corrupt Rogue | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
-| A1-F6 | Crows and nests | DEVIATES | proven | M | D | M | M | U? | - | M | M | M | D | U? |
+| A1-F6 | Crows and nests | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
 | A1-F7 | Corrupt Archer | MATCH | proven | M | M | M | M | U? | U? | M | M | M | M | U? |
 | A1-F8 | Quill Rat | MATCH | proven | M | M | M | M | U? | U? | M | M | M | M | U? |
 | A1-F9 | Corrupt Lancer | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
@@ -46,7 +49,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | A1-F13 | Goatman | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |
 | A1-F14 | Wraith | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
 | A1-F15 | Skeleton Mage | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
-| A1-F16 | Fetish | DEVIATES | proven | M | D | M | M | U? | - | M | M | M | D | U? |
+| A1-F16 | Fetish | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
 | A1-F17 | Arach | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
 | A1-F18 | Vampire | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | A1-F19 | Gargoyle Trap | MATCH | proven | M | M | M | - | U? | U? | M | M | - | - | U? |

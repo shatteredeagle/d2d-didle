@@ -4,7 +4,13 @@
 
 ## State
 
-Families audited: 62. Verdicts: DEVIATES 3, MATCH 20, UNTESTED 39. Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
+Families audited: 62. Verdicts: DEVIATES 2, MATCH 21, UNTESTED 39 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
+
+## Updates
+
+### 2026-12-06
+
+- **A2A-D3 Black Vulture Nest and Black Raptor: MATCH (V run).** Fixed upstream in PR #986 (`ff94232f0`): `FoulCrowNest` (`FUN_005f6650`) ends with `FUN_005ddfc0(0, 0, 0)` (gone). Fresh `Game.exe` replay (`mon_ais_pace.py`, seed `20261206`): `0 of 3,000` differ.
 
 ## Deviation table, one row per behaviour family
 
@@ -14,7 +20,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | A2A-D1 | Plague Bearer, Lost City, Dark Elder row | UNTESTED | UNPROVEN | M | M | M | U? | U? | - | U? | M | M | - | U? |  |  |  |
 | A2A-D2 | Crusher (Canyon of the Magi) | MATCH | proven | M | M | M | M | U? | - | U? | M | M | - | U? |  |  |  |
-| A2A-D3 | Black Vulture Nest and Black Raptor (Far Oasis) | DEVIATES | proven | M | D | M | M | U? | - | U? | M | M | D | U? |  |  |  |
+| A2A-D3 | Black Vulture Nest and Black Raptor (Far Oasis) | MATCH | proven | M | M | M | M | U? | - | U? | M | M | M | U? |  |  |  |
 | A2A-D4 | Marauder (Lost City) | UNTESTED | UNPROVEN | M | M | M | U? | U? | - | U? | M | M | U? | U? |  |  |  |
 | A2A-D5 | Sand Maggot and Devourer with eggs and young (Far Oasis, Canyon) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | U? | M | M | U? | U? |  |  |  |
 | A2A-D6 | Claw Viper and Salamander (Valley of Snakes) | UNTESTED | UNPROVEN | M | M | M | U? | U? | - | U? | M | M | U? | U? |  |  |  |

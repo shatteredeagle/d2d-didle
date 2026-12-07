@@ -4,11 +4,13 @@
 
 ## State
 
-Families audited: 34. Verdicts: DEVIATES 4, MATCH 8, UNTESTED 22 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
+Families audited: 34. Verdicts: DEVIATES 3, MATCH 8, UNTESTED 23 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
 
 ## Updates
 
 ### 2026-12-06
+
+- **F1 Flayer line (`Fetish` AI): think MATCH (V run), family UNTESTED.** Upstream commit `70a2d11a6` fixed the target life input feed (`FUN_00621f20`). Fresh `Game.exe` replay (`mon_ais_act1.py`, seed `20261206`): `0 of 3,000` differ. `F1` moves from `DEVIATES` to `UNTESTED` (`UNPROVEN`) while its `special` layer (`SkeletonRaise`) stays open.
 
 - **D4 / F12 Arach AI: think MATCH (V run).** The charge is a walk (`FUN_005ded40`, mode 2), not a run: the earlier row was the oracle's label. With Spider Lay at no unit, 0 of 3,000 cases differ after upstream PR #972, merged 2026-12-06. F12 is now UNTESTED, not DEVIATES: its melee and special layers are still open.
 - **D1 / F3 FetishAura: no deviation (V read).** FetishAura is the Fetish Shamans' Skill2 (do 111, `FUN_005ce670`). The shaman's think `FUN_005f9a80` has one `FUN_005dead0` call (0x5f9b3a), which casts Skill1 (MonStats +0x170 / +0x180), and nothing else calls `FUN_005ce670`. So 1.14d never casts it, and d2d casting none matches. F3 is now UNTESTED, not DEVIATES.
@@ -21,7 +23,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 
 | id | family | verdict | proof | stats | think | wake | melee_roll | cadence | missiles_flight | status_effects | regeneration | velocity | special | uniques_champions |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| F1 | Flayer, Soul Killer, Undead Flayer line (Fetish AI) | DEVIATES | proven | M | D | M | M | U? | - | M | M | M | U? | U? |
+| F1 | Flayer, Soul Killer, Undead Flayer line (Fetish AI) | UNTESTED | UNPROVEN | M | M | M | M | U? | - | M | M | M | U? | U? |
 | F2 | Flayer dart (Fetish Blowgun AI: fetishblow2 to 4) | MATCH | proven | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | F3 | Flayer Shaman, Soul Killer Shaman (Fetish Shaman AI) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | M | U? |
 | F4 | Zakarumite, Faithful, Zealot (Zakarum Zealot AI) | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |
