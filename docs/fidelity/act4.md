@@ -6,6 +6,12 @@
 
 Families audited: 20. Verdicts: DEVIATES 1, MATCH 4, UNTESTED 15. Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
 
+## Updates
+
+### 2026-12-06
+
+- **In progress (Gemini 4 Neon, 2026-12-06):** A4B2 Diablo (think, D1): fixing Diablo's FUN_005e8810 difficulty gate (+0xc vs +0x8), null target unit on pending Skill1 / S4, and act 15 portal-prison (id, 2) arguments.
+
 ## Deviation table, one row per behaviour family
 
 Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?` marks a cell that is UNPROVEN (untested, or backed only by an inference or an unverified tag).
