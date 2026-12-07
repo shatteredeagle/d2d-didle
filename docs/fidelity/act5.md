@@ -4,7 +4,13 @@
 
 ## State
 
-Families audited: 21. Verdicts: MATCH 5, UNTESTED 16. Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
+Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
+
+## Updates
+
+### 2026-12-07
+
+- **F13 Putrid Defiler (`special` search distance):** fixed upstream in PR #996 (`ce498c64e`, merged 2026-12-07) to use `FUN_005dc380` `near_distance` (18/18 oracle cases in `tools/emu/ai_near_search.py`). `F13` stays `UNTESTED` (`UNPROVEN`) while Impregnate state and painworm outcomes remain open.
 
 ## Deviation table, one row per behaviour family
 

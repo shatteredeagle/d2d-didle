@@ -209,7 +209,7 @@
           "tag": "V run",
           "count": 12000,
           "unproven": true,
-          "note": "raise outcome (life, mode, delay, group links) and line test FUN_005fd470 never differenced; corpse callback run on 12,000 candidates game side; 2026-12-06: the raise (FUN_005cc960) read equal to d2d's Resurrect (life to max, flags 0x4020000, AI reset; TgtPlaceCheck under 0x3c01), V read; the level's dead count not modelled"
+          "note": "raise outcome (life, mode, delay, group links) and line test FUN_005fd470 never differenced; corpse callback run on 12,000 candidates game side; 2026-12-06: the raise (FUN_005cc960) read equal to d2d's Resurrect (life to max, flags 0x4020000, AI reset; TgtPlaceCheck under 0x3c01), V read; the level's dead count not modelled PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance (corpse SizeX) in FallenShaman corpse search (18/18 cases in tools/emu/ai_near_search.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",

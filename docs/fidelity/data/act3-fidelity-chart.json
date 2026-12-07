@@ -1550,7 +1550,7 @@
         "mosquito2",
         "mosquito4"
       ],
-      "verdict": "DEVIATES",
+      "verdict": "MATCH",
       "unproven": false,
       "layers": {
         "stats": {
@@ -1575,12 +1575,11 @@
           "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
         },
         "melee_roll": {
-          "value": "UNTESTED",
-          "tag": "S",
-          "count": 100000,
-          "unproven": true,
-          "note": "physical roll 100,000 cases 0 differ (S); A1 El type stam 60 to 90 percent, 357 to 562: d2d no effect (V read), game side I ",
-          "partial": true
+          "value": "MATCH",
+          "tag": "V run",
+          "count": 4000,
+          "unproven": false,
+          "note": "physical roll 100,000 cases 0 differ (S); A1 El stamina drain ported upstream in 9baf321c1..ac114c90f (4,000 cases in tools/emu/monster_drain.py)"
         },
         "cadence": {
           "value": "UNTESTED",
@@ -1620,12 +1619,11 @@
           "note": "velocity base 75 percent, 122,646 cases x 2 seeds 0 differ (class-wide); not re-run here"
         },
         "special": {
-          "value": "DEVIATES",
-          "tag": "V read",
-          "count": null,
+          "value": "MATCH",
+          "tag": "V run",
+          "count": 2000,
           "unproven": false,
-          "note": "Mosquito skill (do 107, FUN_005cda00; table 0x7322b0 entry 107): game.exe strikes (FUN_0057c6c0) and heals the mosquito by a share of the damage; d2d has no do-function 107 (skills.hpp), so the aip4 percent of melee thinks that cast it do nothing (D2); effect size I",
-          "partial": true
+          "note": "Mosquito skill (srvstfunc 55 / srvdofunc 107, FUN_005cd910 / FUN_005cda00; issue #988) ported upstream in 4a0de480b / 07d4d619a / e6a1f340e; verified by 2,000 cases in tools/emu/mosquito_bite.py"
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -1739,8 +1737,8 @@
       "monster_ids": [
         "willowisp1"
       ],
-      "verdict": "DEVIATES",
-      "unproven": false,
+      "verdict": "UNTESTED",
+      "unproven": true,
       "layers": {
         "stats": {
           "value": "MATCH",
@@ -1764,11 +1762,11 @@
           "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
         },
         "melee_roll": {
-          "value": "DEVIATES",
-          "tag": "V read",
-          "count": 100000,
+          "value": "MATCH",
+          "tag": "V run",
+          "count": 4000,
           "unproven": false,
-          "note": "physical roll 0 differ (S); A1 El type mana 40 percent, 14 to 64: d2d types mana as -2, no effect (V read, D3), game side V read in act2 c D1 "
+          "note": "physical roll 100,000 cases 0 differ (S); A1 El mana drain ported upstream in 9baf321c1..ac114c90f (4,000 cases in tools/emu/monster_drain.py)"
         },
         "cadence": {
           "value": "UNTESTED",
@@ -2756,7 +2754,7 @@
       "monster_ids": [
         "wraith5"
       ],
-      "verdict": "DEVIATES",
+      "verdict": "MATCH",
       "unproven": false,
       "layers": {
         "stats": {
@@ -2781,11 +2779,11 @@
           "note": "stand 85,820 and aidel 55,268 cases 0 differ (class-wide; random inputs, not re-run here)"
         },
         "melee_roll": {
-          "value": "DEVIATES",
-          "tag": "V read",
-          "count": 100000,
+          "value": "MATCH",
+          "tag": "V run",
+          "count": 4000,
           "unproven": false,
-          "note": "physical roll 0 differ (S); A1 El type mana 70 percent, 50 to 107: d2d types mana as -2, no effect (gamedata_load.cpp:205-210, monsters.cpp:320-321, V read), game.exe writes the mana stats (FUN_005a4f50, S act2 c D1) (D3)"
+          "note": "physical roll 100,000 cases 0 differ (S); A1 El mana drain ported upstream in 9baf321c1..ac114c90f (4,000 cases in tools/emu/monster_drain.py)"
         },
         "cadence": {
           "value": "UNTESTED",

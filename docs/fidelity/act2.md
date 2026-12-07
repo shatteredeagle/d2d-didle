@@ -4,9 +4,14 @@
 
 ## State
 
-Families audited: 62. Verdicts: DEVIATES 2, MATCH 21, UNTESTED 39 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
+Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
 
 ## Updates
+
+### 2026-12-07
+
+- **A2B-F9 Black Locusts (`melee_element`) and A2C-C7 Wraith (`special`): MATCH (V run).** Upstream commits `9baf321c1`..`ac114c90f` ported monster `El` life, mana, and stamina drains (`FUN_005a4f50`, `FUN_0057a8e0`, `FUN_0057aa60`; verified by 4,000 cases in `tools/emu/monster_drain.py`). `A2B-F9` and `A2C-C7` move from `DEVIATES` to `MATCH` (`proven`).
+- **Act 2 AI searches (`A2B-F4`, `A2B-F6`, `A2B-F12`, `A2D-A2D1`):** fixed upstream in PR #997 (`a561fbcd4`, merged 2026-12-07) for Panther `BaseId` (`FUN_005b0d00`), Sand Raider `align == 0` (`FUN_005f06b0`), and Greater Mummy / Radament `friends` + `align != 2` + `udead` before `in_reach` + champion skip (`FUN_005f2a00`), verified by 16/16 `Game.exe` oracle cases (`tools/emu/act2_search.py`). Overall verdicts stay unchanged (`A2B-F6` `MATCH`; `A2B-F4`, `A2B-F12`, `A2D-A2D1` `UNTESTED` while Fire Hit / Resurrect / Bestow outcomes remain open).
 
 ### 2026-12-06
 
@@ -42,7 +47,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | A2B-F6 | Huntress (pantherwoman1) | MATCH | proven | M | M | M | M | M | - | U? | M | M | M | M | - | U? | - |
 | A2B-F7 | Spear Cat (slinger2) | MATCH | proven | M | M | M | M | M | U? | U? | M | M | M | M | U? | U? | M |
 | A2B-F8 | Maggots (sandmaggot1 Sand Maggot, sandmaggot2 Rock Worm) with their eggs, larvae and Coldworm's queen row | UNTESTED | UNPROVEN | M | M | M | M | M | U? | U? | M | M | U? | M | - | U? | M |
-| A2B-F9 | Black Locusts (swarm2) | DEVIATES | proven | M | M | M | M | M | - | U? | M | M | M | M | D | U? | - |
+| A2B-F9 | Black Locusts (swarm2) | MATCH | proven | M | M | M | M | M | - | U? | M | M | M | M | M | U? | - |
 | A2B-F10 | Scarabs (scarab1 Dung Soldier, scarab2 Sand Warrior, scarab3 Scarab) | UNTESTED | UNPROVEN | M | M | M | M | M | - | U? | M | M | U? | M | U? | U? | - |
 | A2B-F11 | Mummies (mummy1 Dried Corpse, mummy2 Decayed, mummy3 Embalmed) | MATCH | proven | M | M | M | M | M | - | U? | M | M | M | M | U? | U? | - |
 | A2B-F12 | Greater Mummy (unraveler1 Hollow One, unraveler2 Guardian) and Radament (class 229) | UNTESTED | UNPROVEN | M | M | M | M | M | U? | U? | M | M | U? | U? | U? | U? | M |
@@ -56,7 +61,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | A2C-C4 | Mummy | MATCH | proven | M | M | M | M | U? | - | M | M | M | U? | U? |  |  |  |
 | A2C-C5 | Greater Mummy | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |  |  |  |
 | A2C-C6 | Skeleton Mage | UNTESTED | UNPROVEN | M | U? | M | M | U? | U? | M | M | M | - | U? |  |  |  |
-| A2C-C7 | Wraith | DEVIATES | proven | M | M | M | M | U? | - | M | M | M | D | U? |  |  |  |
+| A2C-C7 | Wraith | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |  |  |  |
 | A2C-C8 | Goatman | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |  |  |  |
 | A2C-C9 | Vampire | UNTESTED | UNPROVEN | M | U? | M | M | U? | U? | M | M | M | U? | U? |  |  |  |
 | A2C-C10 | Pin Head | MATCH | proven | M | M | M | M | U? | - | M | M | M | U? | U? |  |  |  |

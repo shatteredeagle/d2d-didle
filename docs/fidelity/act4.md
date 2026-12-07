@@ -4,13 +4,14 @@
 
 ## State
 
-Families audited: 20. Verdicts: DEVIATES 1, MATCH 4, UNTESTED 15. Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
+Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
 
 ## Updates
 
-### 2026-12-06
+### 2026-12-07
 
-- **In progress (Gemini 4 Neon, 2026-12-06):** A4B2 Diablo (think, D1): upstream PR #994 open (`fix/diablo-think` — FUN_005e8810 difficulty gate `+0xc`, null target unit, and act 15 portal-prison `(0, id, 2)` arguments).
+- **A4B2 Diablo (think, D1): `UNTESTED` (`UNPROVEN`), think `MATCH` (`V run`).** Fixed upstream in PR #994 (`39b189c60` / `8caf3f3e6`, merged 2026-12-07) for `FUN_005e8810` difficulty gate `+0xc`, null target unit (`005e93b5..005e93cf`), and act 15 portal-prison `(0, id, 2)` args (`005e9655`). `A4B2` moves from `DEVIATES` to `UNTESTED` (`UNPROVEN`) while Diablo's skill effects, missile flight, and cadence stay open.
+- **A4F2 Vile Mother line (`special` young scan):** fixed upstream in PR #996 (`ce498c64e`, merged 2026-12-07) to use `FUN_005dc380` `near_distance` (18/18 oracle cases in `tools/emu/ai_near_search.py`). `A4F2` stays `UNTESTED` (`UNPROVEN`) while Nest outcomes remain open.
 
 ## Deviation table, one row per behaviour family
 
@@ -34,7 +35,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | A4F14 | Trapped Soul (trappedsoul1, trappedsoul2) | UNTESTED | UNPROVEN | M | M | M | M | U? | - | M | M | M | U? | U? |
 | A4F15 | Hell Meteor (hellmeteor, River of Flame) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | A4B1 | Izual (izual, Plains of Despair; quest boss) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
-| A4B2 | Diablo (diablo, Chaos Sanctuary; act boss) | DEVIATES | proven | M | D | M | M | U? | U? | M | M | M | U? | U? |
+| A4B2 | Diablo (diablo, Chaos Sanctuary; act boss) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | A4B3 | Hephasto the Armorer (superunique 41, class hephasto, Smith AI; River of Flame) | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
 | A4B4 | Chaos Sanctuary seal bosses: Grand Vizier of Chaos (fingermage3), Lord De Seis (doomknight3), Infector of Souls (megademon3) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | A4B5 | Act 4 field superuniques: Winged Death (megademon3), The Tormentor (willowisp3), Taintbreeder (vilemother2), Riftwraith the Cannibal (regurgitator2) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |

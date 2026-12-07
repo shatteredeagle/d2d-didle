@@ -4,9 +4,14 @@
 
 ## State
 
-Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
+Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
 
 ## Updates
+
+### 2026-12-07
+
+- **A1-F2 Fallen Shaman (`special` corpse search):** fixed upstream in PR #996 (`ce498c64e`, merged 2026-12-07) to use `FUN_005dc380` `near_distance` (accounting for corpse `SizeX`) verified by 18/18 `Game.exe` oracle cases (`tools/emu/ai_near_search.py`). `A1-F2` stays `UNTESTED` (`UNPROVEN`) while raise outcome and line-of-sight tests remain open.
+- **Shared combat / area filters (PR #995):** fixed upstream (`64df26649`, merged 2026-12-07) to match `FUN_0056bad0` / `FUN_0056b7e0` ally exclusion and integer-subtile `area_reach` across `area_damage`, Fury, Strafe, Static Field, Corpse Explosion, and `in_aura` (verified by 18/18 oracle cases).
 
 ### 2026-12-06
 

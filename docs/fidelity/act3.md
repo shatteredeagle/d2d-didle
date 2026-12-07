@@ -4,9 +4,16 @@
 
 ## State
 
-Families audited: 34. Verdicts: DEVIATES 3, MATCH 8, UNTESTED 23 (updated 2026-12-06, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
+Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
 
 ## Updates
+
+### 2026-12-07
+
+- **F17 Mosquito (`special` D2 and `melee_roll` stamina drain): MATCH (V run).** Upstream commits `4a0de480b` / `07d4d619a` / `e6a1f340e` ported Mosquito `srvstfunc 55` / `srvdofunc 107` (`FUN_005cd910` / `FUN_005cda00`; 2,000 cases in `tools/emu/mosquito_bite.py`, issue #988), and `9baf321c1`..`ac114c90f` ported monster `El` drains (`4,000` cases in `tools/emu/monster_drain.py`). `F17` moves from `DEVIATES` to `MATCH` (`proven`).
+- **F19 Gloam (`melee_roll` mana drain D3): `UNTESTED` (`UNPROVEN`).** Monster `El` mana drain fixed upstream (`9baf321c1`..`ac114c90f`, `4,000` cases in `tools/emu/monster_drain.py`); `melee_roll` moves from `D` to `M`, while `missiles_flight` / `special` stay `U?`.
+- **F30 Dark Shape (`melee_roll` mana drain D3): MATCH (V run).** Monster `El` mana drain fixed upstream (`9baf321c1`..`ac114c90f`, `4,000` cases in `tools/emu/monster_drain.py`); `melee_roll` moves from `D` to `M` and `F30` moves from `DEVIATES` to `MATCH` (`proven`).
+- **In progress (Gemini 4 Neon, 2026-12-07):** F3 Flayer Shaman (`FetishShaman` corpse search `FUN_005f99a0` at `005f9a1a`): enforce `align == 0` (`FUN_006259b0`) instead of `other.align == 1` in `components/game/ai/act3.cpp`.
 
 ### 2026-12-06
 
@@ -39,9 +46,9 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | F14 | Hell Swarm (Swarm AI) | UNTESTED | UNPROVEN | M | M | M | U? | U? | - | M | M | M | U? | U? |
 | F15 | Water Watcher limb and head (Tentacle, Tentacle Head AI) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | - | U? |
 | F16 | Night Lord, Dark Lord, Blood Lord (Vampire AI) | UNTESTED | UNPROVEN | M | M | M | U? | U? | U? | M | M | M | U? | U? |
-| F17 | Sucker, Feeder, Blood Wing (Mosquito AI) | DEVIATES | proven | M | M | M | U? | U? | - | M | M | M | D | U? |
+| F17 | Sucker, Feeder, Blood Wing (Mosquito AI) | MATCH | proven | M | M | M | M | U? | - | M | M | M | M | U? |
 | F18 | Swamp Dweller, Bog Creature, Slime Prince (Frog Demon AI) | UNTESTED | UNPROVEN | M | M | M | U? | U? | U? | M | M | M | U? | U? |
-| F19 | Gloam (Will-o-Wisp AI) | DEVIATES | proven | M | M | M | D | U? | U? | M | M | M | U? | U? |
+| F19 | Gloam (Will-o-Wisp AI) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | F20 | Arrow traps (Trap-LeftArrow, Trap-RightArrow AI) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | - | U? |
 | F21 | Jungle Hunter, Doom Ape, Temple Guard (Baboon AI) | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |
 | F22 | Flesh Hunter (Corrupt Rogue AI) and Sarina's row | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |
@@ -52,7 +59,7 @@ Layer cells: M matches, D deviates, U untested, - does not apply. A trailing `?`
 | F27 | Giant Lamprey (Sand Maggot AI) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | F28 | Serpent Magus (Claw Viper AI) | UNTESTED | UNPROVEN | M | M | M | U? | U? | - | M | M | M | U? | U? |
 | F29 | Wailing Beast (Brute AI) | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |
-| F30 | Dark Shape (Wraith AI) | DEVIATES | proven | M | M | M | D | U? | - | M | M | M | - | U? |
+| F30 | Dark Shape (Wraith AI) | MATCH | proven | M | M | M | M | U? | - | M | M | M | - | U? |
 | F31 | Infidel (Sand Raider AI) | UNTESTED | UNPROVEN | M | M | M | U? | U? | - | M | M | M | U? | U? |
 | F32 | High Council: Ismail Vilehand, Geleb Flamefinger, Bremm Sparkfist, Toorc Icefist, Wyand Voidfinger, Maffer Dragonhand (High Priest AI, Hydras) | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |
 | F33 | Mephisto (act boss, Durance of Hate 3) and the dummy spirit | UNTESTED | UNPROVEN | M | M | M | M | U? | U? | M | M | M | U? | U? |

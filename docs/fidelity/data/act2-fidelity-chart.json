@@ -1904,7 +1904,7 @@
           "tag": "V read",
           "count": 0,
           "unproven": true,
-          "note": "Fire Hit (srvstfunc 42, FUN_005cae40): the hit is its S1 damage; ported with addresses, never run; overlay and state 0x5a / 0x5b timing in the think V run"
+          "note": "Fire Hit (srvstfunc 42, FUN_005cae40): the hit is its S1 damage; ported with addresses, never run; overlay and state 0x5a / 0x5b timing in the think V run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py)."
         },
         "uniques_champions": {
           "value": "MATCH",
@@ -2122,7 +2122,7 @@
           "tag": "V run",
           "count": 1500,
           "unproven": false,
-          "note": "run pace 75 in the think; kin search is the feed (U, L12)"
+          "note": "run pace 75 in the think; kin search is the feed (U, L12) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py)."
         },
         "uniques_champions": {
           "value": "MATCH",
@@ -2363,7 +2363,7 @@
       "monster_ids": [
         "swarm2"
       ],
-      "verdict": "DEVIATES",
+      "verdict": "MATCH",
       "unproven": false,
       "layers": {
         "stats": {
@@ -2395,11 +2395,11 @@
           "note": "physical roll, to-hit, get-hit 100,000 / 100,000 / 100,672 cases 0 differ (monster-attack-trace)"
         },
         "melee_element": {
-          "value": "DEVIATES",
-          "tag": "V read",
-          "count": 0,
+          "value": "MATCH",
+          "tag": "V run",
+          "count": 4000,
           "unproven": false,
-          "note": "El1 stam (Stamina Drain, ElemTypes.txt D) 60 percent 72-90 percent of MonLvl damage on A1: d2d maps it to type -2 and never applies it (monsters.cpp:321, combat.cpp:1226); game side I; direction EASIER"
+          "note": "El1 stam (Stamina Drain, 60 percent, 72-90 percent of MonLvl damage on A1) ported upstream in 9baf321c1..ac114c90f; 4,000 cases in tools/emu/monster_drain.py"
         },
         "cadence": {
           "value": "MATCH",
@@ -2788,7 +2788,7 @@
           "tag": "V read",
           "count": 0,
           "unproven": true,
-          "note": "Resurrect2 corpse pick (low undead, within aip5, Radament aip5 + 10) and place test FUN_005fd470 mask 0x3c01 read two ways; raised unit full life, flags 0x4020000; Bestow heal; none run"
+          "note": "Resurrect2 corpse pick (low undead, within aip5, Radament aip5 + 10) and place test FUN_005fd470 mask 0x3c01 read two ways; raised unit full life, flags 0x4020000; Bestow heal; none run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -3777,7 +3777,7 @@
         "wraith3",
         "wraith4"
       ],
-      "verdict": "DEVIATES",
+      "verdict": "MATCH",
       "unproven": false,
       "layers": {
         "stats": {
@@ -3844,11 +3844,11 @@
           "note": "every MonStats row in WL and RN, two seeds (fid-monster-move); 0 differ"
         },
         "special": {
-          "value": "DEVIATES",
-          "tag": "V read",
-          "count": 0,
+          "value": "MATCH",
+          "tag": "V run",
+          "count": 4000,
           "unproven": false,
-          "note": "El1 mana 50/60 %: game.exe FUN_005a4f50 writes stats 0x3e/0x3f (0x5a53c7), d2d drops it (gamedata_load.cpp:210, combat.cpp:1226); also Act 1 Ghost and Wraith"
+          "note": "El1 mana drain (50/60 percent) ported upstream in 9baf321c1..ac114c90f; FUN_005a4f50 / 0057a8e0 / 0057aa60 verified by 4,000 cases in tools/emu/monster_drain.py"
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -4645,7 +4645,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "raise (Resurrect2), Bestow, death kill-around and missile 347: read on both sides, game side V run by boss_deaths.py WANT lines, d2d S tests; raise outcome and search not compared (D9, D11)",
+          "note": "raise (Resurrect2), Bestow, death kill-around and missile 347: read on both sides, game side V run by boss_deaths.py WANT lines, d2d S tests; raise outcome and search not compared (D9, D11) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py).",
           "partial": true
         },
         "uniques_champions": {

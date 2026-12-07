@@ -207,7 +207,7 @@
      "tag": "V read",
      "count": null,
      "unproven": true,
-     "note": "Nest (Skill1, do-func 91, d2d kNest FUN_005cbe00): the lay spot search FUN_005f9e30 (eight tries, FUN_005fd350), the young's class and count, d2d feeds them from game/ai/act4.cpp:2-8; Nest is never usable through the generic gate (FUN_005fd470 id 0xa7); outcome never run"
+     "note": "Nest (Skill1, do-func 91, d2d kNest FUN_005cbe00): the lay spot search FUN_005f9e30 (eight tries, FUN_005fd350), the young's class and count, d2d feeds them from game/ai/act4.cpp:2-8; Nest is never usable through the generic gate (FUN_005fd470 id 0xa7); outcome never run PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in VileMother young scan (18/18 cases in tools/emu/ai_near_search.py)."
     },
     "uniques_champions": {
      "value": "UNTESTED",
@@ -1508,8 +1508,8 @@
    "monster_ids": [
     "diablo"
    ],
-   "verdict": "DEVIATES",
-   "unproven": false,
+   "verdict": "UNTESTED",
+   "unproven": true,
    "layers": {
     "stats": {
      "value": "MATCH",
@@ -1519,11 +1519,11 @@
      "note": "real Normal units of this family from game.exe's room fill: level, life range, exp, defence, six resists 0 differ vs the compared d2d build rows (a4_stats.sh); all 734 rows 242,220 cases 0 differ (S monster-stats-trace R1)"
     },
     "think": {
-     "value": "DEVIATES",
+     "value": "MATCH",
      "tag": "V run",
      "count": 3000,
      "unproven": false,
-     "note": "72 of 3,000 differ (seed 20261206): act 4 skill cast with no unit and act 15 unit fields, the signature of covmonai2 D4 (pending Skill1 with the target gone, FUN_005dead0 third argument) and D5; the rest of the 72 not isolated (I); other cases 2,928 equal"
+     "note": "fixed upstream in PR #994 (39b189c60 / 8caf3f3e6, merged 2026-12-07): FUN_005e8810 difficulty gate +0xc, null target unit (005e93b5..005e93cf), and act 15 portal-prison args (005e9655); 3,000 oracle cases 0 differ"
     },
     "wake": {
      "value": "MATCH",
