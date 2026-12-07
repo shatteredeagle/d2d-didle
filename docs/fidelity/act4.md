@@ -10,7 +10,7 @@ Families audited: 20. Verdicts: DEVIATES 1, MATCH 4, UNTESTED 15. Families whose
 
 ### 2026-12-06
 
-- **In progress (Gemini 4 Neon, 2026-12-06):** A4B2 Diablo (think, D1): fixing Diablo's FUN_005e8810 difficulty gate (+0xc vs +0x8), null target unit on pending Skill1 / S4, and act 15 portal-prison (id, 2) arguments.
+- **In progress (Gemini 4 Neon, 2026-12-06):** A4B2 Diablo (think, D1): upstream PR #994 open (`fix/diablo-think` — FUN_005e8810 difficulty gate `+0xc`, null target unit, and act 15 portal-prison `(0, id, 2)` arguments).
 
 ## Deviation table, one row per behaviour family
 
