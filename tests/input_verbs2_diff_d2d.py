@@ -319,6 +319,9 @@ try:
     # (a Fallen Shaman by the Cold Plains waypoint fires about every 1.3 s), so after one the two sessions' seeds differ by
     # how long each stood there, a wall-clock difference, and the axe (ethereal) and gold rolls with them. In town both
     # seeds are still the same.
+    # Away from Charsi first: the sales over the purse cap left their gold at his feet, and the click path's walk would take it.
+    for s in (verb, ref):
+        warp_near(s, next(n for n in npcs(s) if n[0] == "Waypoint"))
     for s in (verb, ref):
         s.cmd("debug give hax"); time.sleep(0.6)
     gv, gr = ground_of(verb, "hax"), ground_of(ref, "hax")
