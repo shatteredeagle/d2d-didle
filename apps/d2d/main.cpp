@@ -57,6 +57,7 @@
 #include <language.hpp>
 #include <log.hpp>
 #include <log_file.hpp>
+#include <save_file.hpp>
 #include <mpq.hpp>
 #include <framefeed.hpp>
 #include <palette.hpp>
@@ -2257,6 +2258,7 @@ int main(int argc, char** argv) try {
     if (const auto exit_code = parse_options(argc, argv, options)) return *exit_code;
     g_touch_controls = options.touch_controls;
     d2d::client::DebugVerbs::set_lab_verbs(options.lab_verbs);
+    d2d::d2s::save_fault_hook_allowed() = options.lab_verbs;   // D2D_SAVE_FAIL_AFTER (lab drill) only with --lab-verbs
     d2d::mpq::overlay::configured_dir() = options.overlay_dir;
     d2d::rules::ladder_runewords() = options.ladder_runewords;
     if (options.ladder_runewords) d2d::log::info("ladder runewords: on (d.idle mode)");

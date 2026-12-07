@@ -7,11 +7,19 @@
 // A checked std::ofstream isn't enough: a save small enough to sit in the
 // stream's buffer reaches the disk only at the close, so a full disk shows up
 // there, after the check, and a short temp file was renamed over the live one.
+//
+// didle lab patch (fault hook, ported back 2026-12-06): D2D_SAVE_FAIL_AFTER=<n>
+// makes every save-file write fail with ENOSPC once <n> bytes of that file are
+// written (0: the first write fails), for the save_atomic drill. It is read
+// only while save_fault_hook_allowed() is on, which main sets from --lab-verbs
+// (default off); unset or not a number: no effect.
 #pragma once
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <span>
@@ -31,7 +39,22 @@
 
 namespace d2d::d2s {
 
+// The lab fault hook's switch (main: --lab-verbs). Off by default.
+inline bool& save_fault_hook_allowed() {
+    static bool allowed = false;
+    return allowed;
+}
+
 namespace detail {
+// D2D_SAVE_FAIL_AFTER as a byte count, or -1 (hook off, unset, not a number).
+inline long long save_fail_after() {
+    if (!save_fault_hook_allowed()) return -1;
+    const char* text = std::getenv("D2D_SAVE_FAIL_AFTER");
+    if (!text || !*text) return -1;
+    char* end = nullptr;
+    const long long value = std::strtoll(text, &end, 10);
+    return end && *end == '\0' && value >= 0 ? value : -1;
+}
 inline std::string errno_text(const char* what, const std::filesystem::path& path, int code) {
     return std::string(what) + " " + path.string() + ": " + std::strerror(code) + " (errno " + std::to_string(code) + ")";
 }
@@ -41,11 +64,21 @@ inline std::string errno_text(const char* what, const std::filesystem::path& pat
 inline std::string write_file_atomic(const std::filesystem::path& file, std::span<const std::byte> bytes) {
     namespace fs = std::filesystem;
     const fs::path tmp = file.string() + ".tmp";
+    const long long fail_after = detail::save_fail_after();
 #ifdef D2D_SAVE_FILE_STDIO
     std::FILE* out = std::fopen(tmp.string().c_str(), "wb");
     if (!out) return detail::errno_text("open", tmp, errno);
     int code = 0;
-    if (std::fwrite(bytes.data(), 1, bytes.size(), out) != bytes.size()) code = errno ? errno : EIO;
+    for (std::size_t done = 0; done < bytes.size();) {
+        std::size_t chunk = bytes.size() - done;
+        if (fail_after >= 0) {
+            if (done >= std::size_t(fail_after)) { code = ENOSPC; break; }
+            chunk = std::min(chunk, std::size_t(fail_after) - done);
+        }
+        const auto wrote = std::fwrite(bytes.data() + done, 1, chunk, out);
+        done += wrote;
+        if (wrote != chunk) { code = errno ? errno : EIO; break; }
+    }
     if (!code && std::fflush(out) != 0) code = errno ? errno : EIO;
     if (std::fclose(out) != 0 && !code) code = errno ? errno : EIO;
     if (code) {
@@ -62,7 +95,12 @@ inline std::string write_file_atomic(const std::filesystem::path& file, std::spa
         return detail::errno_text(what, tmp, code);
     };
     for (std::size_t done = 0; done < bytes.size();) {
-        const auto wrote = ::write(handle, bytes.data() + done, bytes.size() - done);
+        std::size_t chunk = bytes.size() - done;
+        if (fail_after >= 0) {
+            if (done >= std::size_t(fail_after)) return fail("write", ENOSPC);
+            chunk = std::min(chunk, std::size_t(fail_after) - done);
+        }
+        const auto wrote = ::write(handle, bytes.data() + done, chunk);
         if (wrote < 0 && errno == EINTR) continue;
         if (wrote < 0) return fail("write", errno);
         if (wrote == 0) return fail("write", EIO);

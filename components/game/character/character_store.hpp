@@ -15,6 +15,7 @@
 #include <d2s_write.hpp>
 #include <rules.hpp>
 #include <save_file.hpp>
+#include <log.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -96,7 +97,10 @@ private:
         fs::path bak = file;
         bak.replace_extension(".d2s.bak");
         if (!raw.empty() && !fs::exists(bak)) fs::copy_file(file, bak, error);
-        if (const auto why = d2d::d2s::write_file_atomic(file, out); !why.empty()) return "couldn't replace " + file.string() + ": " + why;
+        if (const auto why = d2d::d2s::write_file_atomic(file, out); !why.empty()) {
+            d2d::log::error("SAVE FAILED, kept the previous {}: {}", file.string(), why);
+            return "couldn't replace " + file.string() + ": " + why;
+        }
         return {};
     }
 };
