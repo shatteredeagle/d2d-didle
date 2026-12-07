@@ -75,6 +75,18 @@ def digest(s):
     return s.cmd("dump player stats items").split("\n")
 
 
+def settle(s):
+    """Wait for one World tick after the last write. The write verbs change the World's character; `dump` and `state` read the
+    client's copy, which a View brings only after a tick (ClientSession::publish, 40 ms), while the channel is pumped every frame.
+    `debug minions` reports the World's own tick, and a later pump seeing it advance had a tick and its publish in between."""
+    tick = lambda: json.loads(s.cmd("debug minions").split("\n")[0])["tick"]
+    t0 = tick()
+    deadline = time.time() + 20
+    while tick() <= t0:
+        assert time.time() < deadline, "the World did not tick"
+        time.sleep(0.01)
+
+
 def gold_state(s):
     return re.search(r" gold=(\d+)", s.cmd("state")).group(1)
 
@@ -93,17 +105,17 @@ for extra in ([], ["--lab-verbs"]):
 s = Session(["--vault-pay", "--lab-verbs"])
 try:
     check("vault.paygold" in s.cmd("caps"), "caps lists vault.paygold with the flag")
-    s.cmd("debug stat 14 777"); s.cmd("debug stat 15 7200")
+    s.cmd("debug stat 14 777"); s.cmd("debug stat 15 7200"); settle(s)
     before = digest(s); purse = gold_state(s)
     check(purse == "777", "purse is 777 before: " + purse)
-    r = s.pay(5800, "order-1")
+    r = s.pay(5800, "order-1"); settle(s)
     check(isinstance(r, dict) and r["ok"] and r["paid"] == 5800 and r["stash_before"] == 7200 and r["stash_after"] == 1400 and r["order"] == "order-1", f"pays 5800 from 7200: {r}")
     after = digest(s)
     diff = [(a, b) for a, b in zip(before, after) if a != b]
     check(len(before) == len(after) and 1 <= len(diff) <= 2, f"digest differs in {len(diff)} line(s) only: {diff[:2]}")
     check(all("7200" in a and "1400" in b for a, b in diff), "the differing line carries only the stash gold 7200 -> 1400")
     check(gold_state(s) == "777", "purse unchanged")
-    r = s.pay(5800, "order-1")
+    r = s.pay(5800, "order-1"); settle(s)
     check(isinstance(r, dict) and r["paid"] == 0 and r["already"] is True and r["stash_after"] == 1400, f"repeat of order-1 pays 0, already: {r}")
     check(digest(s) == after, "repeat leaves the digest as it was")
     r = s.pay(1401, "order-2")
@@ -113,6 +125,7 @@ try:
         check(isinstance(r, str) and r.startswith("err amount"), f"amount {bad!r} refused")
     check(s.cmd("debug paygold 5").startswith("err debug paygold"), "missing order id: usage")
     check(s.cmd("debug paygold 5 bad/id").startswith("err order id"), "bad order id refused")
+    settle(s)
     check(digest(s) == after, "refusals leave the digest as it was")
     r = s.pay(1400, "order-4")
     check(isinstance(r, dict) and r["stash_after"] == 0, "pays the whole stash exactly")
@@ -129,6 +142,7 @@ for extra, env in ((["--vault-pay", "--lockstep"], {}), (["--vault-pay"], {"D2BO
         r = s.cmd("debug paygold 100 m1")
         check(r.startswith("err measured run"), f"measured run {extra[1:] or env} refuses: {r.strip()[:50]}")
         if "--lockstep" not in extra:   # lockstep applies a stat write only at the next step
+            settle(s)
             check('"stash_gold":500' in "\n".join(digest(s)), "stash unchanged in a measured run")
     finally:
         s.close()
