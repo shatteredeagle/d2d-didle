@@ -69,6 +69,25 @@ int main() {
         assert(!why.empty() && why.find("Hero.d2s.tmp") != std::string::npos);
         assert(read_all(file) == second && !fs::exists(tmp));
     }
+
+    // The lab fault hook (didle): D2D_SAVE_FAIL_AFTER does nothing while the
+    // switch is off (the default, no --lab-verbs); on, the write fails with
+    // ENOSPC and the live file is kept; not a number: off.
+    ::setenv("D2D_SAVE_FAIL_AFTER", "100", 1);
+    assert(!d2d::d2s::save_fault_hook_allowed());
+    const auto third = bytes_of(1600, 3);
+    assert(d2d::d2s::write_file_atomic(file, third).empty() && read_all(file) == third);
+    d2d::d2s::save_fault_hook_allowed() = true;
+    for (const char* limit : { "0", "100" }) {
+        ::setenv("D2D_SAVE_FAIL_AFTER", limit, 1);
+        const auto why = d2d::d2s::write_file_atomic(file, bytes_of(1800, 4));
+        assert(why.find("errno 28") != std::string::npos);
+        assert(read_all(file) == third && !fs::exists(tmp));
+    }
+    ::setenv("D2D_SAVE_FAIL_AFTER", "junk", 1);
+    assert(d2d::d2s::write_file_atomic(file, second).empty() && read_all(file) == second);
+    ::unsetenv("D2D_SAVE_FAIL_AFTER");
+    d2d::d2s::save_fault_hook_allowed() = false;
 #endif
     std::printf("save_file: ok\n");
     fs::remove_all(dir);
