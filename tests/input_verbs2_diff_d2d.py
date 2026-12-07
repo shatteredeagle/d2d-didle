@@ -314,6 +314,31 @@ try:
     close_panels(verb); close_panels(ref)
     step("sell", "refusal: no window open", verb, ref, lambda s: s.cmd(f"sell {pick}") if pick else "err closed\n", lambda s, rep: None, noop=True, expect="err closed", nopos=True)
 
+    # ---- pickup: an item and a gold pile (in town: no monster keeps the hero busy) ---------------------------------------------------------------------------
+    # Before any field visit: `debug give` rolls on the game seed, and in the field a monster's server missiles draw it too
+    # (a Fallen Shaman by the Cold Plains waypoint fires about every 1.3 s), so after one the two sessions' seeds differ by
+    # how long each stood there, a wall-clock difference, and the axe (ethereal) and gold rolls with them. In town both
+    # seeds are still the same.
+    for s in (verb, ref):
+        s.cmd("debug give hax"); time.sleep(0.6)
+    gv, gr = ground_of(verb, "hax"), ground_of(ref, "hax")
+    assert gv[0] == gr[0], (gv, gr)
+    step("pickup", "refusal: beyond the maximum", verb, ref, lambda s: s.cmd(f"pickup {gv[0]} 0.0001"), lambda s, rep: None, noop=True, expect="err far", nopos=True) if gv else None
+    step("pickup", "an axe from the floor: verb vs click on the item", verb, ref, lambda s: s.cmd(f"pickup {gv[0]}"),
+         lambda s, rep: (s.cmd(f"move {gr[1]} {gr[2]}"), time.sleep(0.6), s.cmd(f"click {gr[1]} {gr[2]}")), wait=5.0, expect="{", nopos=True)
+    for s in (verb, ref):      # a purse over the level's cap (clvl x 10000) takes no more gold: bring it under
+        s.cmd("debug stat 14 100")
+    for s in (verb, ref):      # the pile lands at a fixed spot, not at the feet: stand 3 cells from it
+        s.cmd("debug give gld"); time.sleep(0.6)
+        piles = [l.split("\t") for l in s.cmd("ground").splitlines() if l.startswith("gld")]
+        s.cmd(f"debug warp {float(piles[-1][5]) + 3:.2f} {float(piles[-1][6]):.2f}"); time.sleep(0.8)
+    try:
+        gdv, gdr = ground_of(verb, "gld"), ground_of(ref, "gld")
+        step("pickup", "a gold pile: verb vs click on it", verb, ref, lambda s: s.cmd(f"pickup {gdv[0]}"),
+             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=6.0, expect="{", nopos=True)
+    except AssertionError as e:
+        print("SKIPPED gold pile: " + str(e)[:80])
+    step("pickup", "refusal: no such item on the floor", verb, ref, lambda s: s.cmd("pickup 99999"), lambda s, rep: None, noop=True, expect="err item", nopos=True)
     # ---- waypoint: Rogue Encampment -> Cold Plains -> back -----------------------------------------------------------
     close_panels(verb); close_panels(ref)
     step("waypoint", "refusal: panel closed", verb, ref, lambda s: s.cmd("waypoint 3"), lambda s, rep: None, noop=True, expect="err closed", nopos=True)
@@ -355,27 +380,6 @@ try:
     here = next(p for p in pv if p["here"])
     step("portal", "field to town: verb vs interact -2000-k", verb, ref, lambda s: s.cmd(f"portal {here['which']}"),
          lambda s, rep: s.cmd(f"cmd interact {-2000 - here['which']}"), wait=6.0, expect="{")
-    # ---- pickup: an item and a gold pile (in town: no monster keeps the hero busy) ---------------------------------------------------------------------------
-    for s in (verb, ref):
-        s.cmd("debug give hax"); time.sleep(0.6)
-    gv, gr = ground_of(verb, "hax"), ground_of(ref, "hax")
-    assert gv[0] == gr[0], (gv, gr)
-    step("pickup", "refusal: beyond the maximum", verb, ref, lambda s: s.cmd(f"pickup {gv[0]} 0.0001"), lambda s, rep: None, noop=True, expect="err far", nopos=True) if gv else None
-    step("pickup", "an axe from the floor: verb vs click on the item", verb, ref, lambda s: s.cmd(f"pickup {gv[0]}"),
-         lambda s, rep: (s.cmd(f"move {gr[1]} {gr[2]}"), time.sleep(0.6), s.cmd(f"click {gr[1]} {gr[2]}")), wait=5.0, expect="{", nopos=True)
-    for s in (verb, ref):      # a purse over the level's cap (clvl x 10000) takes no more gold: bring it under
-        s.cmd("debug stat 14 100")
-    for s in (verb, ref):      # the pile lands at a fixed spot, not at the feet: stand 3 cells from it
-        s.cmd("debug give gld"); time.sleep(0.6)
-        piles = [l.split("\t") for l in s.cmd("ground").splitlines() if l.startswith("gld")]
-        s.cmd(f"debug warp {float(piles[-1][5]) + 3:.2f} {float(piles[-1][6]):.2f}"); time.sleep(0.8)
-    try:
-        gdv, gdr = ground_of(verb, "gld"), ground_of(ref, "gld")
-        step("pickup", "a gold pile: verb vs click on it", verb, ref, lambda s: s.cmd(f"pickup {gdv[0]}"),
-             lambda s, rep: (s.cmd(f"move {gdr[1]} {gdr[2]}"), time.sleep(0.6), s.cmd(f"click {gdr[1]} {gdr[2]}")), wait=6.0, expect="{", nopos=True)
-    except AssertionError as e:
-        print("SKIPPED gold pile: " + str(e)[:80])
-    step("pickup", "refusal: no such item on the floor", verb, ref, lambda s: s.cmd("pickup 99999"), lambda s, rep: None, noop=True, expect="err item", nopos=True)
     pv = jline(verb.cmd("portal"))["portals"]
     twin = next(p for p in pv if p["here"])
     step("portal", "town to field (the twin)", verb, ref, lambda s: s.cmd(f"portal {twin['which']}"),
