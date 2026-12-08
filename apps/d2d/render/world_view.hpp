@@ -103,6 +103,9 @@ struct Unit {
     std::optional<int> name_offset;      // an object's hover name sits this far over its feet, not over its frame (Npc::name_offset)
     std::uint32_t overlay_start = 0;
     int label_rank = -1;                 // a ground item's place in Show Items' walk (rank_ground_labels), -1: in no near room, no label
+    // The cursor pick's weighing (rules::CursorUnit): its type's rank (0x711f98), and a door's mode and axis.
+    int pick_rank = 0;
+    bool door = false, door_open = false, door_on_y = false;
 };
 
 
@@ -122,7 +125,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                   std::uint32_t elapsed_ms = 0,
                   std::span<const Unit> units = {},
                   int mouse_x = -1, int mouse_y = -1,
-                  std::pair<const Unit*, std::array<int, 4>>* hovered = nullptr,
+                  std::vector<std::pair<const Unit*, std::array<int, 4>>>* hits = nullptr,   // each named unit under the mouse, back to front
                   const Lighting* light = nullptr, d2d::rules::Rain* rain = nullptr,
                   std::vector<std::pair<const Unit*, std::array<int, 2>>>* items = nullptr);
 

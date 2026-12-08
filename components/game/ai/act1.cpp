@@ -31,8 +31,9 @@ struct Act1Ai : ThinkCtx {
     }
     // A Shaman's corpse (FUN_005dd0b0, the last found): a unique's
     // (FUN_005a0180 mask 8, not 4; FUN_005f1380) any Fallen's or Shaman's
-    // not unique; else its own group's (FUN_005dcda0) within aip4 (squared,
-    // FUN_005dc380). Either way in DD, not yet gone. A unique's (FUN_005f1440) walks the
+    // not unique; else its own group's (FUN_005dcda0) comparing linear
+    // FUN_005dc380 (near_distance(..., type_info.size)) against aip4 * aip4.
+    // Either way in DD, not yet gone. A unique's (FUN_005f1440) walks the
     // near rooms (FUN_005dd0b0 mode 1: near_order), the rest its group
     // (mode 9: FUN_005dd050 -> FUN_0058f380 on FUN_005dcda0).
     // The group list runs newest first (FUN_0058f100 adds at its head, as
@@ -52,7 +53,7 @@ struct Act1Ai : ThinkCtx {
             const int off_x = subtile(other.unit.x) - x, off_y = subtile(other.unit.y) - y;
             const int base = game_data.monsters.types[std::size_t(other.type)].base;
             return unique(monster) ? d2d::rules::shaman_corpse_reach(base, other.boss == Boss::champion, unique(other), off_x, off_y, input.aip[3])
-                                   : other.leader == int(self) && off_x * off_x + off_y * off_y <= input.aip[3] * input.aip[3];
+                                   : other.leader == int(self) && d2d::rules::near_distance(off_x, off_y, type_info.size) <= input.aip[3] * input.aip[3];
         };
         if (unique(monster)) {
             if (const auto order = near_order(corpse_for); !order.empty()) corpse = order.back();
@@ -81,11 +82,15 @@ struct Act1Ai : ThinkCtx {
         monster.skill_x = down ? x : target_x; monster.skill_y = down ? target_y : y;
         if (monster.skill_x != x || monster.skill_y != y) turn_to(unit, monster.skill_x, monster.skill_y);   // FUN_00621c00 only off its own subtile
     }
-    // Andariel's spray and bolt (her rules think gives their Skills.txt
-    // ids): the spray in SC (SQ: seq_andarielspray plays SC), the bolt in A1.
+    // Andariel's spray and bolt (her rules think gives the slot, Skill1 or
+    // Skill2): the slot's Skills.txt id, the spray in SC (SQ:
+    // seq_andarielspray plays SC), anything else in A1.
     bool andariel_skill() {
         if (act.act != d2d::rules::MonAct::skill) return false;
-        use(act.n == d2d::rules::kAndrialSpray ? "SC" : "A1", act.n);
+        const auto slot = std::size_t(std::max(act.n, 0));
+        if (slot >= type_info.skill.size() || type_info.skill[slot].empty()) return false;
+        const int skill = skill_id(game_data, type_info.skill[slot]);
+        use(skill == d2d::rules::kAndrialSpray ? "SC" : "A1", skill);
         return true;
     }
 };

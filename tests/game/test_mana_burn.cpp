@@ -16,6 +16,7 @@
 #include <ai/units.hpp>
 #include <character.hpp>
 #include <character_store.hpp>
+#include <combat.hpp>
 #include <d2s.hpp>
 #include <d2s_items.hpp>
 #include <fight.hpp>
@@ -23,6 +24,8 @@
 #include <gamedata_load.hpp>
 #include <level.hpp>
 #include <level_ids.hpp>
+#include <monsters.hpp>
+#include <montypes.hpp>
 #include <rules.hpp>
 #include <uniques.hpp>
 #include <world.hpp>
@@ -37,6 +40,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace d2d::game;
@@ -108,6 +112,17 @@ int main(int argc, char** argv) try {
                                                   std::array{ 1, 2, 5007, 70177 }, std::array{ 0, 5, 5007, 70177 }, std::array{ 60, 111, 5007, 7213601 }, std::array{ 0, 0, 7, 0 } })
             assert(roll(least, most, unsigned(seed)) == fine);
     }
+    if (!oracle) {   // an El mana drain of 2..4 and Mana Burn 1..3: one roll over the summed stats 0x3e / 0x3f (FUN_0057b7d0)
+        d2d::rules::MonStats attacker;
+        attacker.a1_min = attacker.a1_max = 5;
+        attacker.elements[0] = { d2d::rules::kElManaDrain, 100, 2, 4, 0, "A1" };
+        attacker.mana_burn_min = 1; attacker.mana_burn_max = 3;
+        d2d::rules::Rng seed(4242), expect(4242);
+        const auto taken = d2d::rules::monster_blow(d2d::rules::Fighter{}, 1, d2d::rules::Motion::standing, attacker, false, seed, false, true, true);
+        const int low = (1 << 16) + (2 << 8), high = (3 << 16) + (4 << 8);
+        assert(taken.mana_drain_fine == low + int(expect(unsigned(high - low))));
+        assert(seed.low == expect.low && seed.high == expect.high);
+    }
     const char* mpq_dir = std::getenv("D2_MPQ_DIR");
     const char* home = std::getenv("HOME");
     const fs::path data_dir = mpq_dir ? fs::path(mpq_dir) : fs::path(home ? home : "") / "Workspace/private/diablo2";
@@ -140,6 +155,12 @@ int main(int argc, char** argv) try {
             side[0].mana_burn = int(burn);
             world.fight.hurt_side(side, 2000 * kTickMs);
             assert(mana == after);
+        }
+        // MonStats El types with no damage field (FUN_005a4f50): the Wraith's mana, the Black Locust's stamina, the Thorned Hulk's stun.
+        for (const auto& [id, kind] : { std::pair{ "wraith1", d2d::rules::kElManaDrain }, std::pair{ "swarm1", d2d::rules::kElStaminaDrain },
+                                        std::pair{ "thornhulk1", d2d::rules::kElStun } }) {
+            const auto row = data->monsters.by_id.find(id);
+            assert(row != data->monsters.by_id.end() && data->monsters.types[row->second].el_type[0] == kind);
         }
         // A Normal level 9 unique (MonLvl damage 7 x MonUMod 66 % / 100 %: 4..7 points) takes 1,024 to 1,792 mana a hit.
         const auto fine = burned(*data, world, int(zombie->second), 4, 7, 7);

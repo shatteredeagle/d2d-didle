@@ -31,6 +31,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -273,7 +274,15 @@ auto Fight::absorb(Foe& foe, std::uint32_t now_ms) -> int {
             d2d::rules::EnergyShield shield{ calc(*skill, skill->calc[0], energy_shield->level), std::max(calc(*skill, skill->calc[1], energy_shield->level), 1),
                                              actor->character.stats.values[kMana] };
             const std::int64_t loose = fine - blows_fine();
-            d2d::rules::energy_shield_blows(foe.blows, shield);
+            // FUN_0057c6c0 runs a record whole before the next (FUN_0057d4f0): its shield, then its mana drain
+            // (FUN_0057aa60, under one point left is none), so the next record's shield has that much less.
+            for (auto& blow : foe.blows) {
+                d2d::rules::energy_shield_blows(std::span(&blow, 1), shield);
+                if (blow.mana_drain_fine <= 0) continue;
+                blow.mana_found = shield.mana;
+                if ((shield.mana -= blow.mana_drain_fine) < 0x100) shield.mana = 0;
+                foe.mana_burn -= blow.mana_drain_fine;
+            }
             fine += blows_fine() - before_shield;
             if (loose > 0) fine -= shield.take(int(std::min<std::int64_t>(loose, 0x7fffffff)));
             actor->character.stats.values[kMana] = shield.mana;
@@ -521,16 +530,17 @@ auto Fight::buff_tick(std::uint32_t now_ms) -> void {
 // there (FUN_004cd540, flags 3: the spot, the target the spot plus (spot y, -spot x), a quarter turn on),
 // the unit its owner; its height rand(cltcalc2) (+0x118) on the seed (FUN_004da1d0's z, up), and its data
 // +0x28 / +0x2c the unit's subtile, the centre missile do 60 (FUN_004d8400) circles (missiles_update).
-// ponytail: the player's client unit seed is seeded from its room at the first use here, not from the client
-// unit's making; a joined client draws no debris.
+// The state is the player's own, or on a joined game the host's (Hero::host_states). The seed is the
+// client player's, made with it (World::make_client_player).
 auto Fight::hurricane_debris(std::uint32_t now_ms) -> void {
         const auto* state = state_of("hurricane");
+        for (const auto& [name, held] : actor->host_states)
+            if (!state && name == "hurricane") state = &held;
         const auto* skill = state ? game_data->skills.get(state->skill) : nullptr;
         if (!skill || in_town(level)) return;
         auto& unit = actor->player;
         const int room = room_of(*level, unit.x, unit.y);
         if (room < 0) return;
-        if (!unit.client_seeded) { unit.client_seed = client_unit_seed(*level, room); unit.client_seeded = true; }
         auto& seed = unit.client_seed;
         auto client_env = calc_env();                   // the calcs' rand() steps the client seed, never the game's
         client_env.rng = &seed;

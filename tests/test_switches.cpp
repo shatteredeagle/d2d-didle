@@ -113,6 +113,13 @@ int main() try {
         expect_ignored(translated, {});
     }
     {
+        // -direct is d2d's --direct. -txt is what d2d does already (it reads
+        // the .txt, game.exe the .bin): dropped with a note, not "not supported".
+        const auto translated = run({"d2d", "-direct", "-txt", "-DIRECT"});
+        expect_argv(translated, {"d2d", "--direct", "--direct"});
+        expect_ignored(translated, {"game.exe switch -txt ignored: d2d reads the .txt tables already, and writes no .bin (deviations.md)"});
+    }
+    {
         const auto translated = run({"d2d", "-windowed", "-window", "-w"});
         expect_argv(translated, {"d2d"});
         expect_ignored(translated, {ignored_exact("-windowed"), ignored_exact("-window"), ignored_exact("-w")});

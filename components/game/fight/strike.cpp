@@ -453,14 +453,18 @@ auto Fight::update_fighters(std::uint32_t now_ms) -> void {
         auto& panel = actor->character.panel;
         for (std::size_t k = 0; k < 4; ++k) panel.res[kPanelRes[k]] = std::max(actor->player_combat.res[k], -100);
         panel.defense = actor->player_combat.defense;
-        for (const std::size_t attribute : { kStr, kEne, kDex, kVit }) panel.bonus[attribute] += st_sum[attribute];
+        for (const std::size_t attribute : { kStr, kEne, kDex, kVit }) {
+            panel.bonus[attribute] += st_sum[attribute];
+            actor->attributes_not_gear[attribute] = st_sum[attribute];
+            for (const auto& passive : passives)
+                if (passive.itype.empty() && passive.stat == int(attribute)) actor->attributes_not_gear[attribute] += passive.value;
+        }
         panel.bonus[kMaxLife] += actor->bo_life >> 8; panel.bonus[kMaxMana] += actor->bo_mana >> 8; panel.bonus[kMaxStamina] += actor->stamina_share >> 8;
         std::vector<std::string_view> active;
         for (const auto& state : states) if (const auto* skill = game_data->skills.get(state.skill)) active.push_back(skill->aurastate);
         for (const auto& aura : friendly_auras(actor->player.x, actor->player.y)) active.push_back(aura.skill->aurastate);
         if (const auto* curse = game_data->skills.get(actor->curses[0].skill); curse && now_ms < actor->curses[0].until) active.push_back(curse->auratarget);
-        if (now_ms < actor->potion_states[0].until) active.push_back("antidote");
-        if (now_ms < actor->potion_states[1].until) active.push_back("thawing");
+        for (const auto& state : actor->potion_states) if (now_ms < state.until) active.push_back(state.state);
         if (const int row = actor->boost.shrine; now_ms < actor->boost.until && row > 0 && std::size_t(row) < game_data->shrines.size())
             active.push_back(d2d::rules::shrine_state(game_data->shrines[std::size_t(row)].code));
         for (const auto name : active)
@@ -611,9 +615,22 @@ auto Fight::pets_recap() -> void {
         for (auto index = cut.rbegin(); index != cut.rend(); ++index) actor->pets.erase(actor->pets.begin() + std::ptrdiff_t(*index));
     }
 
+// The unit's stats are live in game.exe: a command that moves gear changes them before the next command
+// reads them (FUN_00644920's at a skill point), where update_fighters runs once a frame.
+auto Fight::attribute_totals() const -> std::array<int, 4> {
+        const auto gear = panel_stats(*game_data, actor->character.header, actor->character.items, actor->character.stats).bonus;
+        std::array<int, 4> totals{};
+        for (std::size_t stat = 0; stat < totals.size(); ++stat)
+            totals[stat] = int(actor->character.stats.get(int(stat)) + gear[stat] + actor->attributes_not_gear[stat]);
+        return totals;
+    }
+
 auto Fight::calc_env() -> d2d::rules::CalcEnv {
-        return { skill_base, skill_level, [this](int id) { return id >= 0 && std::size_t(id) < actor->psum.size() ? int(actor->psum[std::size_t(id)]) : 0; },
-                 int(actor->character.stats.get(d2d::d2s::kLevel)), &rng };
+        d2d::rules::CalcEnv env{ skill_base, skill_level, [this](int id) { return id >= 0 && std::size_t(id) < actor->psum.size() ? int(actor->psum[std::size_t(id)]) : 0; },
+                                 int(actor->character.stats.get(d2d::d2s::kLevel)), &rng };
+        env.base_stat = [this](int id) { return int(own_stat(id)); };
+        env.attack_rating = [this] { return actor->player_combat.attack_rating; };
+        return env;
     }
 
 auto Fight::friendly_auras(float x, float y, const Monster* taker) const -> std::vector<AuraOn> { return auras_at(x, y, false, taker); }
@@ -651,7 +668,7 @@ auto Fight::enemy_auras(const Monster& monster) const -> std::vector<AuraOn> { r
 
 auto Fight::auras_at(float x, float y, bool enemy, const Monster* taker) const -> std::vector<AuraOn> {
         return auras_of(*actor, x, y, enemy, [&](const d2d::rules::Skill& skill, float from_x, float from_y) {
-            return !taker || aura_takes(skill, *taker, from_x, from_y, !enemy);   // a friendly one on a pet: as an ally
+            return !taker || aura_takes(skill, *taker, from_x, from_y, enemy ? taker->align == 2 : true);   // a friendly one on a pet: as an ally; an enemy query skips a converted monster
         });
     }
 
@@ -668,7 +685,11 @@ auto Fight::auras_of(const Hero& from, float x, float y, bool enemy, const AuraF
             const bool kind = enemy ? skill && skill->aura && (skill->srvdofunc == ServerDoFunction::kEnemyAura || skill->srvdofunc == ServerDoFunction::kHolyFreeze)
                                     : skill && skill->srvdofunc == ServerDoFunction::kFriendlyAura;
             if (!kind || lvl < 1) return;
-            if (std::hypot(from_x - x, from_y - y) * 5 > float(d2d::rules::eval_calc(game_data->skills, skill->aurarange, env, skill->id, lvl))) return;
+            const int radius = d2d::rules::eval_calc(game_data->skills, skill->aurarange, env, skill->id, lvl);
+            const int target_x = int(std::floor(x * 5)), target_y = int(std::floor(y * 5));
+            const int origin_x = int(std::floor(from_x * 5)), origin_y = int(std::floor(from_y * 5));
+            if (enemy ? (radius <= 0 || !d2d::rules::area_reach(target_x - origin_x, target_y - origin_y, radius))
+                      : std::hypot(from_x - x, from_y - y) * 5 > float(radius)) return;
             if (!takes(*skill, from_x, from_y)) return;
             out.push_back({ skill, lvl, std::move(env) });
         };
@@ -1814,12 +1835,13 @@ auto Fight::corpse_blast(const d2d::rules::Skill& skill, int lvl, std::size_t co
         int element_fine = 0;
         std::tie(fine, element_fine) = d2d::rules::corpse_blast_split(fine, calc(skill, skill.calc[2], lvl), skill.etype == 0);
         const auto [walk, phys_reach] = d2d::rules::corpse_blast_reach(calc(skill, skill.aurarange, lvl));
+        if (walk <= 0) return;
         const int corpse_x = int(std::floor(corpse.unit.x * 5)), corpse_y = int(std::floor(corpse.unit.y * 5));
         for (std::size_t j = 0; j < monsters.size(); ++j) {
-            if (j == corpse_index || !monsters[j].targetable()) continue;
+            if (j == corpse_index || !monsters[j].targetable() || monsters[j].align == 2) continue;
             const int off_x = int(std::floor(monsters[j].unit.x * 5)) - corpse_x, off_y = int(std::floor(monsters[j].unit.y * 5)) - corpse_y;
             const int apart = off_x * off_x + off_y * off_y;
-            if (apart > walk * walk || !filter_takes(skill.aura_filter, monsters[j], corpse.unit.x, corpse.unit.y)) continue;
+            if (apart > walk * walk || !filter_takes(skill.aura_filter, monsters[j], corpse.unit.x, corpse.unit.y, monsters[j].align == 2)) continue;
             const auto target = target_of(j);
             const int got = (apart <= phys_reach * phys_reach ? d2d::rules::resisted_fine(fine, target.res[0]) : 0)
                             + d2d::rules::resisted_fine(element_fine, target.res[2] < 100 ? std::max(target.res[2] - fire_pierce, -100) : target.res[2]);
@@ -1947,7 +1969,7 @@ auto Fight::spot(const d2d::rules::Skill& skill, std::uint32_t now_ms, const Cas
                 for (std::size_t monster_index = 0; radius > 0 && monster_index < monsters.size(); ++monster_index) {
                     const auto& struck = monsters[monster_index];
                     if (!d2d::rules::area_reach(struck.unit.x.subtile() - centre_x, struck.unit.y.subtile() - centre_y, radius)
-                        || !filter_takes(skill.aura_filter, struck, caster.x, caster.y)) continue;
+                        || !filter_takes(skill.aura_filter, struck, caster.x, caster.y, struck.align == 2)) continue;
                     const int res = target_of(monster_index).res[3];
                     const int fine = d2d::rules::static_field_fine(struck.life_fine(), struck.max_life_fine(), pct, low, floor_pct, res);
                     if (fine < 0) continue;

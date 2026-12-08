@@ -30,7 +30,8 @@ Scripted (hooked and logged): the archive search `FUN_00417f10`, the sector
 reader `FUN_00417040`, the request queue `FUN_00419790` / `FUN_0041a880` /
 `FUN_0041a020`, checksum step `FUN_0041d810`, archive close `FUN_00418a50`,
 error reporter `FUN_0041caf0`, event table `FUN_00426420`, allocation and
-the Win32 imports. Not traced: the archive search itself, MPQ sector
+the Win32 imports. The archive search's loose-file step is traced below (`FUN_00417f10`);
+its hash lookup isn't. Not traced: MPQ sector
 decompression, the request queue's worker, the checksum arithmetic.
 
 ## Conventions read from the assembly
@@ -79,6 +80,7 @@ decompression, the request queue's worker, the checksum arithmetic.
 | `FUN_00416230` | SFileGetFileName(handle, buffer, size). Null buffer: error 0x57, return 0, no lock. Otherwise sets `buffer[0] = 0`, copies the record name with `FUN_004135d0` (truncated to `size - 1` plus NUL; size 0 copies nothing), returns 1. |
 | `FUN_00416370` | SFileGetFileSize(handle, high). Zeroes `*high` if non-null. Loose file: `GetFileSize(os handle, high)`. Archive member: block entry +8, high word stays 0. |
 | `FUN_004165a0` | SFileSetFilePointer(handle, offset, high, method). A non-null `high` pointing at non-zero: error 0x57, return -1, no lock. Loose: `SetFilePointer(os, offset, NULL, method)`. Archive: method 0 sets, 1 adds, 2 is end-relative; a negative move past zero (method 1) or past the start from the end (method 2) clamps to 0; other methods leave the position. Clears +0x13c / +0x140. Returns the position. |
+| `FUN_00417f10` | The archive search (archive in ECX, out entry, name, flags, out archive, out path; read from the code, not run). Walks the archives from `0x70835c` by priority, skipping one whose +0x258 is positive. For each, when flags & 3 and the archive's +0x114 is 0 (or no archive is open), `FUN_00415b00` looks for the loose file; found, it returns with the path (2, a loose file, to `FUN_004192f0`). Else the archive's hash lookup (`FUN_004155d0`). So with flag bit 0 a loose file wins at the first archive. +0x114 is the opener's flags bit 2 (`FUN_0041ba60` at `0x41bc34`); D2's `FUN_00517299` passes 2 or 3, so it is 0. Flag bit 0 is game.exe's `-direct` (switches.md "-direct and -txt") |
 | `FUN_004192f0` | SFileOpenFileEx(archive, name, flags, out handle). Clears `*out`; null out pointer, null-name pointer test and empty name give error 0x57 and 0 (a null name pointer is read before the test and faults). Calls `FUN_00417f10(archive, name, flags, &archive, &path)`: 0 = not found, 2 = loose file, other = archive member. Loose: `CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, SEQUENTIAL_SCAN, 0)`; flag 4 returns the raw handle, otherwise builds a record with the path duplicate. Archive with flag 4: reopens the archive file and seeks to the block offset, storing the handle (-1 on failure, error 2). Archive otherwise: base name after the last `:` then last `\`, hashed with MPQ type 3; if entry flags & 0x20000 the key is `(key + offset - archive +0x130) ^ size`; sector count is size / sector size rounded up; sector table allocated (`SFILE.CPP` 0x1231) only when flags & 0xff00; cache buffer (0x123c); checksum flag copies global `0x7790b0` only when the entry has a checksum; archive reference count rises. Returns 0, 1 or 2 and calls the open callback (`0x779060`, context `0x779064`) with the name on success. |
 | `FUN_004198d0` | SFileCloseFile. Unlinks the record, decrements +0x144, and at zero runs `FUN_00419070` (closes the OS handle, frees the sector table, buffer and drops the archive reference, closing the archive at zero) and frees the record with tag `delete`. A null handle operates on the default list head link `0x708370` and clears it (both dwords become 0): an original quirk, observed, confidence high. |
 | `FUN_00419980` | SFileOpenFile(name, out): `FUN_004192f0(0, name, flags, out)` with flags from `FUN_00418b50` (`0x779058` bits 0 and 1, plus bit 0 when `0x70835c <= 0` and `0x779058 == 0`). |
@@ -248,6 +250,36 @@ use (stubs.md).
 | `FUN_0041a960` | (handle; `ret 4`): `FUN_0041a300(handle, 0)`; a null handle gives error 0x57 |
 | `FUN_0041b080` | (6 words; `ret 0x18`): `FUN_0041aad0(a0, a1, a2, a3, a4, 0, a5)` |
 | `FUN_0041ba30` | (3 words; `ret 0xc`): `FUN_0041b280(a0, a1, a2, 0, 0x7fffffff, 0x7fffffff, 0)` |
+
+### Fifteen more, read 2026-12-08
+
+Storm functions no doc described, found by `tools/ghidra/orphans.py` with
+no call, jump or pointer reaching them (or, for `FUN_00421bd0`, only an
+orphan's). Read from the Ghidra decompile and the bytes; no oracle ran.
+
+| Function | What it does |
+|---|---|
+| `FUN_0041bca0` | (archive, name, priority, flags, out; `ret 0x14`): opens an archive stored inside an open one. It opens the member (`FUN_004192f0`); one with a disk file (+0x110 not -1) is closed and opened again as a plain file (`FUN_0041ba60`, after `FUN_00415b00`); an uncompressed member (block flags & 0x1ff00 clear) gets a new 0x25c-byte `AUARCHIVEREC` over its bytes (name, the parent's handles, priority, flags bit 2, a 0x20-byte block from SFILE.CPP line 0x11ad) and `FUN_0041b6b0`; a compressed one is closed with error 0x3ee |
+| `FUN_0041beb0` | (a0; `ret 4`): `FUN_0041c360(1)`, then `slog_flush_all` (`FUN_0041fff0`), then the callback at `0x7790b8` with a0 when set; returns 0 |
+| `FUN_0041bf00` | (selector, out, size in/out; `ret 0xc`): a null out or size sets error 0x57 and returns 0. Selectors 1 to 5 copy the dword at `0x77909c`, `0x7790a0`, `0x779098`, `0x7790a4` or `0x7790ac` to out when the size is at least 4 (else 0), and set the size to 4; any selector clears the error and returns 1 |
+| `FUN_0041c2c0` | (a0, a1; `ret 8`): under Storm's error lock (`FUN_0041c1a0` / `FUN_0041c1e0`, the section at `0x7790cc`) keeps a0, a1 and `GetCurrentThreadId()` at `0x7790c0`..`0x7790c8` |
+| `FUN_0041d110` | (owner; `ret 4`): under Storm's error lock, walks the HANDLER list at `0x708428` and deletes (`handler_record_delete`, `FUN_0041ca10`) each record whose +8 is the owner |
+| `FUN_0041d160` | (format, ...; cdecl): `_vsprintf` into a 1024-byte buffer, then reports error 0x85100084 through `FUN_0041caf0` with that text and, when the same thread saved them, the two words `FUN_0041c2c0` kept (cleared on use), and calls `ExitProcess(1)` |
+| `FUN_0041d590` | (fastcall buffer, size out, ...; 8 arguments): SSignature's writer. After the header check (`FUN_0041d340`) it fills a work block with 0xbb, hashes the buffer (`FUN_0041d370`), runs the SBig steps (`FUN_00426070`, `FUN_004260a0`) twice and compares (`FUN_0041d200`); when they match it writes the tag `NGIS` (0x5349474e) and the signature after the buffer and sets the size out |
+| `FUN_0041e570` | (destination, size in/out, source, source size, methods, a5, a6; `ret 0x1c`): SCOMP.CPP's compressor dispatcher. A null pointer, or a destination size below the source size, sets error 0x57 and returns 0; a method bit outside 0xcb returns 0. Two methods or more, or one with the source and destination overlapping, take SCOMP's shared work buffer (`FUN_0041e440`, under the section at `0x779214`). Each entry of the {mask, function} table `0x6cfe9c`..`0x6cfec4` whose mask is asked runs, as function(buffer, size, &a5, a6). It copies the result to the destination (`FUN_0041d2a0`), sets the size, gives the buffer back (`FUN_0041e510(0)`) and returns 1 |
+| `FUN_0041eed0` | (ECX = pool, link; `ret 4`): takes a 0x18-byte node, the one at +0x3058 when positive, else the next of the array at +8 (count +0x3068), links it (`slist_link_3`, `FUN_0041ed90`, mode 0) and clears its +0x10 / +0x14 |
+| `FUN_0041f460` | (ECX = object): `FUN_0041ee40`, then unlinks the object's link at +4 / +8 (the same two-word unlink as `FUN_00426e20`) |
+| `FUN_00421bd0` | `EAX` value, `ESI` byte array (no stack arguments): appends the value in base 255, lowest digit first (each byte the value mod 255, then the value / 255) until it is 0, then a 0xff byte, growing the array with `sbig_bytes_resize` (`FUN_004211c0`) and `sbig_bytes_grow_step`'s rounding. The writer of what `sbig_read_count255` (`FUN_00420f80`) reads. Only caller `FUN_00423770`, itself reached only from orphans |
+| `FUN_00423bc0` | (a, unused, mode; `ret 0xc`): writes a's digits (`FUN_00423600` on a + 0x14), then appends them to (`sbig_bytes_append_d`, `FUN_00421f60`) or sets (`sbig_bytes_set_d`, `FUN_00421a50`) the array at +0x15c / +0x160 by mode |
+| `FUN_00426930` | ECX = link, stack offset (`ret 4`): byte-identical to `FUN_00416770` above (36 bytes) |
+| `FUN_00426dc0` | (list, extra, flags; `ret 0xc`): a new `.?AUBREAKCMD@@` record of extra + 0xc bytes (`FUN_00413020`, flags \| 8), its link zeroed, linked into the list when one is given (`slist_link_4`, `FUN_00426b00`, mode 0) |
+| `FUN_00426e20` | (ECX = link, flags; `ret 4`): unlinks it when linked (the previous node's word, or the complement of +4, gets the next) and clears both words; frees it ("delete") when flags bit 0 is set |
+
+The compressor table's only two references, `0x41e63c` and `0x41e6c4`, are
+in `FUN_0041e570`. So the five compressors it holds (`0x41e360`, `0x41e3c0`,
+`0x41f980`, the zlib one `0x41e1f0` and `0x41df40`, at `0x6cfea0` to
+`0x6cfec0`) have no way in either. `orphans.py` counts a pointer in a data
+table as reached, so they stay counted until someone checks the table by hand.
 
 ## SCOMP.CPP: the compressed-sector unpacker
 

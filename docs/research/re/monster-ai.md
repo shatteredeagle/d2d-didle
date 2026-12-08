@@ -74,6 +74,24 @@ in `FUN_005a6d50`. See [council-s1.md](council-s1.md) for the addresses,
 source waits for an action deadline too; built-d2d timing parity,
 especially with speed modifiers, is not established by this trace.
 
+### A mode's clock: its action and its end
+
+`FUN_005539b0` walks every monster mode the same way: from frame 0
+(`FUN_00623b10`) at the unit's rate (+0x4c, `FUN_00623f50`), 256 a frame,
+it files the action (event 0, the AnimData record's first flag byte) on
+tick `max(1, ceil(256 action / rate))` and the end (event 1) on
+`max(2, ceil(256 frames / rate))`. An action that comes on the end's
+unfloored tick or later is not filed. `tools/emu/mode_end.py` runs it on
+made-up records (frames 1..60, rates 1..512) and
+`tests/mode_end_cases.inc` keeps its 4,000 answers;
+`rules::mode_action_tick` and `rules::mode_end_tick` match every one
+(`tests/test_mode_end.cpp`). d2d's `set_mode` ends a monster's mode
+there (GH keeps its own length, NU, WL and DD none). It used AnimData's
+milliseconds a frame, floored, over the rate as a percentage, which ended
+a slowed mode early: Griswold's A1 (GZA1HTH, 16 frames at speed 208) on
+tick 98 instead of 100 at rate 41, and 49 of the 161 rate percentages
+(15..175) differed for it.
+
 ## The target search — FUN_005dd7f0
 
 fastcall ECX game, EDX monster; stack: AI control, out distance, out in-melee.
@@ -184,6 +202,7 @@ There's no call for help. A monster wakes in only these ways:
 - **Range.** Outdoors (plain rooms and Outdoors presets) no sight is needed. Every monster whose think comes due with a player under its aidist (35 subtiles, about a screen) takes them.
 - **Its area.** In caves and the like, one that sees you sets its area's flag, and the next unaware one in that area to think takes you without sight.
 - **Its leader.** The Fallen's leader within 15 (aip1 %) and the Fallen Shaman (aip1 %) set their group charging. FUN_0058f730 hands command 1 to each minion, and FUN_0058ef40 to itself.
+- **The Fallen's dying scan.** FUN_005f02c0 (0x5f02fd..0x5f03d6) walks its own room's near list (FUN_00620bb0, FUN_00619790) and, in each room, reads only the four ids at room +0x38..+0x44: the units last to start dying there (DT's start FUN_005a6ff0 puts the id on the ring, FUN_0061afa0, +0x14 the next slot modulo 4). One still a unit (FUN_00552f60), in mode 0 and within 15 (FUN_005dc530) makes it flee. A fifth death in a room takes the first off; an id whose unit has left the game finds none and its slot stays spent; a raised unit that dies again takes a second slot; pets and mercs (monster units, their ids from the same counter: the merc's FUN_005774f0 -> FUN_00555230) go on the ring too; a room1 made again starts it clear (FUN_00619890). d2d: `Spawning::LevelState::dying` by room, filled in death order (`Monster::death_seq`, stamped by `set_mode`) by `ring_deaths` over `Spawning::each_unit` (Fight::world: its monsters, the heroes' pets and mercs), read by `dying_near` before `mon_think` (`test_fallen_dying_ring`, `test_dying_ring_rule`).
 - **Being hit doesn't make it aware.** Flag 8 is set only by a found target. A monster that got hit and found nobody wanders 5 (above).
 
 So when an Act 1 Fallen stands still at 7 tiles, it isn't because it can't see you. Its think only walks in from aip2 (10 subtiles) unless it got hit or was rallied.
@@ -246,13 +265,14 @@ Act 1's last untraced MonAIs (MonStats AI column, levels 2..39): fetish1 (Cataco
 
 | AI | think | in `mon_think` |
 |---|---|---|
-| Arach | FUN_005f4510 | life % own (FUN_00621f20); Spider Lay unless in state 0x16 (FUN_00639df0) |
+| Arach | FUN_005f4510 | life % own (FUN_00621f20); Spider Lay unless in state 0x16 (FUN_00639df0), at no unit (FUN_005dead0 unit 0, 0x5f46f8..0x5f4712); its charge FUN_005ded40, a walk; its back-offs flags 0 (0x5f4668, 0x5f472c) |
 | Vampire | FUN_005f4a70 | aip5 bits 0 / 1 / 2: shots (Skill1 / Skill4) / Skill2 / Skill3; second target FUN_005ddc30 |
 | Fetish | FUN_005f53e0 | the target's life % against aip4; leader commands through FUN_0058ee80 / FUN_0058ed10 |
 | Griswold | FUN_005e5ac0 | |
 | Smith | FUN_005e3890 | pace (100 − life %) / 2 |
 
 - **rand(100).** FUN_0045c390 on the unit seed is one step, the same as the inline `seed % 100`.
+- **FUN_005ded40 is a walk.** It sets path type 13 (FUN_005a6260, +0x18) and calls FUN_005deb60 with mode 2 (WL), as the plain walk FUN_005dec80 does; only FUN_005defb0 and FUN_005ded20 pass 0xf (RN). Its callers walk in d2d: Brute, Arach, PantherWoman, Baboon, ThornHulk, DoomKnight, StationaryNpc (`tools/emu/mon_ais.py`, `ai_group2.py`; #969). Path type 13 itself isn't modelled.
 - **Pace.** FUN_005de190(pct −126..126, steps) → FUN_005a6260 writes the monster's path ctx (monster data +0x2c): +0x18 type, +0x1c pct, +0x20 steps (cap 0x4d), each only when not 0. FUN_005a63f0, in FUN_005a7c20 for any mode but GH, takes them and clears all three; the pct goes to ctx +0x10 and FUN_005a6380 puts it on as stat 0x43 (velocitypercent). So a pace speeds the very next mode only. The Fetish's is 50, the Vampire's Run × 100 / Velocity − 100 clamped to 0..120. Paces game.exe sets that `mon_think` now carries (`mon_ais_pace.py`, 100,000 runs each, seed 20261102): the Zombie's run 100, the Brute's walk in 100 − clamp(life %, 40, 100), the Blood Hawk's charge aip5 (steps = its distance), wander −50 and back-off aip4, the Corrupt Rogue's runs aip4, the Corrupt Lancer's 100, the Fallen's flee 50, Blood Raven's home / about / back-off 100 and circle 50 (she also goes home when the target is 50 from it or she is more than 50, FUN_005dc480's distances). A unique Fallen Shaman takes a corpse within aip4 squared, not a champion's or a unique's (FUN_005f1380; `shaman_corpse_reach`).
 - **Back-off flags.** FUN_005defe0(target, n, f) sets steps n when n > 5 and calls FUN_005deb60 with flags 4 when f. A failed mode start schedules the think aidel on (FUN_005a73e0); flags 4 then remove the pending type-2 events (FUN_00540e60(2, 0)). Flags 2 is the walk's 70 % wander 4, else stand 10.
 - **Path types and back-offs in d2d.** A think's FUN_005de190 type (EDX, 1 given as 7) and steps go to `ThinkIn::path` / `steps` (`Monster::next_path_type` / `next_path_steps`, cleared at each think, as FUN_005a63f0 clears them at a mode start), and the move it starts takes them (`ai.cpp typed_path`). Of its 103 calls, those that give a monster's think a type but 0, 2 or 0xd: Blood Raven's moves at pace 100 (7 at 0x5e644a, 0x5e649b, 0x5e64fb, 0x5e6683, 0x5e67b8), Baal into the stairs (1, 0x5ef6df), the Vulture's flights (7 at 0x5f344e, 1 at 0x5f359b), Andariel's walk (1, 0x5f59fa), a minion after its leader (7, 0x5b10c0), the Dark Wanderer's (1, 0x5ea223), a circle (FUN_005df7d0: 5 or 6, 0x5df813). A circle is a walk at the target (FUN_005deb60, mode 2, stop 1) on its side walk with its count as steps; its answer is that walk's (`ThinkIn::circles`). A back-off (`away`) is a walk to the spot n off, straight away from the unit on each axis, n its steps over 5; it sets off when that walk finds a path. Those whose last argument is 0 keep the aidel think when they can't (`Thinker::away_keep`: the Overseer 0x5e2abc, the Imp 0x5e3328, the Putrid Defiler 0x5efb53, the Baboon 0x5f0fdb, the Arach 0x5f4668 / 0x5f472c, the Vampire 0x5f4da0 / 0x5f4f92, the Bat Demon 0x5f5162 / 0x5f5207 / 0x5f528b, the Summoner 0x5f8648, the Finger Mage 0x5fa4e9 / 0x5fa54b, Blood Raven 0x5e67d0; Terror's first, 0x5e825e / 0x5e8272, returns stand aidel). A walk to a point (FUN_005dee50) asks `ThinkIn::reaches`. `tests/game/test_think_path_types.cpp`.
@@ -379,7 +399,7 @@ leader in the Chaos Sanctuary within 85 (LAB_006417d0) → 15 = 10. Line
 but not melee: {0,0,0,0,0,25,25,0,15,20,10,0,20,…}; the target's distance
 (FUN_005dc380) past 25: 8 −5, 10 = 20, 5 = 0; res nudges 6 and 8; under 2
 players around (`param_5`) 6 −10, past 3 +5; past 60 frames (`param_4`) 9
-+10; few players looked at and the MonsterSkillBonus (FUN_00573930 +8) under 2 zero 9; casting state (Decrepify 0x3b /
++10; few players looked at and difficulty (FUN_00573930 +0xc, 0x5e8d6b: [ebp-0xbc]) under 2 zero 9; casting state (Decrepify 0x3b /
 0x38, Amplify 0x33 level > 3, 0x1b level > 7 on the target's left or right
 skill: `local_c`) and the target 85+ off (`local_8`): 1 = 0, 12 = 10, 10 =
 0, 13 = 15, 9 ≥ 10; 105+ off: 9 = 20, 14 = 60; leader 15 = 15. Neither:
@@ -412,8 +432,11 @@ far" past 0x69), him to the target (FUN_005dc380, less his size: past 25),
 the target's leader to his point (FUN_006417f0: under 0x55 with the leader
 in the Chaos Sanctuary), each (max · 2 + min) / 2. FUN_00573930 (two stack
 words) fills {?, ?, DifficultyLevels MonsterSkillBonus (0 / 3 / 7), the
-difficulty, ?}; Diablo reads +8 (d2d once read it as the players about him,
-set to 1), Baal +0xc.
+difficulty, ?}; both Diablo (0x5e8d6b) and Baal read +0xc (difficulty), not +8
+(MonsterSkillBonus); Diablo's act 15 passes (0, FUN_005353f0(target), 2) to
+FUN_005dead0 (0x5e9690..0x5e9697) for FUN_005cd5d0 (0x5cd631..0x5cd65a) to
+look up the type-2 portal object. `test_diablo_think` checks the difficulty
+gate, null-target unit, and act 15 arguments (`mon_ais.py Diablo`).
 
 `tools/emu/ai_boss_player_range.py` checks the same-act distance filter in
 FUN_005e8eb0 and FUN_005fc000 against the d2d chooser's `ai_distance` and

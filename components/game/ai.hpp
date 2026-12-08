@@ -323,6 +323,16 @@ std::vector<Monster> spawn_monsters(const GameData& game_data, std::span<const d
 // Baal Corpse Explode's corpses.
 bool baal_corpse_spent(const Monster& corpse, int off_x, int off_y);
 void set_mode(const GameData& game_data, Monster& monster, std::string_view mode, std::uint32_t now_ms);
+// DT's start: the unit takes the next place in the order units start dying (Monster::death_seq).
+void start_dying(Monster& monster);
+// Into DT with no killer: no experience, no quest death, no drop.
+void collapse(const GameData& game_data, Monster& monster, std::uint32_t now_ms);
+// An NPC's the same: DT, then DD for good (npc_patrol).
+void npc_collapse(const GameData& game_data, const Npc& npc, UnitState& state, std::uint32_t now_ms);
+// The Fallen's dying scan: one of its near rooms' last four deaths still in DT within 15 subtiles of it.
+bool dying_near(const GameData& game_data, const Level& level, Spawning& spawning, const Monster& monster);
+// Puts the deaths started since the last call on their rooms' rings (dying_near calls it).
+void ring_deaths(Spawning& spawning);
 // The frame of a mode's end event (unit event 1) as the mode starts at
 // `frame`: its frames on, plus one (the mode starts' FUN_005417d0(1, (unit
 // +0xdc >> 8) + 1 + frame), FUN_0054fe10). FUN_005415a0(1) reads it back.
@@ -343,6 +353,8 @@ bool blow_hurt(const GameData& game_data, Monster& monster, const d2d::rules::Bl
 // Life back (FUN_0057a980): `points` whole points, capped at max life; a heal
 // the cap cuts leaves it at full life, no 256ths taken off.
 void heal(Monster& monster, int points);
+// Life back in 256ths (FUN_006272b0 on stat 6), capped at max life.
+void heal_fine(Monster& monster, std::int64_t fine);
 // A freeze (FUN_0057b230: state 1 to `until`, a longer one kept): it stands till then.
 inline void freeze(Monster& monster, std::uint32_t until) {
     monster.frozen_until = std::max(monster.frozen_until, until);

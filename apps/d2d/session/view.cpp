@@ -30,7 +30,9 @@
 #include <spawning.hpp>
 #include <uniques.hpp>
 #include <userdir.hpp>
+#include <warp_label.hpp>
 #include <weather.hpp>
+#include <world.hpp>
 
 #include <algorithm>
 #include <array>
@@ -189,6 +191,8 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         if (unit.sprite) unit.sprite_file = scene.rules.item_info.at(ground_item.item.code).flippy;
         unit.cmap = scene.item_map(ground_item.item, false);   // FUN_00471ec0: the character's colours
         unit.rgb = ground_item.rgb;
+        unit.pick_rank = -4;                                   // an item (0x711f98)
+        unit.id = std::uint32_t(ground_item.id);
         out.push_back(std::move(unit));
     }
     for (const auto& fire : view.fires) out.push_back({ fire.x, fire.y, &scene.npc_anim(*fire.npc, fire.npc->mode), 0, nullptr, fire.born, -2 });
@@ -202,6 +206,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
     for (const auto& corpse : view.corpses) {
         const auto& anim = scene.composite(cls, kModeDT, corpse.gfx);
         out.push_back({ corpse.x, corpse.y, &anim, corpse.dir, corpse_name, now_ms - (anim.length_ms() - 1), -3000 - corpse.which });
+        out.back().pick_rank = 1;                              // a dead player (FUN_00464820)
     }
     // Town portals: opening (OP, FrameCnt1 15 at FrameDelta 200/256 a tick:
     // 768 ms), then ON; named by where they lead (-2000 - which). Tristram
@@ -213,6 +218,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         out.push_back({ portal.x, portal.y, &scene.npc_anim(portal_look(scene, portal.which), mode), 0, destination ? &destination->name : nullptr,
                         mode_ms, -2000 - portal.which });
         out.back().shadow = false;
+        out.back().pick_rank = -6;                             // an object
     }
     // A merc's attack or cast at its own rate (UnitState::rate_pct); struck, knocked back or dying it plays another.
     const auto play_rate = [](Unit& drawn, const UnitState& unit, std::string_view mode) {
@@ -258,7 +264,7 @@ void view_units(const Scene& scene, const View& view, float camera_x, float came
         if (other.mode < 0 && !other.ghost && (mode == kModeWL || mode == kModeRN || mode == kModeTW))
             if (const auto& walk_anim = *out.back().anim; walk_anim.speed || walk_anim.cof_speed)
                 out.back().rate = float(d2d::rules::moving_anim_rate(mode == kModeRN, other.walk_percent)) / float(walk_anim.speed ? walk_anim.speed : walk_anim.cof_speed);
-        if (other.ghost) { out.back().spirit = true; out.back().shadow = false; }   // local co-op's dead, walking along
+        if (other.ghost) { out.back().spirit = true; out.back().shadow = false; out.back().pick_rank = 1; }   // local co-op's dead, walking along
         dress(scene, out.back(), -2 - int(other.id & 0xffffff), other.states, clk);
         flash(scene, out.back(), other.one_shots);
     }
@@ -656,5 +662,54 @@ auto ClientSession::rain_join() -> void {
         }
         rain.join(rain.rng, level->id, d2d::rules::level_ids::act_of(level->id));
     }
+
+// The level warp under the cursor and its name (cursor-units.md "The name over a unit"). The pick looks above
+// H - 0x31 and not in the half a side panel covers, nowhere with both covered (FUN_00467130: side mode 3, which
+// automap_frame keeps as `covered` with panel_side 0); a warp's LvlWarp select box holds the cursor
+// (FUN_00463ee0, World::warp_clicked's test); of two, the one nearer the player on screen (FUN_004673c0's tie,
+// squared pixels, the first kept on a tie). Its text and spot (rules::warp_label_string / warp_label_spot), the
+// text empty past kWarpLabelRange (FUN_006416d0). `hover_x` / `hover_y` the 800-wide view's, -1 none.
+auto ClientSession::warp_under_cursor(int hover_x, int hover_y, float view_x, float view_y) const -> WarpLabel {
+    WarpLabel label;
+    const int side = automap.panel_side, half = int(kScreenWidth) / 2;
+    if (!level || hover_x < 0 || hover_y < 0 || hover_y > int(kScreenHeight) - 0x31 || automap.covered || (side == 1 && hover_x >= half) || (side == 2 && hover_x < half))
+        return label;
+    const float iso_u = float(hover_x - half) / (kIsoW / 2), iso_v = float(hover_y - kViewY) / (kIsoH / 2);
+    const float at_x = view_x + (iso_u + iso_v) / 2, at_y = view_y + (iso_v - iso_u) / 2;
+    const auto subtile = [](float cells) { return int(std::floor(cells * 5)); };
+    // A point's screen spot: its subtile's corner, 16 / 8 pixels a subtile (FUN_00643260), round the camera.
+    const auto screen = [&](int sub_x, int sub_y) {
+        const auto spot = subtile_screen(sub_x, sub_y, view_x, view_y);
+        return std::array<int, 2>{ half + spot[0], kViewY + spot[1] };
+    };
+    const int player_x = subtile(view.player.x), player_y = subtile(view.player.y);
+    const auto player_at = screen(player_x, player_y);
+    std::int64_t best = 0;
+    for (std::size_t index = 0; index < level->warps.size(); ++index) {
+        const auto& warp = level->warps[index];
+        if (!d2d::game::World::warp_clicked(warp, at_x, at_y)) continue;
+        const auto unit_at = screen(subtile(warp.unit_x), subtile(warp.unit_y));
+        const std::int64_t apart_x = unit_at[0] - player_at[0], apart_y = unit_at[1] - player_at[1], apart = apart_x * apart_x + apart_y * apart_y;
+        if (label.warp >= 0 && apart >= best) continue;
+        best = apart;
+        label.warp = int(index);
+        label.sub = { subtile(warp.unit_x), subtile(warp.unit_y) };
+        const auto spot = d2d::rules::warp_label_spot(unit_at[0], unit_at[1], warp.select);
+        label.x = spot[0];
+        label.y = spot[1];
+    }
+    if (label.warp < 0) return label;
+    const auto& warp = level->warps[std::size_t(label.warp)];
+    if (d2d::rules::unit_range(subtile(warp.unit_x) - player_x, subtile(warp.unit_y) - player_y, 0, 2) > d2d::rules::kWarpLabelRange) return label;
+    // The Den's quest open in this game (FUN_004b92e0(0, 1)): neither cleared in it (13) nor closed (15).
+    const auto den = view.game_quests[std::size_t(d2d::rules::DenQuest::kQuest)];
+    if (const int id = d2d::rules::warp_label_string(warp.destination, !(den >> 13 & 1) && !(den >> 15 & 1))) {
+        label.text = string_id(*scene, std::uint16_t(id));
+    } else if (const auto name = scene->level_warp_names.find(warp.destination); name != scene->level_warp_names.end()) {
+        const auto text = lookup_string(*scene, std::string_view(name->second));
+        label.text = text ? u16_to_utf8(*text) : name->second;
+    }
+    return label;
+}
 
 }  // namespace d2d::client

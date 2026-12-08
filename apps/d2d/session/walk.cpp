@@ -34,6 +34,7 @@
 #include <quests.hpp>
 #include <shake.hpp>
 #include <skills.hpp>
+#include <warp_fade.hpp>
 #include <wear.hpp>
 #include <weather.hpp>
 
@@ -179,6 +180,12 @@ auto ClientSession::walk(const Mouse& mouse, bool over_ui, Audio& audio, std::ui
                                 }
                             }
             if (net_game->movie >= 0) world.movie = std::exchange(net_game->movie, -1);
+            // The host's states on us with a skill in their list: the client's state funcs run on them
+            // (Hurricane's debris, Fight::hurricane_debris).
+            hero.host_states.clear();
+            for (const auto& [row, skill] : net_game->self_state_skills)
+                if (std::ranges::contains(net_game->self_states, row) && std::size_t(row) < scene->state_names.size())
+                    hero.host_states.emplace_back(scene->state_names[std::size_t(row)], d2d::game::Fight::SelfState{ .skill = skill.first, .level = skill.second });
             // Our stats as the host sets them: attributes, points, life / mana /
             // stamina and their maxima (8.8 fixed point, as in a save), level,
             // experience, gold. The host's word wins over d2d's own regen.
@@ -588,7 +595,15 @@ auto ClientSession::handle(const Event& event, Audio& audio, std::uint32_t frame
         if (const auto* level_changed = std::get_if<ev::LevelChanged>(&event)) {
             net_interact_pending = -1;                    // its index was the old level's
             // Another act: the server's 0x05 and 0x03 (FUN_0053acc0), the loading screen till 0x04.
-            if (d2d::rules::level_ids::act_of(level_changed->from->id) != d2d::rules::level_ids::act_of(level->id)) act_load.changed();
+            const bool same_act = d2d::rules::level_ids::act_of(level_changed->from->id) == d2d::rules::level_ids::act_of(level->id);
+            if (!same_act) act_load.changed();
+            // A warp in the loaded act: the host's 0x15 with flag 1 finds our player in a room, so the world
+            // fades in from black (FUN_004654c0 -> FUN_004dbfe0), unless the player's current skill has
+            // Skills.txt warp (a Teleport's or Dragon Flight's reassign, ev::Reassigned, never fades). After
+            // an act's load the 0x15 (FUN_0053a2f0 -> FUN_005394a0) finds no player: 0x03 freed the old act's
+            // rooms and the units' paths in them (FUN_0061afd0 -> FUN_0061a840), and the 0x59 that makes it
+            // again comes after, with the rooms (FUN_00537b50). So an act change shows the loading screen only.
+            if (same_act && level_changed->warp && d2d::rules::warp_fade_starts(true, true, level_changed->warp_skill, 1)) warp_fade.start(frame_ms);
             if (level_changed->from->layer != level->layer) {
                 // A layer change saves the old layer's map and loads the
                 // new one's (FUN_00458d40).

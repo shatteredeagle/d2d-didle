@@ -114,7 +114,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                   std::uint32_t elapsed_ms ,
                   std::span<const Unit> units ,
                   int mouse_x , int mouse_y ,
-                  std::pair<const Unit*, std::array<int, 4>>* hovered ,
+                  std::vector<std::pair<const Unit*, std::array<int, 4>>>* hits ,
                   const Lighting* light , d2d::rules::Rain* rain ,
                   std::vector<std::pair<const Unit*, std::array<int, 2>>>* items) {   // each ground item drawn, where (its feet: FUN_00620650 / FUN_006206b0 less the view)
     const auto& map = level.ds1;
@@ -346,6 +346,11 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
     const auto popped = [&](const Level& tile_level, std::size_t off, std::size_t index, const Level::Pick& pick) {
         return pops.hidden(tile_level, std::uint32_t(off), index, pick, elapsed_ms);
     };
+    // A tile's flag 8 now: the cursor's warp shows its record's lit tiles and hides the rest of it (FUN_0066ab90).
+    const auto hidden = [](const Level& tile_level, const Level::Pick& pick) {
+        const auto& glow = g_drawn.warp_glow;
+        return Level::hidden_now(pick, glow.level == &tile_level && glow.room == pick.warp_room && glow.id == pick.warp_id);
+    };
     // Lower walls (16..19: cliff faces hanging below their cell) go first,
     // under every floor (FUN_004df480 before the floors' FUN_004ded10).
     for (int dy = -kReach; dy <= kReach; ++dy)
@@ -357,7 +362,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 const auto& cell_picks = cell_level->shown()[off];
                 for (std::size_t index = 0; index < cell_picks.size(); ++index) {
                     const auto& pick = cell_picks[index];
-                    if (pick.layer == 0 && pick.orient >= 16 && !pick.hidden && !popped(*cell_level, off, index, pick))
+                    if (pick.layer == 0 && pick.orient >= 16 && !hidden(*cell_level, pick) && !popped(*cell_level, off, index, pick))
                         if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms)) blit_cell(cell_x, cell_y, *tile, 0, &pick);
                 }
                 continue;
@@ -409,7 +414,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                     const auto& cell_picks = shown[listed.cell];
                     if (listed.pick >= cell_picks.size()) continue;
                     const auto& pick = cell_picks[listed.pick];
-                    if (pick.layer != 1 || pick.group != group || pick.hidden) continue;
+                    if (pick.layer != 1 || pick.group != group || hidden(*room_level, pick)) continue;
                     if (const auto* tile = game::animated_tile(cell_picks, listed.pick, elapsed_ms))
                         splash_at(cell_x, cell_y, *tile, blit_cell(cell_x, cell_y, *tile, 1, &pick));
                 }
@@ -430,7 +435,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                     const auto& pick = cell_picks[index];
                     // A pick a near room listed was drawn above; another room's on the same cell still draws here.
                     if (std::ranges::binary_search(room_drawn, std::tuple{ cell_level, std::uint32_t(off), std::uint16_t(index) })) continue;
-                    if (pick.layer == 1 && !pick.hidden)
+                    if (pick.layer == 1 && !hidden(*cell_level, pick))
                         if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms)) splash(*tile, blit_cell(cell_x, cell_y, *tile, 1, &pick));
                 }
                 continue;
@@ -489,7 +494,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 const auto& cell_picks = cell_level->shown()[off];
                 for (std::size_t index = 0; index < cell_picks.size(); ++index) {
                     const auto& pick = cell_picks[index];
-                    if (pick.layer == 2 && !pick.hidden)
+                    if (pick.layer == 2 && !hidden(*cell_level, pick))
                         if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms)) blit_cell(cell_x, cell_y, *tile, 2, &pick);
                 }
                 continue;
@@ -643,7 +648,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 const bool blank = past_cof(unit, elapsed);
                 if (!blank && unit.spirit) draw_composite(framebuffer, *unit.anim, tinted(upal, 205, 230, 255), unit.dir, elapsed, anchor_x, anchor_y, 4);   // half, pale
                 else if (!blank) draw_composite(framebuffer, *unit.anim, upal, unit.dir, elapsed, anchor_x, anchor_y);
-                if (!blank && hovered && unit.name && !unit.name->empty()) bounds = composite_bounds(*unit.anim, unit.dir, elapsed, anchor_x, anchor_y);
+                if (!blank && hits && unit.name && !unit.name->empty()) bounds = composite_bounds(*unit.anim, unit.dir, elapsed, anchor_x, anchor_y);
             }
             draw_overs(false);
             // Its overlay (npcalert: Xoffset -5, Yoffset -7, the NPCs'
@@ -654,15 +659,13 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 const int frame = d2d::rules::overlay_frame(elapsed_ms - unit.overlay_start, 9, int(unit.overlay->frames_per_direction()));
                 if (frame >= 0) blit_dcc_frame(framebuffer, unit.overlay->frame(0, std::uint8_t(frame)), upal0, anchor_x - 5, anchor_y - 7, 1);
             }
-            // Last drawn unit under the cursor = the frontmost one.
-            if (hovered && unit.name && !unit.name->empty()) {
-                if (mouse_x >= bounds[0] && mouse_x < bounds[2] && mouse_y >= bounds[1] && mouse_y < bounds[3])
-                    *hovered = { &unit, bounds };
+            if (hits && unit.name && !unit.name->empty() && mouse_x >= bounds[0] && mouse_x < bounds[2] && mouse_y >= bounds[1] && mouse_y < bounds[3]) {
                 // An object's name doesn't follow its frames (a waypoint's
                 // flames): FUN_00454f30 puts its box's bottom at the feet
                 // + 8 + NameOffset (objects.txt +0x168, FUN_00622270) + 2; the label
                 // draw takes 2 off box[1].
-                if (hovered->first == &unit && unit.name_offset) hovered->second[1] = anchor_y + 8 + *unit.name_offset + 2 + 2;
+                if (unit.name_offset) bounds[1] = anchor_y + 8 + *unit.name_offset + 2 + 2;
+                hits->push_back({ &unit, bounds });
             }
         }
     };
@@ -689,7 +692,7 @@ void render_world(std::vector<std::uint8_t>& framebuffer,
                 const auto& cell_picks = cell_level->shown()[off];
                 for (std::size_t index = 0; index < cell_picks.size(); ++index) {
                     const auto& pick = cell_picks[index];
-                    if (pick.layer == 0 && pick.orient != 13 && pick.orient < 16 && !pick.hidden && !popped(*cell_level, off, index, pick))
+                    if (pick.layer == 0 && pick.orient != 13 && pick.orient < 16 && !hidden(*cell_level, pick) && !popped(*cell_level, off, index, pick))
                         if (const auto* tile = game::animated_tile(cell_picks, index, elapsed_ms))
                             draw_wall(pick.orient, *tile, wall_index++, &pick, pick.no_fade, wall_room(*cell_level, std::size_t(off), index));
                 }

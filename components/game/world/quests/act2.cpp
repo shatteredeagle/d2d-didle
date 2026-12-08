@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Act 2's quests at the World's quest hooks (world.hpp: World::actN_*).
 // A new act adds its own file like this one and a call at each hook.
+#include "ai.hpp"
 #include "fight.hpp"
 #include "gamedata.hpp"
 #include "level.hpp"
@@ -54,19 +55,19 @@ auto World::act2_join() -> void {
         if (radament.state == 5 || !radament.open) tombs.chain();   // Act 2's root, Radament's +0xf0 (FUN_005991c0): on to record 13's
     }
 
-auto World::act2_enter(const Level& from) -> void {
+auto World::act2_enter(const Level& from, const Level& into) -> void {
         radament.enter(quests(), from.id, actor->id);
         if (from.id == d2d::rules::level_ids::kLutGholein) staff.rewarded.remove(actor->id);   // LAB_00599a00
-        arcane.enter(quests(), from.id, level->id, actor->id);
-        summoner.enter(from.id, level->id, actor->id);
-        tombs.enter(quests(), from.id, level->id, actor->id);
-        if (level->id == tombs.true_tomb)   // the orifice's InitFn 21 (FUN_0059db50): the level's rooms all come up
-            for (std::size_t index = 0; index < level->npcs.size(); ++index)
-                if (level->npcs[index].operate_fn == d2d::rules::operate_fn::kOrifice && tombs.orifice_seen()) operated.try_emplace({ level, int(index) }, now);
-        if (tainted.enter(from.id, level->id, actor->id))   // FUN_0059edc0: FUN_004bc500(quest seed, 15, 17)
+        arcane.enter(quests(), from.id, into.id, actor->id);
+        summoner.enter(from.id, into.id, actor->id);
+        tombs.enter(quests(), from.id, into.id, actor->id);
+        if (into.id == tombs.true_tomb)   // the orifice's InitFn 21 (FUN_0059db50): the level's rooms all come up
+            for (std::size_t index = 0; index < into.npcs.size(); ++index)
+                if (into.npcs[index].operate_fn == d2d::rules::operate_fn::kOrifice && tombs.orifice_seen()) operated.try_emplace({ &into, int(index) }, now);
+        if (tainted.enter(from.id, into.id, actor->id))   // FUN_0059edc0: FUN_004bc500(quest seed, 15, 17)
             tainted.dark_in = d2d::rules::store_range(fight.spawning.quests, d2d::rules::TaintedSunQuest::kDarkLow, d2d::rules::TaintedSunQuest::kDarkHigh);
-        if (level->id == d2d::rules::TaintedSunQuest::kTemple)   // the altar's InitFn 20 (FUN_0059a3f0): the level's rooms all come up
-            for (const auto& object : level->npcs) if (object.root == "objects" && object.object_id == d2d::rules::TaintedSunQuest::kAltar) tainted.altar_seen();
+        if (into.id == d2d::rules::TaintedSunQuest::kTemple)   // the altar's InitFn 20 (FUN_0059a3f0): the level's rooms all come up
+            for (const auto& object : into.npcs) if (object.root == "objects" && object.object_id == d2d::rules::TaintedSunQuest::kAltar) tainted.altar_seen();
     }
 
 auto World::act2_talk(std::vector<d2d::rules::QuestMsg>& out, int hc_idx, bool fresh) -> void {
@@ -127,7 +128,7 @@ auto World::act2_quest_step() -> void {
 // turn: once his portal is open (FUN_0059df50: record +0xf) and no player is
 // within 12 of him (FUN_006416d0, the sweep at 0x59df30), not in a talk
 // (FUN_005e7350: FUN_00572dc0 0, then mode 0), he leaves (FUN_005ddfc0 mode
-// 0), for good; every player (FUN_0059c750 -> FUN_005537d0) with the quest's
+// 0: npc_collapse, DT then DD), for good; every player (FUN_0059c750 -> FUN_005537d0) with the quest's
 // bit 13 gets unit event 0x36, act2_complete_tombs (LAB_0059c710).
 auto World::tyrael_frame() -> void {
         if (level->id != d2d::rules::SevenTombsQuest::kLair || !tombs.tyrael_portal || tombs.tyrael_gone) return;
@@ -141,7 +142,7 @@ auto World::tyrael_frame() -> void {
             const bool held = std::ranges::any_of(players, [&](const auto& player) { return holds(*player); })
                            || std::ranges::any_of(elsewhere, [&](const Player* player) { return holds(*player); });
             if (held) continue;
-            npc_states[i].hidden = true;
+            npc_collapse(*game_data, npc, npc_states[i], day_at);
             tombs.tyrael_gone = true;
             each_in_game([&](Player&, int) { if (d2d::rules::quest::bit(quests(), d2d::rules::SevenTombsQuest::kQuest, 13)) class_cue("act2_complete_tombs", day_at); });
             d2d::log::info("The Seven Tombs: Tyrael leaves");
@@ -191,7 +192,7 @@ auto World::act2_update() -> void {
         for (auto& monster : fight.monsters)
             if (monster.type == d2d::rules::monster_ids::kRadament && std::exchange(monster.greeted, false)
                 && !hosted_quests && radament.engaged(level->id)) {
-                each_player([&](Player&) { radament.mark(quests()); });
+                each_in_game([&](Player&, int) { radament.mark(quests()); });
                 d2d::log::info("Radament's Lair: Radament thinks, the log at {}", radament.log);
             }
         // His first think (FUN_005f85c0: AI control +0x14 0 -> 1) opens it (FUN_0059c330).
@@ -199,7 +200,7 @@ auto World::act2_update() -> void {
             for (const auto& monster : fight.monsters)
                 if (monster.type == d2d::rules::monster_ids::kSummoner && monster.alive() && monster.ai_state != 0) {
                     summoner.engaged(quests());
-                    each_player([&](Player&) { summoner.mark(quests()); });   // every player's bit 2 (FUN_0059c330's mark)
+                    each_in_game([&](Player&, int) { summoner.mark(quests()); });   // every player's bit 2 (FUN_0059c330's mark)
                     break;
                 }
         const std::tuple<int, bool*, const int*> records[] = { { d2d::rules::RadamentQuest::kQuest, &radament.news, &radament.log }, { d2d::rules::TaintedSunQuest::kQuest, &tainted.news, &tainted.log },

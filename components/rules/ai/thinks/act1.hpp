@@ -205,7 +205,7 @@ struct Act1Thinks : Thinker {
     // stands 20 + a seed step % 10.
     Think foul_crow_nest() {
         if (input.dist > 20) return { MonAct::idle, 25 };
-        if (*input.state2 >= aip[2]) return { MonAct::die };
+        if (*input.state2 >= aip[2]) return { MonAct::gone };   // 0x5f66ac: mode 0, flag 0x20000, as the Sarcophagus
         if (input.skill[0] && std::abs(input.frame - *input.state) >= aip[0]) {
             *input.state = input.frame;
             if (input.spot_free) { ++*input.state2; return { MonAct::skill, 0 }; }
@@ -334,7 +334,7 @@ struct Act1Thinks : Thinker {
         if (roll() < aip[0]) return { MonAct::a1 };
         if (aip[4] <= input.life_pct) return roll() < aip[1] ? think_circle(rng, 4) : stand;
         *input.state = 1;
-        if (input.skill[0] && !input.laying) return { MonAct::skill, 0 };
+        if (input.skill[0] && !input.laying) return cast(0, ThinkUnit::none);   // Spider Lay at no unit (FUN_005dead0 unit 0)
         return away_keep(8, false) ? Think{ MonAct::none } : stuck;       // 0x5f472c: flags 0
     }
     // Vampire (28, FUN_005f4a70): aip5 bit 0 lets it shoot (Skill1 or
@@ -471,11 +471,12 @@ struct Act1Thinks : Thinker {
         return walk;
     }
     // Andariel (34, FUN_005f5830): andariel_think, her spray and bolt as
-    // their Skills.txt ids (the game plays them: game/ai/act1.cpp).
+    // her Skill1 and Skill2 slots (FUN_005dead0 with +0x170 / +0x172; the
+    // game plays them: game/ai/act1.cpp).
     Think andariel() {
-        switch (andariel_think(input.in_melee, aip, rng)) {
-            case AndarielAct::spray: return { MonAct::skill, kAndrialSpray };
-            case AndarielAct::bolt: return { MonAct::skill, kAndyPoisonBolt };
+        switch (andariel_think(input.in_melee, input.skill, aip, rng)) {
+            case AndarielAct::spray: return { MonAct::skill, 0 };
+            case AndarielAct::bolt: return { MonAct::skill, 1 };
             case AndarielAct::melee: return { MonAct::a1 };
             case AndarielAct::idle: return { MonAct::idle, 5 };
             case AndarielAct::walk: set_pace(0, 0, 1); return walk;   // FUN_005de190(1, 0, 0) at 0x5f59fa: a player's path

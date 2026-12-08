@@ -74,8 +74,10 @@ int object_op_ticks(const Npc& npc);
 // What the server tells the client (the S -> C side, network.md).
 namespace ev {
 // The player's level changed (`from`): a crossing or warp (`keep_map`:
-// the automap stays open) or a respawn.
-struct LevelChanged { const Level* from = nullptr; bool keep_map = false; };
+// the automap stays open) or a respawn. `warp`: put there at once, as the
+// host's S->C 0x15 with flag 1 (FUN_00554ea0's 0x10000), not a walk over an edge.
+// warp_skill: the player's current skill (skill list +0x10) has Skills.txt warp, which skips the warp's fade.
+struct LevelChanged { const Level* from = nullptr; bool keep_map = false; bool warp = false; bool warp_skill = false; };
 // The player put somewhere at once in its level (a Teleport, Dragon Flight:
 // FUN_00554ea0's flag 0x10000, the host's S->C 0x15).
 struct Reassigned {};
@@ -718,11 +720,11 @@ struct World {
     void diablo_release(std::uint32_t now_ms);   // FUN_005b5230: the sanctuary cleared, Diablo due
     void seal_boss(const Level& where, int superunique, int x, int y);   // a seal's flash's event 7
     // The player changed level, from `from`.
-    void act1_enter(const Level& from);
-    void act2_enter(const Level& from);
-    void act3_enter(const Level& from);
-    void act4_enter(const Level& from);
-    void act5_enter(const Level& from);
+    void act1_enter(const Level& from, const Level& into);
+    void act2_enter(const Level& from, const Level& into);
+    void act3_enter(const Level& from, const Level& into);
+    void act4_enter(const Level& from, const Level& into);
+    void act5_enter(const Level& from, const Level& into);
     // The NPC's quest messages, in talk order.
     void act1_talk(std::vector<d2d::rules::QuestMsg>& out, int hc_idx, bool fresh);
     void act2_talk(std::vector<d2d::rules::QuestMsg>& out, int hc_idx, bool fresh);
@@ -954,6 +956,7 @@ struct World {
     [[nodiscard]] static std::optional<std::pair<float, float>> warp_arrival(const Level& level, float unit_x, float unit_y);
     std::vector<d2d::rules::QuestMsg> quest_talk(int hc_idx, bool fresh = true);   // every quest's messages from that NPC (fresh: rolls the guard's line)
     void andariel_died(const Fight::Kill& kill, std::uint32_t now_ms);
+    void quests_left(int id);   // the quest records' leave hooks for the acting player, `id`
     void mephisto_died(const Fight::Kill& kill, std::uint32_t now_ms);
     void mephisto_bridge(std::uint32_t now_ms);
     void gidbinn_stand(std::uint32_t now_ms);   // Ormus's walk to the Gidbinn stand and its modes (a3q3)
@@ -979,6 +982,7 @@ struct World {
     void replenish_ground_frame();         // the same for the items on the floors
     void ground_expiry_frame(std::uint32_t frame, bool rooms_came_up = false);   // the floors' items' time, after the rooms' sweep: game frame `frame` (game +0xa8)
     void ground_rooms_up();                // the same right after rooms come up (fight.rooms_up): stamp and wake only
+    void make_client_players();            // the players here without a client unit seed take theirs (after fight.rooms_up)
     void life_update_frame(std::uint32_t tick_ms);   // a 40 ms frame's life update to the client (FUN_0052d980; rules::life_update_frame)
     [[nodiscard]] int walk_percent(const Player& player, std::uint32_t now_ms) const;   // a player's walk % (FUN_00623f50)
     [[nodiscard]] static int walk_percent(const GameData& data, int save_class, bool run, int frw, bool chilled, int velocity_pct = 0);   // the same from its parts

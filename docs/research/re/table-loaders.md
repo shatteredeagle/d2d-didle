@@ -22,6 +22,8 @@ list, out, rows, record size), free the split struct, store the row count at
 ## CompileTxt (`FUN_006122f0`, `.\DATATBLS\DataTbls.cpp`, same arguments)
 
 Two flags: `0x96c8b4` (compile the .txt) and `0x744308` (read the .bin).
+`-txt` sets the first (switches.md "-direct and -txt"); the second is 1 in
+the image and never written, so 1.14d always reads the .bin.
 
 1. With the compile flag: read `<name>.txt` through `FUN_00612280` (`leveldefs`
    is `levels`; lines 0x8b9 / 0x8c0; a miss halts at 0x8c2), parse it
@@ -41,11 +43,41 @@ pass that to `FUN_006bcde0`, which reads the row count at +8: a read of address
 8, an access violation in the original.
 I did not check whether any shipped table is that short. d2d's `txt::Table` reads such a file as an empty table.
 
+## Columns a table lacks
+
+A loader's column list (`tools/emu/txt_fields.py`) can name a column the
+shipped `.txt` doesn't have. The compile (`FUN_006122f0`) then leaves the
+record's field 0, and the shipped `.bin` holds 0 there, so game.exe reads
+the column as blank. weapons, armor and misc share one list
+(`FUN_006315d0`), so each is asked for the others' columns: armor for
+`reqdex`, misc for `wclass`. Levels' list (`FUN_0061c540`) has 25 monster
+slots (`mon1`..`mon25` and the `nmon`, `umon` sets), where 1.14d's
+Levels.txt has 10. MagicSuffix and AutoMagic go through MagicPrefix's
+list (`FUN_00633730`), with `etype4`, `etype5` and `classspecific`.
+`components/game/gamedata/blank_columns.inc` lists every such column
+d2d reads. Re-check: `cd tools/emu && uv run python blank_columns.py`
+checks that each list names its column, the `.txt` lacks it, and the
+`.bin` holds 0 in its field in every record.
+
+d2d's loader warns on a column it reads by name that the table lacks
+(`txt::ColumnAudit`, `GameData::missed_columns`) unless it's on that
+list. That catches a misspelt name in d2d, and a mod whose table drops a
+column. `tests/game/test_table_columns.cpp` checks that 1.14d's tables
+give no warning.
+
+One of them is a misspelling in the shipped tables: the list's
+`HraltiMagicLvl` (`0x6e9438`, record `+0x190`) is `HratliMagicLvl` in
+weapons.txt and armor.txt. Their `.bin` holds 0 there, so Hratli's magic
+weapons and armor get a MagicLvl of 0 (bugs.md 151). misc.txt
+spells it as the list does.
+
 ## Not traced
 
 `FUN_006bd780`, the column parser (it consumes the column lists
-`tools/emu/txt_fields.py` decodes), `FUN_00612280` / `FUN_005043e0` (the
-file readers), and `StoreDataTables`.
+`tools/emu/txt_fields.py` decodes), and `FUN_00612280` / `FUN_005043e0` (the
+file readers). `StoreDataTables` (`FUN_006121f0`) writes
+`DATA\GLOBAL\EXCEL\<name>` with `fopen` "wb" under the working folder:
+the row count's dword, then the records; a failed open writes nothing.
 
 Re-check: `cd tools/emu && uv run python txt_loaders.py`.
 

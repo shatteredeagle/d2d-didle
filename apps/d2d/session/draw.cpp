@@ -125,12 +125,13 @@ auto ClientSession::draw(std::vector<std::uint8_t>& framebuffer, const Mouse& mo
     present_skill_pad();
     const int screen_w = fb_width(framebuffer);
     if (act_load.take_draw()) {
-        // FUN_004565e0: the screen cleared, the loading DC6's frame (0x7a2a6c, 0 at the start: FUN_00456550).
+        // FUN_004565e0: the screen cleared, the loading DC6's frame (0x7a2a6c, 0 at the start: FUN_00456550)
+        // in the loading palette (FUN_00454740).
         std::ranges::fill(framebuffer, std::uint8_t(0));
         if (scene && scene->loading_screen.frames_per_direction() > 0) {
             const auto& frame = scene->loading_screen.frame(0, 0);
             const auto [left, bottom] = d2d::rules::loading_screen_spot(screen_w, int(kScreenHeight));
-            blit_sprite(framebuffer, frame, scene->pal, left, bottom - int(frame.height));
+            blit_sprite(framebuffer, frame, scene->loading_pal ? *scene->loading_pal : scene->pal, left, bottom - int(frame.height));
         }
         return;
     }
@@ -210,7 +211,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             for (const auto& pet : client::near_pets(view)) file(1, pet.id, *pet.unit);
             unit_filing.step(filing, in_play);
         }
-        const SlidGuard slid = g_unit_slide ? SlidGuard(slide_units(view, slide_from, blend)) : SlidGuard();
+        const SlidGuard slid(g_unit_slide ? slide_units(view, slide_from, blend) : Slid{});
         if (!coop.empty()) {
             // Local co-op: the camera eases to the party's middle (one screen,
             // World::leash keeps it there); a jump (a level, a warp) snaps.
@@ -446,6 +447,11 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                 const auto* host_npc = net_npc(int(i));
                 npc_ids.push_back(host_npc ? host_npc->id : 0);
             }
+        // The cursor's warp: its name (render_ingame), and its record lit while the cursor stays on it (world_view).
+        auto warp_label = warp_under_cursor(hover_x, hover_y, cam_x, cam_y);
+        const auto* taken = warp_label.warp >= 0 && warp_taken_level == view.level && warp_label.warp == warp_taken ? &view.level->warps[std::size_t(warp_label.warp)] : nullptr;
+        warp_label.kept = taken != nullptr;
+        g_drawn.warp_glow = taken && taken->lit ? WarpGlow{ view.level, taken->room, taken->lvl_warp } : WarpGlow{};
         render_ingame(framebuffer, *scene, *view.level, ui_cls,
                       view.gfx,
                       character.name, character.hardcore,
@@ -459,7 +465,9 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
                       !(pmode == kModeDD && !view.corpses.empty()),    // dead, the corpse lies there instead
                       &player_look, alt_held || pad_show_items || touch_show_loot_labels() || function_held(keys::kShowItems),   // Alt, or a slot bound to Show Items
                       Hud{ view.poisoned, view.running, run_down, character.header.weapon_set != 0, coop_hud_hidden() || touch_compact,
-                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class, &durability_icons, &ammo_icons, &use_marks }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes, npc_ids);
+                          left_panel_open(), inv_open || tree_open, view.stamina_blue, view.stamina_shrine, std::move(belt_names), &character.header, frame_ms / 40, pad_bar, &hud_hovers, view.life_preview, view.mana_preview, life_text, mana_text, holy_shield, run_key_names, false, false, touch_compact, view.uninterruptable, &item_tip, panel_tohit_class, panel_behit_class, &durability_icons, &ammo_icons, &use_marks, warp_fade.alpha(frame_ms), &warp_label }, wide, { hero_x - cam_x, hero_y - cam_y }, view.ghost, alert_clocks, object_flashes, npc_ids);
+        warp_taken_level = view.level;
+        warp_taken = warp_label.shown ? warp_label.warp : -1;
         for (const auto& body : view.bodies)                       // local co-op: a body being raised
             if (body.raisers > 0 || body.raised > 0) {
                 const float dx = body.x - cam_x, dy = body.y - cam_y;
@@ -548,7 +556,7 @@ auto ClientSession::draw_view(std::vector<std::uint8_t>& framebuffer, std::vecto
             questdone_sound = true;                    // cursor_questdone
         const int tree_panel_right = kTreeR;
         if (tree_open)
-            draw_skill_tree(framebuffer, *scene, int(kUiToSaveClass[ui_cls]), tree_tab, character.stats.skills, character.stats, tip_env(),
+            draw_skill_tree(framebuffer, *scene, int(kUiToSaveClass[ui_cls]), tree_tab, character.stats.skills, character.stats, d2d::game::attribute_totals(character), tip_env(),
                             skill_pressed, held ? -1 : mouse.x, held ? -1 : mouse.y, tree_panel_right);
         if (tree_open && scene->store_buttons.frames_per_direction() > 11) {
             const auto close = skill_tree_close(character.character_class, tree_tab, tree_panel_right);

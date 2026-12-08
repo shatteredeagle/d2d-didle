@@ -236,6 +236,7 @@ struct Monster {
     int hit_class = 0;                        // the last hit's (unit +0xb0): the impact its GH / KB / DT plays
     int struck_by = -1;                       // the Foe::id that last struck at it, -1 none (unit +0xa0, FUN_00621d50 from FUN_0057c6c0)
     std::uint32_t mode_until = 0;             // ms: an attack / get-hit / death ends
+    int mode_start_rate = 0;                  // its rate when set_mode filed the mode's events, 0 not filed
     std::optional<std::uint32_t> scheduled_action_ms;  // action deadline set when the mode starts
     std::optional<std::uint32_t> scheduled_anim_position;  // visible position, in 256ths of a frame
     std::uint32_t scheduled_anim_ms = 0;        // last whole tick included in that position
@@ -273,6 +274,7 @@ struct Monster {
     // FUN_005a6290); a charge's run 0x14 (FUN_005cf6b0). Other moves keep it.
     int path_steps = 5;
     int chase = -1;
+    std::uint64_t death_seq = 0;   // the order it started dying in, 0 never: its room's ring of four (FUN_0061afa0)
     int searched = -1;                        // its last think's search pick (a foe index, -1 none): a revived pet's target
     bool corpse_used = false;                 // raised (Raise Skeleton): its corpse is gone
     // An item's reanimate rolled on its kill (FUN_005c09e0): the MonStats row it rises as at its death's end, and
@@ -375,6 +377,8 @@ struct Monster {
     // (unit flag 0x40: no more of its events 1 / 2, FUN_005a8670).
     int seq_done = 0;
     bool seq_once = false;
+    int mosquito_bites = 0;                   // the Mosquito's bites left (its skill node's +0x18, FUN_005cd910)
+    int mosquito_target = -1;                 // the Foe::id its cast bites (the node's +0x1c, FUN_005cd910)
     // The row it's on, as drawn: its own mode and frame (FUN_00663410), so
     // a jab's A1 rows then its A2 ones; -1 while no sequence plays.
     std::string_view seq_mode;
@@ -572,7 +576,8 @@ struct Foe {
     bool running = false;                     // the player in RN: always hit by a swing, block a third
     bool neutral = true;                      // in mode 1 (NU): not walking, swinging, casting or struck (BaalTaunt's still)
     [[nodiscard]] d2d::rules::Motion motion() const { return running ? d2d::rules::Motion::running : moving ? d2d::rules::Motion::walking : d2d::rules::Motion::standing; }
-    int mana_burn = 0;                        // mana it lost to Mana Burn this frame, in 256ths
+    int mana_burn = 0;                        // mana it lost to Mana Burn and El mana drains this frame, in 256ths
+    int stamina_drain = 0;                    // stamina it lost to El stamina drains this frame, in 256ths
     struct Cast { int skill = -1, level = 0, pick = -1; };   // pick: a monster's random curse's (rules::monster_curse_stats), else -1
     Cast cursed;                              // a curse cast on it this frame (a Cursed boss's Amplify Damage, the Summoner's Weaken)
     Cast marked;                              // a missile's hit 19 state put on it this frame (the finger mage's spider)
@@ -613,7 +618,11 @@ struct Foe {
             blow.mdr = fighter.mdr;
             blow.sum = taken.sum;
             blow.striker = striker;
+            blow.life_drain_fine = taken.life_drain_fine; blow.mana_drain_fine = taken.mana_drain_fine; blow.stamina_drain_fine = taken.stamina_drain_fine;
             blows.push_back(blow);
+            mana_burn += taken.mana_drain_fine;
+            stamina_drain += taken.stamina_drain_fine;
+            if (taken.stun_ticks > 0) stun_ticks = taken.stun_ticks;   // FUN_0057aae0 sets a new length each record: the last one stands
         }
         damage += taken.damage; frac += taken.frac; physical += taken.physical; elemental += taken.elemental;
         crush_fine += taken.crush_fine;

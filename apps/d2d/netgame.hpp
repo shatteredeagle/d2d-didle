@@ -3,9 +3,9 @@
 // the host's units as its packets place and move them
 // (docs/design/net-join-plan.md, the weekend cut of M6). d2d's own World
 // still builds Act 1 from the host's map seed (0x03) and walks the
-// player; this adds the host's other players and monsters on top.
-// ponytail: what's drawn is placed and walked, not fought: no hits,
-// casts, items or own moves to the host yet (tier C).
+// player; this adds the host's other players and monsters on top, and
+// sends the player's own moves (move_to), skills by the host's unit ids
+// (skill_at, skill_on), item moves, pick-ups, trades and NPC talk to it.
 #pragma once
 
 #include "panels/party.hpp"
@@ -183,6 +183,8 @@ struct NetGame {
     // a monster's curse, an aura, a shrine's; their overlays are drawn.
     // Every other unit's are its Unit::states (0xaa too, as it comes into view).
     std::vector<int> self_states;
+    // Their skill and level (stats 0x15e / 0x15f of the 0xa8 / 0xaa stat list), by row, for those with a skill.
+    std::unordered_map<int, std::pair<int, int>> self_state_skills;
     // ItemStatCost Send Bits / Send Param Bits by stat id: 0xaa's stat lists
     // are stepped over by them (their values unread).
     std::vector<std::pair<int, int>> stat_send_bits;

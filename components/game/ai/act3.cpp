@@ -30,8 +30,8 @@ struct Act3Ai : ThinkCtx {
     // The Fetish Shaman's (FUN_005f9a80: FUN_005dd0b0 mode 1, filter
     // FUN_005f99a0): the closest corpse (DD) by squared distance within
     // aip5 squared, selectable, of BaseId 0x8d (or 0x18c unless aip2 is 1),
-    // not neutral, not special (data +0x16 & 8) unless aip2 is over 2, of
-    // its own group unless aip2 is set.
+    // align == 0 (FUN_006259b0), not special (data +0x16 & 8) unless aip2 is
+    // over 2, of its own group unless aip2 is set.
     void fetish_shaman() {
         const int any_group = input.aip[1], reach = input.aip[4] * input.aip[4];
         int closest = std::numeric_limits<int>::max();
@@ -39,7 +39,7 @@ struct Act3Ai : ThinkCtx {
             const auto& other = pack[std::size_t(pack_index)];
             const int base = game_data.monsters.types[std::size_t(other.type)].base;
             const int off_x = subtile(other.unit.x) - x, off_y = subtile(other.unit.y) - y, squared = off_x * off_x + off_y * off_y;
-            if ((base != 0x8d && (base != 0x18c || any_group == 1)) || other.align == 1 || (any_group <= 2 && other.boss != Boss::none && other.boss != Boss::minion)
+            if ((base != 0x8d && (base != 0x18c || any_group == 1)) || other.align != 0 || (any_group <= 2 && other.boss != Boss::none && other.boss != Boss::minion)
                 || (any_group == 0 && other.leader != int(self)) || squared > reach || squared >= closest) continue;
             corpse = pack_index;
             closest = squared;
@@ -86,7 +86,12 @@ struct Act3Ai : ThinkCtx {
         }
         input.aid = aid >= 0;
     }
-    void zakarum_priest() { heal_search(true); }
+    void zakarum_priest() {
+        heal_search(true);
+        // MonTeleport (skill 0xb8): FUN_005f72d0 (0x5f7380..0x5f73c2) -> FUN_005fd470 (0x5fd569..0x5fd5fa).
+        const int shift = input.in_melee ? 2 : 0;
+        input.usable = spot_and_line_usable(target_x + ((target_x - x) << shift), target_y + ((target_y - y) << shift));
+    }
     void high_priest() { heal_search(false); }
     // The wisps (FUN_0065a950 / FUN_0065ac70, radius 0x20): its room alone
     // when the square 32 round it lies inside it (FUN_0065a6b0), else its
@@ -123,7 +128,7 @@ struct Act3Ai : ThinkCtx {
     // as it is), found once and kept in the record (its +2 flag). AI control
     // +0x14 0 -> 1; a foe 20 or more off: stand 40. Under 20, state 1: walk
     // there, state 2. State 2 at its end: within 2 of it, or after 3 more
-    // tries (+0x18), he's gone (unit flag 0x20000, FUN_005ddfc0) and a3q7
+    // tries (+0x18), he dies (unit flag 0x20000, FUN_005ddfc0: collapse) and a3q7
     // marks every player in act 3 (FUN_005bd4a0 -> FUN_005bd390, word 0x20
     // bit 0); else walk again, a player's path (FUN_005de190(1, 0, 0): type
     // 7). The afterglow he leaves: World::tick.
@@ -147,7 +152,7 @@ struct Act3Ai : ThinkCtx {
         if (best >= 0x14) { idle(0x28); return true; }
         auto head_off = [&] { unit.goal_x = (float(spot_x) + 0.5f) / 5; unit.goal_y = (float(spot_y) + 0.5f) / 5; set_off(false, nullptr); };
         if (monster.ai_state == 1) { head_off(); monster.ai_state = 2; return true; }
-        if (d2d::rules::ai_distance(spot_x - x, spot_y - y) < 2 || monster.ai_state2 >= 3) { monster.gone = true; return true; }
+        if (d2d::rules::ai_distance(spot_x - x, spot_y - y) < 2 || monster.ai_state2 >= 3) { collapse(game_data, monster, now_ms); return true; }
         ++monster.ai_state2;
         monster.next_path_type = 7;
         head_off();

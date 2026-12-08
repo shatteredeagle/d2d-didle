@@ -43,14 +43,20 @@ void set(QuestBits& quest_bits, int quest, int bit, bool set = true);
 // A record's state (+0xc) moves to `value`, kept as the record's unsigned byte (FUN_00544350; its
 // "changing state to %d" chat needs 0x8846dc, which nothing writes). tools/emu/quest_state.py.
 constexpr void state_to(int& state, int value) { state = int(std::uint8_t(value)); }
-// A record's list of players by unit id (game.exe: up to 32 ids, the count
-// at +0x80; FUN_005452c0 looks one up, FUN_00545240 drops one).
+// A record's list of players by unit id: up to 32 ids, the count at +0x80.
+// A full list takes no more; a dropped id's place takes the last one's.
 struct Players {
-    std::vector<int> ids;
-    [[nodiscard]] bool has(int player) const { return std::ranges::contains(ids, player); }
-    void add(int player) { if (!has(player)) ids.push_back(player); }
-    void remove(int player) { std::erase(ids, player); }
+    static constexpr int kMax = 32;
+    std::array<int, kMax> ids{};
+    int count = 0;
+    [[nodiscard]] bool has(int player) const { return std::ranges::contains(ids.begin(), ids.begin() + count, player); }
+    void add(int player);
+    void remove(int player);
+    void clear() { count = 0; }
 };
+// Many quests' leave hook (FUN_00545530): the leaver out of `rewarded` (the
+// record's +0x1c) only when their word `quest` has bits 1 and 0 both set.
+void left_rewarded(Players& rewarded, const QuestBits& quest_bits, int quest, int player);
 }  // namespace quest
 // Akara's reset of the stat and skill points (the Den of Evil's reward):
 // its flags are quest 41's (0 used, 1 open, 13 opened late).
@@ -110,6 +116,8 @@ struct DenQuest {
     // A monster died at `player`'s hand (FUN_00590260: added to the list
     // unless there).
     void took_part(int player) { if (state < 4 && active) participants.add(player); }
+    // `player` left the game: out of the list (LAB_005901f0).
+    void left(int player) { participants.remove(player); }
     // A monster died; `remaining` are the Den's left (level +0x2cc - +0x2d0)
     // (FUN_00590260, at each death). 0: cleared (each player's credit
     // follows). Only once `all_up`, every populatable Den room populated (its
@@ -198,6 +206,7 @@ struct AndyQuest {
     int after_kill_steps = 0;   // quest steps since that timer last ran
     quest::Players cain, akara, kashya;   // data +0x000 / +0x084 / +0x108: players with her death's news for them (FUN_00596260)
     quest::Players rewarded;              // rec+0x1c
+    bool leave_hook = false;              // rec+0xc8 (LAB_005961c0): set only at her death
     bool cain_pending = false;   // +0x195: Cain gave it, the log waits for the talk to close
     bool news = false;           // the log sent to each player (FUN_00544300 flag 1, FUN_00595b20) since the World last took it
 

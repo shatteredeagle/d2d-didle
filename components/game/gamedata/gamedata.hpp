@@ -5,6 +5,7 @@
 // the composites' COFs (cof_anim.hpp) are apart: most files need none of them.
 #pragma once
 
+#include "function_ids.hpp"
 #include "game.hpp"
 #include "npc.hpp"
 
@@ -20,6 +21,7 @@
 #include <shrines.hpp>
 #include <skills.hpp>
 #include <tbl.hpp>
+#include <txt.hpp>
 #include <uniques.hpp>
 
 #include <array>
@@ -192,6 +194,11 @@ struct GameData {
     // is the CD's (826 entries), whose IDs don't match what 1.14d code asks
     // for (10832 is "CREATE NEW" in 1.14d, "Bonus to Attack Rating" on CD).
     bool patched = false;
+    bool direct = false;                       // -direct: loose files under data_dir before every archive, streams too
+    // The columns the loader read by name that their tables don't have (each read as blank), logged as they're found.
+    std::vector<d2d::txt::MissedColumn> missed_columns;
+    // The function ids the tables name that game.exe wouldn't run as named (check_function_ids), logged as found.
+    std::vector<FunctionIdProblem> function_id_problems;
     // Decode the levels' tile pixels (the client draws them); a headless
     // server keeps only the tiles' headers and walk flags.
     bool tile_pixels = false;
@@ -251,6 +258,16 @@ struct GameData {
         int spell_desc = 0, spell_calc = 0, spell_stat = -1;
     };
     std::unordered_map<std::string, ItemDesc> item_desc;
+    // misc.txt pSpell 6 by code (Fight::drink_state): the states it ends
+    // (cstate1/2), the one it puts on (state) for `length` frames with
+    // stat1..3 set to calc1..3, each an item calc run on the drinker.
+    struct StateSpell {
+        std::array<std::string, 2> ends;
+        std::string state;
+        d2d::rules::Calc length;
+        std::vector<std::pair<int, d2d::rules::Calc>> stats;
+    };
+    std::unordered_map<std::string, StateSpell> state_spells;
     std::vector<int> prefix_req, suffix_req, unique_req, set_req, automagic_req;   // automagic_req: AutoMagic levelreq by row (class_affix - 1)
     // MagicPrefix / MagicSuffix / AutoMagic class (+0x67, -1 none) and classlevelreq (+0x68), by row.
     std::vector<std::pair<int, int>> prefix_class_req, suffix_class_req, automagic_class_req;
@@ -380,6 +397,7 @@ struct GameData {
     struct WaypointLevel { int waypoint = 0, level = 0; std::string name; };
     std::array<std::vector<WaypointLevel>, 5> waypoint_levels;
     std::unordered_map<int, std::string> level_names;  // Levels.txt Id -> LevelName (a string key)
+    std::unordered_map<int, std::string> level_warp_names;   // Levels.txt Id -> LevelWarp (a string key): the name a warp there shows (row +0x1be)
     // Sounds.txt by Index: file (under data\global\sfx or, for speech,
     // data\local\sfx) and volume 0..255.
     struct Sound { std::string file; int volume = 255; bool loop = false, music = false; int fade_in = 0, fade_out = 0;
@@ -515,13 +533,13 @@ struct GameData {
 // A table's 16-bit units as d2d's text, UTF-8 (tbl text_units.hpp).
 std::string u16_to_utf8(std::u16string_view text);
 
-// TBL lookup with D2's precedence: patch → expansion → base. First-hit wins,
-// matching how the game resolves any string ID/key at runtime.
+// TBL lookup by key with D2's precedence: patch → expansion → base. The first
+// table holding the key wins, its text empty or not (FUN_00524d30).
 inline std::optional<std::u16string_view>
 lookup_string(const GameData& game_data, std::string_view key) {
-    if (auto found = game_data.patch_strings.get(key); found && !found->empty()) return found;
-    if (auto found = game_data.exp_strings.get(key);   found && !found->empty()) return found;
-    if (auto found = game_data.strings.get(key);       found && !found->empty()) return found;
+    if (auto found = game_data.patch_strings.get(key)) return found;
+    if (auto found = game_data.exp_strings.get(key))   return found;
+    if (auto found = game_data.strings.get(key))       return found;
     return std::nullopt;
 }
 inline std::optional<std::u16string_view>
@@ -547,7 +565,7 @@ inline std::string string_id(const GameData& game_data, std::uint16_t id) {
 // dev codename), D2 mode ids we use, and layer names by COF type.
 constexpr const char* kCharCode[7] = { "AM", "SO", "NE", "PA", "BA", "DZ", "AI" };
 constexpr int kModeDT = 0, kModeNU = 1, kModeWL = 2, kModeRN = 3, kModeGH = 4, kModeTN = 5, kModeTW = 6,
-              kModeA1 = 7, kModeA2 = 8, kModeBL = 9, kModeSC = 10, kModeKK = 12, kModeS1 = 13, kModeS3 = 15, kModeS4 = 16, kModeDD = 17,
+              kModeA1 = 7, kModeA2 = 8, kModeBL = 9, kModeSC = 10, kModeTH = 11, kModeKK = 12, kModeS1 = 13, kModeS3 = 15, kModeS4 = 16, kModeDD = 17,
               kModeSQ = 0x12;   // a skill's sequence (Skills.txt anim SQ)
 
 // Movement speed from a unit's velocity (CharStats Walk/RunVelocity,

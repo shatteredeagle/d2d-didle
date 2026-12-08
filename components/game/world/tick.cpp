@@ -296,8 +296,11 @@ auto World::life_update_frame(std::uint32_t tick_ms) -> void {
 // `rooms_came_up`: the pass right after rooms come up (ground_rooms_up):
 // new items take their deadline and kept ones in rooms now up wake or go,
 // before anyone can pick them up; no item sleeps and nothing is swept.
-// ponytail: game.exe's record is a new unit when its room comes back (a new
-// id from FUN_00558cb0); d2d keeps the item's id.
+// A woken item is a new unit (FUN_00541990 -> d2d_item_from_record): the
+// game's next item id (FUN_00558cb0). A room's come back oldest first: its
+// unit list is pushed at the head (0x533784), its release walks it from
+// there and pushes each record at the kept list's head (FUN_00541b10), and
+// FUN_00541ac0 walks that from its head; d2d's floor is in drop order.
 auto World::ground_expiry_frame(std::uint32_t frame, bool rooms_came_up) -> void {
         if (fight.remote_monsters) return;
         const bool sweep = !rooms_came_up && d2d::rules::ground_sweep_frame(frame);
@@ -316,6 +319,7 @@ auto World::ground_expiry_frame(std::uint32_t frame, bool rooms_came_up) -> void
                     if (!woke) return true;
                     lying.expires = *woke;
                     lying.asleep = false;
+                    lying.id = lying.item.id = loot.next_id++;
                 } else if (!lying.asleep && !room_up && !rooms_came_up) {
                     lying.expires = deadline();
                     lying.asleep = true;
@@ -326,6 +330,18 @@ auto World::ground_expiry_frame(std::uint32_t frame, bool rooms_came_up) -> void
         };
         sweep_floor(loot.ground_level, loot.ground);
         for (auto& [kept_level, items] : loot.kept) sweep_floor(kept_level, items);
+    }
+
+// A client makes its player on S->C 0x59 (FUN_00466200) after the act's rooms
+// and units (FUN_0053a2f0): at a game's start (a joiner's on its join) and in
+// each new act, the old act freed (FUN_0044e100). Its unit seed is any client
+// unit's (FUN_00465fd0): {1, 666}, then its room's seed stepped once.
+auto World::make_client_players() -> void {
+        for (const auto& player : players)
+            if (here(*player) && !player->player.client_seeded) {
+                player->player.client_seed = client_unit_seed(*level, room_of(*level, player->player.x, player->player.y));
+                player->player.client_seeded = true;
+            }
     }
 
 // game.exe brings rooms up inside a server frame (FUN_0052d870 -> FUN_0052d160),
@@ -520,9 +536,9 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
         fight.spawning.game_quests = game_bits;          // the town markers' inits read them as rooms come up
         fight.spawning.tombs_open = tombs.open;          // and a2q4's palace objects the Seven Tombs record
         fight.spawning.tombs_state = tombs.state;
-        // a3q7: the Dark Wanderer gone (ai/act3.cpp) marks every player in act 3 (FUN_005bd260: word 0x20 bit 0, if missing).
+        // a3q7: the Dark Wanderer dead (ai/act3.cpp) marks every player in act 3 (FUN_005bd260: word 0x20 bit 0, if missing).
         if (d2d::rules::level_act(level->id) == 2
-            && std::ranges::any_of(fight.monsters, [](const Monster& monster) { return monster.gone && monster.type == d2d::rules::monster_ids::kDarkWanderer; }))
+            && std::ranges::any_of(fight.monsters, [](const Monster& monster) { return !monster.alive() && monster.type == d2d::rules::monster_ids::kDarkWanderer; }))
             each_player([&](Player&) { if (!d2d::rules::quest::bit(quests(), 0x20, 0)) d2d::rules::quest::set(quests(), 0x20, 0); });
         // FUN_005bd390, once a game: round where he went (0x741538's
         // (dx, dy), from index `quest seed & 1`: 7 or 8; index 7 repeats
@@ -532,11 +548,11 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
         // (size 3, mask 0x3f11, 100 rings: Level::free_area); none, not made.
         // The mask's unit bits meet whoever stands there: on the player's own
         // level its players, mercs, NPCs and monsters (loot.units_at).
-        if (const auto wanderer = std::ranges::find_if(fight.monsters, [](const Monster& monster) { return monster.gone && monster.type == d2d::rules::monster_ids::kDarkWanderer; });
+        if (const auto wanderer = std::ranges::find_if(fight.monsters, [](const Monster& monster) { return !monster.alive() && monster.type == d2d::rules::monster_ids::kDarkWanderer; });
             !afterglow_made && wanderer != fight.monsters.end() && !game_data->afterglow.code.empty()) {
             if (afterglow_in == 0 && !afterglow_due) afterglow_in = d2d::rules::quest_timer_steps(2);
         }
-        if (const auto wanderer = std::ranges::find_if(fight.monsters, [](const Monster& monster) { return monster.gone && monster.type == d2d::rules::monster_ids::kDarkWanderer; });
+        if (const auto wanderer = std::ranges::find_if(fight.monsters, [](const Monster& monster) { return !monster.alive() && monster.type == d2d::rules::monster_ids::kDarkWanderer; });
             !afterglow_made && afterglow_due && wanderer != fight.monsters.end()) {
             afterglow_made = true;
             cues.cue_on(unit_key(kSoundOnMonster, wanderer->id), "object_wanderer_fissure", now_ms, wanderer->unit.x, wanderer->unit.y);
@@ -1033,6 +1049,7 @@ auto World::tick_level(std::span<const Order> orders, std::uint32_t now_ms, std:
         });
         each_player([&](Player&) { cross_level(); });
         for (const auto& player : players) if (here(*player)) fight.rooms_up(*level, player->player.x, player->player.y, false);
+        make_client_players();
         act3_bind_new_bosses();
         init_new_objects();
         drop_new_gold();

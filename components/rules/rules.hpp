@@ -134,6 +134,8 @@ struct ClassSkill {
     int page = 0, row = 0, col = 0, icon = 0;
     int req_level = 1, max_level = 20;
     std::array<int, 3> req{ -1, -1, -1 };
+    bool in_game = true;                    // Skills.txt InGame
+    std::array<int, 4> req_stat{};          // by stat id 0..3: reqstr, reqint, reqdex, reqvit
 };
 
 // An affix / unique / set modifier: Properties.txt code, param, range.
@@ -279,11 +281,9 @@ struct Tables {
     std::array<bool, 4> has_classic_ratio{};
     // misc.txt potions: life / mana restored (hpregen / manarecovery: that
     // much over `ticks`; hitpoints / mana on a rejuvenation: percent, at once;
-    // stamina: staminarecoverybonus % for `ticks`).
-    // An antidote's / thawing's state (pSpell 6): its stats (ItemStatCost
-    // id, value) for `ticks` frames.
-    struct Potion { int life = 0, mana = 0, ticks = 0; bool percent = false, antidote = false, thawing = false; int stamina = 0;
-                    std::vector<std::pair<int, int>> state_stats; };
+    // stamina: staminarecoverybonus % for `ticks`). A pSpell 6 one's state
+    // is GameData::state_spells'.
+    struct Potion { int life = 0, mana = 0, ticks = 0; bool percent = false; int stamina = 0; };
     std::unordered_map<std::string, Potion> potions;
 };
 

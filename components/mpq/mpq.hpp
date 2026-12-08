@@ -23,12 +23,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -38,32 +40,63 @@ namespace d2d::mpq {
 
 // A file opened for streaming reads (videos: the D2 intro is 94 MB).
 // Only for plain archive files, not installer entries.
+// A file streamed from an archive (a StormLib handle) or, under -direct, a loose one on disk.
 class File {
 public:
     File() = default;
     explicit File(HANDLE file) : file_(file) {}
-    File(File&& other) noexcept : file_(std::exchange(other.file_, nullptr)) {}
-    File& operator=(File&& other) noexcept { if (this != &other) { close(); file_ = std::exchange(other.file_, nullptr); } return *this; }
+    // A loose file on disk; none when it won't open (removed or unreadable since the folder was listed).
+    static std::optional<File> loose(const std::filesystem::path& path) {
+        File file;
+        file.loose_ = std::make_unique<std::ifstream>(path, std::ios::binary);
+        std::error_code error;
+        file.loose_size_ = std::filesystem::file_size(path, error);
+        if (!*file.loose_ || error) return std::nullopt;
+        return file;
+    }
+    File(File&& other) noexcept
+        : file_(std::exchange(other.file_, nullptr)), loose_(std::move(other.loose_)), loose_size_(std::exchange(other.loose_size_, 0)) {}
+    File& operator=(File&& other) noexcept {
+        if (this != &other) {
+            close();
+            file_ = std::exchange(other.file_, nullptr);
+            loose_ = std::move(other.loose_);
+            loose_size_ = std::exchange(other.loose_size_, 0);
+        }
+        return *this;
+    }
     ~File() { close(); }
     [[nodiscard]] std::uint64_t size() const {
+        if (loose_) return loose_size_;
         DWORD high = 0;
         const DWORD low = SFileGetFileSize(file_, &high);
         return std::uint64_t(high) << 32 | low;
     }
     // Bytes read (0 at the end).
     std::size_t read(void* buf, std::size_t count) {
+        if (loose_) {
+            loose_->read(static_cast<char*>(buf), std::streamsize(count));
+            return std::size_t(loose_->gcount());
+        }
         DWORD got = 0;
         SFileReadFile(file_, buf, DWORD(count), &got, nullptr);
         return got;
     }
     // Absolute position; returns the new one.
     std::uint64_t seek(std::uint64_t pos) {
+        if (loose_) {
+            loose_->clear();
+            loose_->seekg(std::streamoff(std::min(pos, loose_size_)));
+            return std::uint64_t(loose_->tellg());
+        }
         LONG high = LONG(pos >> 32);
         return SFileSetFilePointer(file_, LONG(pos & 0xffffffffu), &high, FILE_BEGIN) | std::uint64_t(DWORD(high)) << 32;
     }
 private:
-    void close() { if (file_) SFileCloseFile(file_); file_ = nullptr; }
+    void close() { if (file_) SFileCloseFile(file_); file_ = nullptr; loose_.reset(); }
     HANDLE file_ = nullptr;
+    std::unique_ptr<std::ifstream> loose_;
+    std::uint64_t loose_size_ = 0;
 };
 
 class Archive {
@@ -85,16 +118,50 @@ public:
     Archive& operator=(const Archive&) = delete;
 
     Archive(Archive&& other) noexcept
-        : handle_(std::exchange(other.handle_, nullptr)), remap_(std::move(other.remap_)) {}
+        : handle_(std::exchange(other.handle_, nullptr)), remap_(std::move(other.remap_)),
+          loose_(std::move(other.loose_)) {}
 
     Archive& operator=(Archive&& other) noexcept {
         if (this != &other) {
             if (handle_) SFileCloseArchive(handle_);
             handle_ = std::exchange(other.handle_, nullptr);
             remap_ = std::move(other.remap_);
+            loose_ = std::move(other.loose_);
         }
         return *this;
     }
+
+    // The loose files under a folder, read as if they were an archive:
+    // <root>/data/global/excel/Armor.txt answers
+    // "data\global\excel\armor.txt", names matched case-insensitively as
+    // Windows does. game.exe's -direct (switches.md "-direct and -txt").
+    // The folder is listed once; a file added later isn't seen.
+    // From #867 (jarvis-jhk).
+    [[nodiscard]] static Archive directory(const std::filesystem::path& root) {
+        Archive archive;
+        std::error_code error;
+        if (!std::filesystem::is_directory(root, error))
+            throw std::runtime_error("not a folder: " + root.string());
+        for (auto entry = std::filesystem::recursive_directory_iterator(root, error);
+             !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
+            std::error_code kind;
+            if (!entry->is_regular_file(kind)) {
+                // A dangling link has nothing to read; any other failure would hide a mod's file behind its MPQ copy.
+                if (kind && kind != std::errc::no_such_file_or_directory)
+                    throw std::runtime_error("can't read " + entry->path().string() + ": " + kind.message());
+                continue;
+            }
+            const auto relative = entry->path().lexically_relative(root).generic_u8string();
+            archive.loose_.emplace(key(std::string_view(reinterpret_cast<const char*>(relative.data()), relative.size())), entry->path());
+        }
+        // A folder it couldn't read would leave its files to the MPQs unseen.
+        if (error) throw std::runtime_error("can't list " + root.string() + ": " + error.message());
+        archive.loose_.emplace(std::string(), root);   // marks a folder even when it is empty
+        return archive;
+    }
+
+    [[nodiscard]] bool is_directory() const noexcept { return !loose_.empty(); }
+    [[nodiscard]] std::size_t loose_files() const noexcept { return loose_.empty() ? 0 : loose_.size() - 1; }
 
     // A Blizzard patch installer (LODPatch_114d.exe: an MPQ appended to an
     // exe) read as the patch_d2.mpq it would install. Files sit flat in the
@@ -139,6 +206,7 @@ public:
     }
 
     [[nodiscard]] bool contains(std::string_view name) const {
+        if (!loose_.empty()) return !name.empty() && loose_.contains(key(name));
         if (!remap_.empty()) return try_read(name).has_value();
         return SFileHasFile(handle_, std::string(name).c_str());
     }
@@ -153,6 +221,20 @@ public:
 
     [[nodiscard]] std::optional<std::vector<std::byte>>
     try_read(std::string_view name) const {
+        if (!loose_.empty()) {
+            const auto found = name.empty() ? loose_.end() : loose_.find(key(name));
+            if (found == loose_.end()) return std::nullopt;
+            std::ifstream file(found->second, std::ios::binary);
+            std::vector<std::byte> bytes;
+            if (file) {
+                file.seekg(0, std::ios::end);
+                bytes.resize(std::size_t(file.tellg()));
+                file.seekg(0);
+                file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()));
+            }
+            if (!file) throw std::runtime_error("read failed: " + found->second.string());
+            return bytes;
+        }
         if (!remap_.empty()) {
             const auto found = remap_.find(key(name));
             if (found == remap_.end()) return std::nullopt;
@@ -167,7 +249,13 @@ public:
         return read_raw(name);
     }
 
+    // For streaming: an archive's entry, or a folder's loose file (-direct: a video or music file over the MPQ's).
     [[nodiscard]] std::optional<File> open(std::string_view name) const {
+        if (!loose_.empty()) {
+            const auto found = name.empty() ? loose_.end() : loose_.find(key(name));
+            if (found == loose_.end()) return std::nullopt;
+            return File::loose(found->second);
+        }
         if (!remap_.empty()) return std::nullopt;
         HANDLE file{};
         if (!SFileOpenFileEx(handle_, std::string(name).c_str(), 0, &file)) return std::nullopt;
@@ -182,6 +270,8 @@ public:
     }
 
 private:
+    Archive() = default;
+
     [[nodiscard]] std::optional<std::vector<std::byte>>
     read_raw(std::string_view name) const {
         const std::string namez(name);
@@ -211,6 +301,7 @@ private:
 
     HANDLE handle_ = nullptr;
     std::unordered_map<std::string, std::string> remap_;   // installer only
+    std::unordered_map<std::string, std::filesystem::path> loose_;   // folder only: key -> file
 };
 
 // Every file in the archive at `path` read through, decompressed, and
@@ -279,16 +370,25 @@ public:
     }
 
     // Highest priority first. D2 pushes patch_d2.mpq before base archives.
-    void push(const std::filesystem::path& path) { archives_.emplace_back(path); sources_.emplace_back(path, false); }
+    void push(const std::filesystem::path& path) { archives_.emplace_back(path); sources_.emplace_back(path, Kind::mpq); }
     void push_installer(const std::filesystem::path& path) {
         archives_.push_back(Archive::installer(path));
-        sources_.emplace_back(path, true);
+        sources_.emplace_back(path, Kind::installer);
+    }
+    // A folder of loose files (Archive::directory).
+    void push_directory(const std::filesystem::path& path) {
+        archives_.push_back(Archive::directory(path));
+        sources_.emplace_back(path, Kind::directory);
     }
     // The same archives opened again: handles for another thread
     // (StormLib's aren't shared across threads).
     [[nodiscard]] Stack reopen() const {
         Stack copy;
-        for (const auto& [path, inst] : sources_) inst ? copy.push_installer(path) : copy.push(path);
+        for (const auto& [path, kind] : sources_) {
+            if (kind == Kind::installer) copy.push_installer(path);
+            else if (kind == Kind::directory) copy.push_directory(path);
+            else copy.push(path);
+        }
         copy.overlay_ = overlay_;
         return copy;
     }
@@ -375,8 +475,9 @@ private:
     };
     std::shared_ptr<const OverlayState> overlay_;   // shared with reopen()ed copies; immutable
 
+    enum class Kind { mpq, installer, directory };
     std::vector<Archive> archives_;
-    std::vector<std::pair<std::filesystem::path, bool>> sources_;   // what was pushed: path, installer
+    std::vector<std::pair<std::filesystem::path, Kind>> sources_;   // what was pushed
     // Keys of files that failed to read. Mutable from const reads: a Stack
     // is one thread's, like its StormLib handles (reopen for another).
     mutable std::unordered_set<std::string> failed_;

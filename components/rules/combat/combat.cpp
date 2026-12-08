@@ -296,6 +296,20 @@ int frame_tick(int frame, int start, int speed) {
     return std::max(1, (256 * (frame - start) + speed - 1) / speed);
 }
 
+// FUN_005539b0 walks the position at rate / 256 frames a tick: the end (type 1) is filed at least 2
+// ticks on, the action (type 0) only on a tick before the end's unfloored one
+// (tools/emu/mode_end.py, tests/mode_end_cases.inc).
+int mode_end_tick(int frames, int rate) {
+    return std::max(2, frame_tick(frames, 0, std::max(rate, 1)));
+}
+
+std::optional<int> mode_action_tick(int action, int frames, int rate) {
+    if (action < 0) return std::nullopt;
+    const int tick = frame_tick(action, 0, std::max(rate, 1));
+    if (tick >= frame_tick(frames, 0, std::max(rate, 1))) return std::nullopt;
+    return tick;
+}
+
 int attack_ticks(int frames, int rate, int ias, int wsm, int sias, int start) {
     return frame_tick(frames, start, attack_speed(rate, ias, wsm, sias));
 }
@@ -393,6 +407,21 @@ std::int64_t blow_absorbed(const StruckBlow& blow) {
     std::int64_t total = 0;
     for (const auto& part : blow.parts) total += part.took;
     return total;
+}
+
+// FUN_0057c6c0: FUN_0057c420 first, then the mana (FUN_0057aa60) and stamina (FUN_0057aaa0) off, under one point left none
+// (0x57c879..0x57c889). FUN_0057c420 runs only with a life (+0x38) or mana (+0x3c) drain; for a monster striker
+// (FUN_00645270 changes nothing for an unshifted one) on a player (no MonStats Drain: 'd', 100) the heal is the life drain
+// up to the physical (+8, already cut to the target's life), the mana drain up to the target's mana and the stamina drain
+// (+0x40) up to its stamina.
+DrainHit drain_hit(std::int64_t physical, const StruckBlow& blow, std::int64_t mana, std::int64_t stamina) {
+    DrainHit hit{ 0, mana, stamina };
+    if (blow.life_drain_fine != 0 || blow.mana_drain_fine != 0)
+        hit.heal = std::min<std::int64_t>(blow.life_drain_fine, physical) + std::min<std::int64_t>(blow.mana_drain_fine, mana)
+                 + std::min<std::int64_t>(blow.stamina_drain_fine, stamina);
+    for (auto [value, drained] : { std::pair{ &hit.mana, blow.mana_drain_fine }, std::pair{ &hit.stamina, blow.stamina_drain_fine } })
+        if (drained > 0 && (*value -= drained) < 0x100) *value = 0;
+    return hit;
 }
 
 std::int64_t physical_now(const StruckBlow& blow) {
@@ -856,8 +885,32 @@ Blow missile_blow(const MissileDamage& damage, const Target& target, const std::
         blow.damage += fine >> 8;
         blow.frac += fine & 255;
     }
-    if (damage.etype == 2) blow.chill_ticks = std::max(blow.chill_ticks, resisted(damage.elen, res));
+    if (damage.etype == 2) blow.chill_ticks = std::max(blow.chill_ticks, resisted(cold_protected(damage.elen, target), res));
     return blow;
+}
+
+// FUN_005aa8b0 writes its length into the filled record (FUN_005a8f20) before the area's units take it, and
+// FUN_0057c6c0 hands each field on alone: +0x44 to the stun (FUN_0057aae0), +0x30 to the chill (FUN_0057af80,
+// no test on the cold, resisted as missile_blow's), +0x34 to the freeze (Fight::freeze_on). The poison's +0x2c
+// runs only with a rate (+0x28, FUN_0057ac50): Fight puts it on the element before the roll. The burn's +0x18
+// does nothing: FUN_0057add0 needs burn damage (+0x14), which no 1.14d table gives (missile_record).
+void record_lengths(Blow& blow, int chill, int stun, const Target& target, int cold_pierce) {
+    if (!blow.hit) return;
+    if (chill > 0) blow.chill_ticks = struck_cold_length(chill, target, cold_pierce);
+    if (stun > 0) blow.stun_ticks = stun;
+}
+
+// FUN_0057c1e0 runs FUN_0057c140 before the resistances: with either cold length over 0, stat 153 (cannot be
+// frozen) zeroes both, else 118 (half freeze duration) halves both. No monster carries either stat.
+int cold_protected(int length, const Target& target) {
+    return target.cannot_freeze ? 0 : target.half_freeze ? length / 2 : length;
+}
+
+int struck_cold_length(int length, const Target& target, int cold_pierce) {
+    length = cold_protected(length, target);
+    int res = target.res[4];
+    if (res < 100) res -= cold_pierce;
+    return resisted(length, std::max(res, -100));
 }
 
 Freeze monster_freeze(int length, const Target& target, int cold_pierce, bool special, int cold_effect, int divisor) {
@@ -1078,6 +1131,8 @@ Target player_target(const Fighter& defender, int level, std::int64_t life_fine,
     target.absorb_flat = defender.absorb_flat;
     target.moving = moving || running;
     target.running = running;
+    target.cannot_freeze = defender.cannot_freeze;
+    target.half_freeze = defender.half_freeze;
     return target;
 }
 
@@ -1302,13 +1357,14 @@ Blow player_blow(const Fighter& attacker, const Target& struck, int clvl, Rng& r
             if (element < 4 && res < 100) res -= swing.pierce[element];
             res = std::max(res, -100);
             // The cold's length chills with a cold field there, a roll of it or not (missile_blow's, a 0 low end too).
-            if (element == 2 && end_high > 0) blow.chill_ticks = std::max(blow.chill_ticks, resisted(cold.chill, res));
+            if (element == 2 && end_high > 0) blow.chill_ticks = std::max(blow.chill_ticks, resisted(cold_protected(cold.chill, target), res));
             if (rolls[element] <= 0) continue;
             const int element_fine = int(target.paired(rolls[element]));
             if (element == 3) {
                 // The hit's length (FUN_005a89a0, 0x5a8a7d..): the missile's stat 0x3b over its 0x146 when that is
                 // over 1 (FUN_0064ac60 put +0x3c / +0x40 there), toward zero. tools/emu/missile_poison_len.py.
-                const int length = record.poison_count > 1 ? record.poison_len / record.poison_count : record.poison_len;
+                const int length = swing.hit_poison_len > 0 ? swing.hit_poison_len
+                                 : record.poison_count > 1 ? record.poison_len / record.poison_count : record.poison_len;
                 const int ticks = std::max(length, 1);
                 blow.poison += resisted(int(std::int64_t(element_fine) * ticks >> 8), res);
                 blow.poison_ticks = std::max(blow.poison_ticks, ticks);
@@ -1479,15 +1535,38 @@ Taken monster_blow(const Fighter& defender, int dlvl, Motion motion, const MonSt
     taken.physical_fine = physical_fine;
     std::int64_t total = physical_fine;
     for (const auto& element : attacker.elements) {
-        if (element.type < 0 || element.mode != (second_attack ? "A2" : "A1") || (element.pct < 100 && rng(100) >= element.pct)) continue;
+        if (element.type < 0 || element.type >= kElLifeDrain || element.mode != (second_attack ? "A2" : "A1") || (element.pct < 100 && rng(100) >= element.pct)) continue;
         const int roll = rolled.range(element.min, element.max);
         switch (element.type) {
             case 2: if (roll > 0) taken.chill_ticks = std::max(taken.chill_ticks, chill_length(defender, element.dur)); [[fallthrough]];
             case 0: case 1: case 4: if (roll > 0) taken.element_raw[std::size_t(element.type)] += roll; break;
             case 3: if (const int per = resisted(pair_scaled(roll * 10), defender.res[3]); per >= taken.poison) { taken.poison = per; taken.poison_ticks = resisted(element.dur * 2, defender.plr); } break;
-            default: break;   // types above 4 have no field in the record
+            default: break;
         }
     }
+    // The drains (FUN_0057b7d0: FUN_0057a8e0 over stats 0x3c / 0x3e / 0x40 and the next, from `min << 8` up to, not
+    // including, `max << 8`; a missile's record, FUN_005a89a0, takes the min stat as it is) and the stun's length (stat 0x42,
+    // while the record has none). Rows 9..11 of the table at 0x732980 have no resistance and no reduction, only the pair's
+    // percent; FUN_0057c1e0 sums the life drain into a monster's record total (+0x4c), not the mana or stamina.
+    // A stat's min and max (FUN_005a4f50 puts the swing's El on them; Mana Burn keeps its own on the mana pair, stored
+    // x << 8), then one roll a stat, life, mana, stamina (FUN_0057b7d0).
+    std::array<std::pair<int, int>, 3> drains{};
+    if (!missile) drains[1] = { attacker.mana_burn_min << 8, attacker.mana_burn_max << 8 };
+    for (const auto& element : attacker.elements) {
+        if (element.type < kElLifeDrain || element.mode != (second_attack ? "A2" : "A1") || (element.pct < 100 && rng(100) >= element.pct)) continue;
+        if (element.type == kElStun) { if (taken.stun_ticks == 0) taken.stun_ticks = element.dur; continue; }
+        if (element.max <= 0) continue;
+        auto& [least, most] = drains[std::size_t(element.type - kElLifeDrain)];
+        least += element.min; most += element.max;
+    }
+    for (std::size_t stat = 0; stat < drains.size(); ++stat) {
+        const auto [least, most] = drains[stat];
+        if (most <= 0) continue;
+        const int stat_low = least << 8, stat_high = most << 8;
+        const int fine = pair_scaled(missile ? least : stat_high > stat_low ? stat_low + rolled(stat_high - stat_low) : stat_low);
+        (stat == 0 ? taken.life_drain_fine : stat == 1 ? taken.mana_drain_fine : taken.stamina_drain_fine) += fine;
+    }
+    total += taken.life_drain_fine;
     for (std::size_t type = 0; type < attacker.enchants.size(); ++type)      // a boss's enchants and its gear's elements, after its elements
         if (const auto& enchant = attacker.enchants[type]; enchant && type != 3) {
             const int roll = rolled.range(enchant->first, enchant->second);

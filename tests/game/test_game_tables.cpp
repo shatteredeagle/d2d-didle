@@ -65,14 +65,27 @@ int main() try {
         std::printf("OK: the camp keeps %zu room seeds\n", camp.room_seeds.size());
     }
     if (data->patched) {
-        // The antidote's and thawing's states (misc.txt pSpell 6, FUN_005beda0):
-        // +50 resist, +10 max, for len 750.
-        const auto& antidote = data->rules.potions.at("yps");
-        const auto& thawing = data->rules.potions.at("wms");
+        // The antidote's and thawing's states (misc.txt pSpell 6, FUN_005beda0): +50 resist, +10 max,
+        // for len 750, as calcs (FUN_00631530), and the states they end and put on.
+        assert(data->rules.potions.at("yps").ticks == 750 && data->rules.potions.at("wms").ticks == 750);
         using StatValue = std::pair<int, int>;
-        assert(antidote.antidote && antidote.ticks == 750 && (antidote.state_stats == std::vector<StatValue>{ { 45, 50 }, { 46, 10 } }));
-        assert(thawing.thawing && thawing.ticks == 750 && (thawing.state_stats == std::vector<StatValue>{ { 43, 50 }, { 44, 10 } }));
+        const d2d::rules::CalcEnv no_unit{};
+        for (const auto& [code, ends, state, stats] : { std::tuple{ "yps", std::array<std::string, 2>{ "poison", "" }, "antidote", std::vector<StatValue>{ { 45, 50 }, { 46, 10 } } },
+                                                        std::tuple{ "wms", std::array<std::string, 2>{ "freeze", "cold" }, "thawing", std::vector<StatValue>{ { 43, 50 }, { 44, 10 } } } }) {
+            const auto& spell = data->state_spells.at(code);
+            assert(spell.ends == ends && spell.state == state && d2d::rules::eval_item_calc(data->skills, spell.length, no_unit) == 750);
+            std::vector<StatValue> values;
+            for (const auto& [id, calc] : spell.stats) values.emplace_back(id, d2d::rules::eval_item_calc(data->skills, calc, no_unit));
+            assert(values == stats);
+        }
         std::printf("OK: the antidote's and thawing's state stats\n");
+    }
+    if (data->patched) {
+        // Skills.txt InGame and reqstr / reqint / reqdex / reqvit (FUN_00644920): every 1.14d class skill is in
+        // the game, none asks for a stat.
+        for (const auto& list : data->rules.class_skills)
+            for (const auto& class_skill : list) assert(class_skill.in_game && class_skill.req_stat == (std::array<int, 4>{}));
+        std::printf("OK: every class skill is InGame with no stat requirement\n");
     }
     if (data->patched) {
         // Runes whose gems.txt mods go through Properties funcs 8, 2 and 20:
@@ -346,6 +359,16 @@ int main() try {
         bow.quality = 8;
         assert(d2d::game::required_level(*data, bow) < 30);
         std::printf("OK: the class automod's levelreq in magic and rare items' required level\n");
+    }
+    {
+        // The rare name rolls count the rows the hover names (FUN_00633f40's one
+        // list, RareSuffix then RarePrefix): 1.14d's 155 suffixes put a first
+        // name at 156 and up.
+        const auto& rules = data->rules;
+        assert(std::size_t(rules.rare_suffixes) == data->item_names.rare_suf.size() && rules.rare_suffix_names.size() == data->item_names.rare_suf.size());
+        assert(std::size_t(rules.rare_prefixes) == data->item_names.rare_pre.size() && rules.rare_prefix_names.size() == data->item_names.rare_pre.size());
+        assert(!data->patched || rules.rare_suffixes == 155);
+        std::printf("OK: the rare name rolls and the hover count the same rows\n");
     }
     if (data->patched) {   // ROP (H)'s "Annihilus" is a unique by name (FUN_00654440): flag 1, its row, the small charm.
         const auto& rop = data->rules.treasure.at("ROP (H)");

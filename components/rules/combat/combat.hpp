@@ -147,6 +147,11 @@ int attack_speed(int rate, int ias, int wsm, int sias = 0);
 // The tick animation frame `frame` is reached on, counted from the tick a mode starts, when it starts on frame
 // `start` and plays `speed` / 256 frames a tick.
 int frame_tick(int frame, int start, int speed);
+// A monster's mode from frame 0 at `rate`: the tick its end comes on, and its action's (the AnimData
+// event frame `action`; nullopt with none, or when it would come on the unfloored end tick,
+// frame_tick(frames, 0, rate), or later: one tick before mode_end_tick's floor of 2 at most).
+int mode_end_tick(int frames, int rate);
+std::optional<int> mode_action_tick(int action, int frames, int rate);
 
 // A frame-zero animation on FUN_00623e00's clock. Rate changes leave the
 // accumulated position in place. An empty result marks the end of the mode.
@@ -258,6 +263,10 @@ struct StruckBlow {
     // FUN_005ad730 sets 4 for a row with GetHit (Missiles.txt +4 bit 0x40, FUN_00661b20), and the flames have none.
     bool landed = true;
     int striker = -1;                    // the Monster::id it came from, -1 none: the killer when it takes the life under a point
+    int life_drain_fine = 0, mana_drain_fine = 0, stamina_drain_fine = 0;   // a monster's drains (Taken's; Mana Burn's in the mana), 256ths
+    // The target's mana (256ths) its mana drain found, once an Energy Shield charged this record and the earlier
+    // ones had their drains: the drain is then already taken. -1: not taken yet, the frame's running mana stands.
+    std::int64_t mana_found = -1;
 };
 inline int part_fine(const StruckBlow::Part& part) { return part.fine != StruckBlow::kNoFine ? part.fine : part.dealt * 256; }
 // The record's absorbed total (+0x48) in 256ths: the sum over the four fields of what FUN_0057bf10 took, signed (a field under 0 gives a negative share).
@@ -266,6 +275,10 @@ std::int64_t blow_absorbed(const StruckBlow& blow);
 inline std::int64_t blow_total(const StruckBlow& blow) { return blow.sum ? *blow.sum : (std::int64_t(blow.damage) << 8) + blow.frac; }
 // The physical field now, in 256ths: under 0 when the blow keeps its fields signed (`sum`), else as `damage` holds it (clamped).
 std::int64_t physical_now(const StruckBlow& blow);
+// A monster's record with drains on a player (all 256ths): the life its striker gains (before its max life's cap) and the
+// target's mana and stamina after.
+struct DrainHit { std::int64_t heal = 0, mana = 0, stamina = 0; };
+DrainHit drain_hit(std::int64_t physical, const StruckBlow& blow, std::int64_t mana, std::int64_t stamina);
 void store_total(StruckBlow& blow, std::int64_t total);
 
 // FUN_005c8780, Cyclone Armor's pool on one field in 256ths (FUN_005c87a0 calls it on fire, cold, then lightning): only a field
@@ -392,6 +405,7 @@ struct Target {
     // takes it off each field after the resistance, whatever struck it (Fighter::absorb_pct / absorb_flat).
     std::array<int, 5> absorb_pct{}, absorb_flat{};
     bool moving = false, running = false;
+    bool cannot_freeze = false, half_freeze = false;   // a player's stats 153 / 118 (FUN_0057c140): its cold lengths none / halved
     [[nodiscard]] std::int64_t paired(std::int64_t field) const { return pair_fine(int(field), pair_pct); }   // MulDiv, FUN_0057c1e0 0x57c2d4
 };
 // A player as a player's blow strikes it (FUN_00554200's pair, relation 8): its defense, block, dodges,
@@ -536,6 +550,13 @@ std::vector<std::pair<int, int>> aura_list(std::span<const int> stats, std::span
 Blow missile_blow(const MissileDamage& damage, const Target& target, const std::array<int, 4>& pierce, Rng& rng,
                   const Blow& with = { .hit = true }, MissileRoll* shared = nullptr);
 
+// Hit function 13's chill and stun lengths over a rolled blow's (0 leaves it): the chill cut by the cold
+// resist less `cold_pierce`, the stun as it is.
+void record_lengths(Blow& blow, int chill, int stun, const Target& target, int cold_pierce);
+// A record's cold length (chill +0x30, freeze +0x34) on the struck unit: its protections, then the cold resist less `cold_pierce`.
+[[nodiscard]] int struck_cold_length(int length, const Target& target, int cold_pierce);
+[[nodiscard]] int cold_protected(int length, const Target& target);   // the protections alone, before a resistance
+
 // A monster's freeze (FUN_0057b230): the length FUN_0057c1e0 left, which
 // is cut by the cold resist less pierce as the chill length is (record
 // +0x34, row 6 of the table at 0x732980, as row 5 is +0x30); nothing when
@@ -586,6 +607,7 @@ struct Swing {
     MissileRoll* shared = nullptr;
     MissileFunction function{};
     bool sure_hit = false;                // a missile row without ToHit: no to-hit roll (FUN_005adf10 0x5ae04c)
+    int hit_poison_len = 0;               // hit function 13's poison length (FUN_005a8f20): the record's, over the owner's and the skill's
 };
 
 // A missile's record's crit (FUN_0064b860 -> FUN_0064a850), rolled as it is made on the caster's seed:
@@ -644,6 +666,8 @@ struct Taken { bool hit = false, blocked = false, dodged = false; int damage = 0
              std::array<int, 5> element_raw{}, element_dealt{}, element_fine{}, element_took{};   // element_took: what the gear's absorb took off each field (256ths, signed)
              std::array<int, 5> element_moved{};   // what damage function 1 moved into each field from the physical (256ths)
              int crush_fine = 0;      // a player's Crushing Blow in 256ths: FUN_005bffc0 takes the life itself, no part of `damage` or the record
+             // A monster's El drains (record +0x38 life, +0x3c mana, +0x40 stamina; 256ths, the life drain also in `damage`) and its stun (+0x44, frames).
+             int life_drain_fine = 0, mana_drain_fine = 0, stamina_drain_fine = 0, stun_ticks = 0;
              std::optional<int> sum; };   // element_fine: each field after the reduction in 256ths, under 0 kept; sum: the record total before the clamp; `damage` / `frac` are it clamped   // by element type: the rolls before the resistance and what they dealt after it (whole points)
 enum class Motion : std::uint8_t { standing, walking, running };
 // `rng` is the attacker's seed (the to-hit, the damage), `defender_rng` the defender's (the block,

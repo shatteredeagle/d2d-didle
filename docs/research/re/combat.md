@@ -90,6 +90,34 @@ mana leech of a player's hit is `std::min(kMaxMana, mana + (blow.mana <<
 d2d does not apply the dead-unit gate to mana because nothing there needs it.
 Re-check: `python3 tools/ghidra/fn.py 0057aa00 0057c420`.
 
+**A monster's drains and stun.** A MonStats El of type life, mana, stam or stun
+(ElemTypes 6..9) has no damage field: `FUN_005a4f50` puts it in stats 0x3c / 0x3d,
+0x3e / 0x3f, 0x40 / 0x41 (min / max) or 0x42 (the length) for its mode's swing.
+`FUN_0057b7d0` rolls the first three into the record's +0x38 / +0x3c / +0x40
+(`FUN_0057a8e0`: `min << 8` up to, not including, `max << 8`; a missile's
+record, `FUN_005a89a0`, takes the min stat as it is) and adds the length to +0x44
+while it is 0. Rows 9..11 of the table at 0x732980 give them no resistance and no
+reduction, only the pair's percent; `FUN_0057c1e0` sums the life drain into a
+monster striker's total (+0x4c), so it comes off the life with the physical.
+`FUN_0057c6c0` then runs `FUN_0057c420`, takes the mana (`FUN_0057aa60`) and
+stamina (`FUN_0057aaa0`) off, under one point left none, and stuns the target
+(`FUN_0057aae0`). With a life or mana drain, `FUN_0057c420` heals a monster
+striker by the life drain up to the physical (+8, cut to the target's life),
+the mana drain up to the target's mana and the stamina drain up to its stamina,
+capped at its max life (`FUN_006272b0`); a player target gives it whole (MonStats
+Drain scales a monster target's). Mana Burn's stats are the same 0x3e / 0x3f,
+stored `x << 8`, so a swing's El mana drain adds to them and the record rolls
+the sum once, on the attacker's seed after its physical. A record runs whole
+before the next (`FUN_0057d4f0`): its Energy Shield charge, its strike events
+(Iron Maiden, Thorns), the heal, then its mana drain, so the next record's
+shield and heal see what that one left. A merc or pet struck heals its striker
+the same way, capped at its life.
+d2d: `rules::kElManaDrain` and its kin, `monster_blow`, `rules::drain_hit`,
+`Fight::drain_heal`, `Fight::unit_drain_heal`, `StruckBlow::mana_found`. Oracles:
+`tools/emu/monster_drain.py` (FUN_0057c6c0 on made-up records,
+`tests/test_monster_drain.cpp`), `tools/emu/mana_burn.py` (`test_mana_burn`).
+Not modelled: a merc's mana (d2d keeps none), so a merc gives no mana drain.
+
 **Life back: FUN_0057a980** (cited, decompile only). The twin of
 `FUN_0057aa00`, called by `FUN_0057c6c0` with record int 0x12 and by
 `FUN_0057c420`. One stack argument `points` (the raw units of stat 6,
@@ -1035,6 +1063,28 @@ of life) / length, [0xc] cold length, [0xd] freeze length.
   for len 750 (+50 poison / cold resist, +10 max), clearing cstate1 / 2
   (poison; freeze, cold). Akara stocks both. The state (`FUN_005beda0`):
   a second drink adds len to what's left; its stats set while it lasts.
+- **pSpell 6 in full** (the server entry of the table at 0x741790,
+  `FUN_005bef90`). The misc.txt columns are FUN_006315d0's: `state` +0x98,
+  `cstate1` / `cstate2` +0x9a / +0x9c, `stat1..3` +0x9e / +0xa0 / +0xa2
+  (ItemStatCost link 0x96c800), `calc1..3` +0xa4 / +0xa8 / +0xac and `len`
+  +0xb0, the four calcs compiled by `FUN_00631530` (skills.md "An item's
+  calc").
+  1. Each cstate with an id from 1 up to the States count is ended: its
+     state list off the unit (`FUN_006256b0`, `FUN_006277e0`,
+     `FUN_00626cd0`) and its bit cleared (`FUN_00639df0` / `FUN_00639db0`).
+  2. `FUN_005beda0`: nothing unless `state` is from 1 up to the count and
+     `len` (`FUN_00627c20` on the drinker and the item) is at least 1. A
+     state already on keeps going: the end frame is now + what it had left
+     + len (`FUN_006260b0`); else a new list (`FUN_006251f0`, ended by
+     `FUN_0056e900`) and its bit set. Then each stat with an id in range
+     and a calc that isn't 0 is set to that value in the list
+     (`FUN_00627150` -> `FUN_006270b0`, a set, not an add); a stat whose
+     calc is 0 keeps what it had. staminarecoverybonus (0x1c) above 0 also
+     sets stamina (10) to max stamina (11) + 0x100 when it is under the max.
+  A row whose `state` is also a cstate ends its own state first, so a
+  second drink starts over at len rather than adding to it.
+  d2d: `Fight::drink_state` for the player (calcs: `GameData::state_spells`);
+  the merc still takes only the antidote / thawing shape (`merc_drinks`).
 
 ## Death
 

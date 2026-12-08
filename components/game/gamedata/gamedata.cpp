@@ -224,8 +224,8 @@ Npc monster_npc(const GameData& game_data, const d2d::txt::Table& monstats, cons
     // whose name key "Dummy" reads "an evil force".
     // `title` is that name whatever isSel says (an item's "Reanimate as:", FUN_004e4d80's 0x17).
     {
-        std::string key(monstats.get(row, "NameStr"));        // 1.14d; "namco" on the CD
-        if (key.empty()) key = std::string(monstats.get(row, "namco"));
+        std::string key(monstats.get(row, "NameStr"));        // 1.14d; "namco" on the CD, which has no NameStr
+        if (key.empty()) key = std::string(monstats.get(row, monstats.col("namco")));
         auto name = lookup_string(game_data, key);
         npc.title = name ? u16_to_utf8(*name) : std::move(key);
         if (ms2.get(row2, "isSel") == "1") npc.name = npc.title;
@@ -586,15 +586,23 @@ static bool room_come_up(const Spawning* spawning, const Level& level, const Nea
 // null for one whose room1 isn't made, and FUN_00463740 skips it. A level
 // no rooms are kept for (no state): all count. The fight, the thinks and the
 // client pass the World's.
+// A point in no room of `level` but in a neighbour level's (its rooms joined to this one's in the act,
+// Level::nearby) is in that room: FUN_00463740 goes on through that room's own near list.
 std::vector<std::array<int, 4>> missile_rooms(const GameData& game_data, const Level& level, float x, float y, const Spawning* spawning) {
-    const int room = room_holding(room_rects(level), level, x, y);
+    const Level* holder = &level;
+    int room = room_holding(room_rects(level), level, x, y);
+    for (std::size_t index = 0; room < 0 && index < level.nearby.size(); ++index) {
+        const auto& neighbour = level.nearby[index];
+        room = room_holding(room_rects(*neighbour.level), *neighbour.level, x - float(neighbour.dx), y - float(neighbour.dy));
+        if (room >= 0) holder = neighbour.level;
+    }
     if (room < 0) return {};
-    const auto list = near_list(game_data, level, room);
-    const auto made = [&](const NearRoom& near_room) { return room_come_up(spawning, level, near_room); };
+    const auto list = near_list(game_data, *holder, room);
+    const auto made = [&](const NearRoom& near_room) { return room_come_up(spawning, *holder, near_room); };
     std::vector<std::array<int, 4>> rects{ { 0, 0, 0, 0 } };
     for (const auto& near_room : list) {
         const std::array<int, 4> rect{ near_room.rect.x * 5, near_room.rect.y * 5, near_room.rect.width * 5, near_room.rect.height * 5 };
-        const bool own = near_room.level == &level && near_room.room == room;
+        const bool own = near_room.level == holder && near_room.room == room;
         if (own) rects[0] = rect;
         if (own || made(near_room)) rects.push_back(rect);   // FUN_00463740: a null slot of room1 +0 is skipped
     }
@@ -977,7 +985,7 @@ void add_object(const GameData& game_data, const d2d::txt::Table& objects, const
     npc.object_id = oid;
     npc.name_offset = std::atoi(std::string(objects.get(row, "NameOffset")).c_str());
     npc.automap = std::atoi(std::string(objects.get(row, "AutoMap")).c_str());
-    npc.door = objects.get(row, "IsDoor") == "1"; npc.monster_ok = objects.get(row, "MonsterOK") == "1";
+    npc.door = objects.get(row, "IsDoor") == "1"; npc.orientation = std::atoi(std::string(objects.get(row, "Orientation")).c_str()); npc.monster_ok = objects.get(row, "MonsterOK") == "1";
     {                                                     // FUN_006209d0
         const bool blocks_vis = objects.get(row, "BlocksVis") == "1", block_missile = objects.get(row, "BlockMissile") == "1";
         const int subclass = std::atoi(std::string(objects.get(row, "SubClass")).c_str());
@@ -1297,6 +1305,23 @@ std::vector<d2d::drlg::BuiltRoom> lay_tiles(Level& level, const std::vector<d2d:
         if (holding >= 0 && step_of(holding) < step && (at->old_file != at->file || at->old_index != at->index))
             level.patches.push_back({ tile.x, tile.y, tile_of(at->old_file, at->old_index), tile_of(at->file, at->index) });
     }
+    // A room's warp records (BuiltRoom::warp_tiles) on its tiles: the normal list as its links stand once every
+    // room is laid (the +0x20 walk FUN_0066abe0 does), then the lit ones (flag 8 from the start: FUN_0066e360,
+    // FUN_0066e260). {LvlWarp id, lit}, id -1 none.
+    std::vector<std::vector<std::pair<int, bool>>> warp_tags(built.size());
+    for (std::size_t owner = 0; owner < own; ++owner) {
+        const auto& room = built[owner];
+        if (room.warp_tiles.empty()) continue;
+        auto& tags = warp_tags[owner];
+        tags.assign(room.tiles.size(), { -1, false });
+        for (const auto& record : room.warp_tiles) {
+            std::size_t walked = 0;
+            for (int at = record.head; at >= 0 && std::size_t(at) < tags.size() && walked++ < tags.size(); at = room.tiles[std::size_t(at)].next)
+                tags[std::size_t(at)] = { record.id, false };
+            for (const int lit : record.lit)
+                if (lit >= 0 && std::size_t(lit) < tags.size()) tags[std::size_t(lit)] = { record.id, true };
+        }
+    }
     for (std::size_t owner = 0; owner < built.size(); ++owner)
         for (std::size_t index = 0; index < built[owner].tiles.size(); ++index) {
             const auto& tile = built[owner].tiles[index];
@@ -1329,10 +1354,13 @@ std::vector<d2d::drlg::BuiltRoom> lay_tiles(Level& level, const std::vector<d2d:
             if (const auto& seed = built[owner].seed; owner < own && seed && tile.layer < 2)   // the room's floor / wall list (Level::room_tiles)
                 level.room_tiles[std::size_t(seed - made.data())][tile.layer == 1 ? 0 : 1].push_back(
                     { std::uint32_t(tile.y * width + tile.x), std::uint16_t(cell_picks.size()) });
+            const auto [warp_id, warp_lit] = index < warp_tags[owner].size() ? warp_tags[owner][index] : std::pair{ -1, false };
+            const int warp_room = warp_id >= 0 && built[owner].seed ? int(built[owner].seed - made.data()) : -1;
             cell_picks.push_back(
                 { std::uint8_t(tile.layer), std::uint8_t(tile.orient), drawn,
-                  tile.layer != 2 && (tile.word & 0x80000000u) != 0,
-                  cell, stamp, Level::never_fades(tile.word, drawn->material_flags), tile.frame, tile.frames, group, tile.layer == 0 ? pops : std::uint8_t(0) });
+                  (tile.layer != 2 && (tile.word & 0x80000000u) != 0) || (warp_room >= 0 && warp_lit),
+                  cell, stamp, Level::never_fades(tile.word, drawn->material_flags), tile.frame, tile.frames, group, tile.layer == 0 ? pops : std::uint8_t(0),
+                  std::int16_t(warp_room), std::int16_t(warp_room >= 0 ? warp_id : -1), warp_lit });
         }
     std::vector<const Spawning::Repick*> taken;                 // every level's, in the order the rooms came up
     if (repicked)
@@ -1683,14 +1711,16 @@ std::size_t set_level_tiles(Level& level, const d2d::drlg::OutdoorAssets& assets
     // A warp wall alone (the Forgotten Tower's stairs: unflagged words,
     // FUN_0066e260) leaves its unit; its slot is the wall's style
     // (BuiltRoom::wall_warps), one warp a slot.
-    std::vector<d2d::drlg::BuiltRoom::Warp> found;
+    // Each with the room that made its unit (made order, -1 none), whose warp record its tiles are on.
+    std::vector<std::pair<d2d::drlg::BuiltRoom::Warp, int>> found;
+    const auto room_index = [&](const d2d::drlg::BuiltRoom& room) { return room.seed ? int(room.seed - made.data()) : -1; };
     for (const auto& room : built)
-        found.insert(found.end(), room.warps.begin(), room.warps.end());
+        for (const auto& warp : room.warps) found.emplace_back(warp, room_index(room));
     for (const auto& room : built)
         for (const auto& wall : room.wall_warps)
-            if (!std::ranges::any_of(found, [&](const auto& warp) { return warp.slot == wall.slot; })) found.push_back(wall);
+            if (!std::ranges::any_of(found, [&](const auto& entry) { return entry.first.slot == wall.slot; })) found.emplace_back(wall, room_index(room));
     if (const auto row = d2d::drlg::level_row(assets.levels, level.id))
-        for (const auto& warp : found) {
+        for (const auto& [warp, warp_room] : found) {
             if (warp.slot < 0 || warp.slot > 7) continue;
             const int destination = d2d::drlg::to_int(assets.levels.get(*row, "Vis" + std::to_string(warp.slot)));
             const int wid = d2d::drlg::to_int(assets.levels.get(*row, "Warp" + std::to_string(warp.slot)), -1);
@@ -1708,7 +1738,7 @@ std::size_t set_level_tiles(Level& level, const d2d::drlg::OutdoorAssets& assets
             int pair = 0;
             for (int k = 0; k < warp.slot; ++k) pair += d2d::drlg::to_int(assets.levels.get(*row, "Vis" + std::to_string(k))) == destination;
             level.warps.push_back({ float(warp.x), float(warp.y), destination, exit_x, exit_y,
-                                    (float(warp.x * 5 + slot.off_x) + 0.5f) / 5, (float(warp.y * 5 + slot.off_y) + 0.5f) / 5, warp.slot, pair, select });
+                                    (float(warp.x * 5 + slot.off_x) + 0.5f) / 5, (float(warp.y * 5 + slot.off_y) + 0.5f) / 5, warp.slot, pair, select, warp_room, wid, slot.lit });
         }
     // 0x800000 also: a room whose warp leads into a town, the town's room on
     // its near list (FUN_0066bd50, FUN_006426a0) — the Sewers' ways up.
@@ -2206,6 +2236,7 @@ bool age_live_room(Spawning::LevelState& state, std::size_t room, bool held) {
     if (state.idle_sweeps[room] < UINT8_MAX) ++state.idle_sweeps[room];
     if (state.idle_sweeps[room] <= 10) return false;
     state.live[room] = false;
+    if (room < state.dying.size()) state.dying[room] = {};
     std::erase(state.order, room);
     std::erase(state.client_order, room);
     return true;

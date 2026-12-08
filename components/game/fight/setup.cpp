@@ -40,14 +40,24 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace d2d::game {
+
+namespace {
+
+bool cstate_of(const GameData::StateSpell& spell, std::string_view name) {
+    return !name.empty() && (name == spell.ends[0] || name == spell.ends[1]);
+}
+
+}  // namespace
 
 // A skill start's cast overlay (FUN_004c6140, rules::cast_overlay_starts) on its caster's
 // one-shots `shown`: the player's, a monster's, the merc's or a pet's.
@@ -144,8 +154,18 @@ auto Fight::monsters_cross(const Level* destination, float dx, float dy, std::sp
 auto Fight::own_stats() const -> d2d::d2s::Stats {
         using namespace d2d::d2s;
         auto stats = actor->character.stats;
-        stats.values[kMaxLife] -= actor->bo_life + actor->item_max[0]; stats.values[kMaxMana] -= actor->bo_mana + actor->item_max[1]; stats.values[kMaxStamina] -= actor->item_max[2] + actor->stamina_share;
+        for (const int id : { kMaxLife, kMaxMana, kMaxStamina }) stats.values[std::size_t(id)] = own_stat(id);
         return stats;
+    }
+
+// The maxima's totals less what gear, Battle Orders and the stamina share put in them (update_fighters).
+auto Fight::own_stat(int id) const -> std::int64_t {
+        using namespace d2d::d2s;
+        const auto value = actor->character.stats.get(id);
+        if (id == kMaxLife) return value - actor->bo_life - actor->item_max[0];
+        if (id == kMaxMana) return value - actor->bo_mana - actor->item_max[1];
+        if (id == kMaxStamina) return value - actor->item_max[2] - actor->stamina_share;
+        return value;
     }
 
 auto Fight::new_game(int difficulty) -> void {
@@ -165,11 +185,13 @@ auto Fight::new_game(int difficulty) -> void {
         kept_missiles.clear();
         spawning.next_monster_id = 1;
         revived_ids.clear();                                   // the ids start over
+        if (actor->merc) actor->merc->id = spawning.next_monster_id++;   // the save's merc, made as the player loads (merc_joins)
         missiles.clear();
         actor->regen.clear();
         actor->merc_hurt = 0; actor->merc_poison_rate = actor->merc_poison_acc = 0; actor->merc_poison_until = 0; actor->merc_heal_rate = actor->merc_heal_acc = 0; actor->merc_heal_until = 0; actor->merc_potion_states = {};
         actor->charges.clear();
         actor->self_states.clear();
+        actor->host_states.clear();                          // a joined game's host's, gone with it
         actor->boost = {};
         actor->stamina_pot = {};
         actor->potion_states = {};
@@ -218,6 +240,8 @@ auto Fight::merc_joins(bool from_save) -> void {
         actor->merc_growth = 0; actor->merc_aura = -1; actor->merc_skill = -1; actor->merc_seq = nullptr; actor->merc_buff = {}; actor->merc_cry = {}; actor->leap.reset(); actor->knock.reset();
         merc_level_stats();
         if (!actor->merc) return;
+        // A monster unit (FUN_005774f0 -> FUN_00555230): its id the next on the monster counter (FUN_00552ee0).
+        actor->merc->id = spawning.next_monster_id++;
         actor->merc->hit_points = merc_max_life();
         actor->merc->mode = "NU"; actor->merc->next_act = 0; actor->merc->move_pct = 0;
         actor->merc->type = actor->merc_npc ? game_data->monsters.row(actor->merc_npc->id) : -1;
@@ -283,8 +307,8 @@ auto Fight::drink(int col, std::uint32_t now_ms) -> void {
 // no merc chill for thawing to end. Healing as rules::potion_amount
 // has it for a non-player (x2; doubled on its gear's vitality).
 
-// An antidote ends its poison; either puts its state (+50 resist, +10
-// max) on it as on the player (FUN_005bef90, FUN_005beda0).
+// An antidote or a thawing potion is a pSpell 6 drink on it, as on the
+// player (FUN_005bef90, FUN_005beda0: merc_drink_state).
 auto Fight::feed_merc(int col, std::uint32_t now_ms) -> void {
         using namespace d2d::d2s;
         if (dead() || !actor->merc || actor->merc->hit_points <= 0) return;
@@ -310,12 +334,7 @@ auto Fight::feed_merc_item(const d2d::d2s::Item& item, std::uint32_t now_ms) -> 
 auto Fight::merc_drinks(const std::string& code, std::uint32_t now_ms) -> void {
         if (code.empty() || !actor->merc) return;
         const auto& potion = game_data->rules.potions.at(code);
-        if (potion.antidote) { actor->merc_poison_until = 0; actor->merc_poison_acc = 0; }
-        if (potion.antidote || potion.thawing) {
-            auto& state = actor->merc_potion_states[potion.antidote ? 0 : 1];
-            state.stats = potion.state_stats;
-            state.until = std::max(state.until, now_ms) + std::uint32_t(std::max(potion.ticks, 0)) * 40;
-        }
+        if (const auto spell = game_data->state_spells.find(code); spell != game_data->state_spells.end()) merc_drink_state(spell->second, now_ms);
         if (potion.percent) actor->merc->hit_points = std::min(merc_max_life(), actor->merc->hit_points + merc_max_life() * potion.life / 100);
         else if (potion.life > 0) {
             const int len = std::max(potion.ticks, 1);
@@ -337,18 +356,13 @@ auto Fight::potion(const std::string& code, std::uint32_t now_ms) -> void {
         using namespace d2d::d2s;
         if (code.empty()) return;
         const auto& potion = game_data->rules.potions.at(code);
-        // Antidote / thawing (pSpell 6, FUN_005bef90): poison / chill gone,
-        // then its own state (FUN_005beda0): its stats (+50 resist, +10 max),
-        // the length (len, 750) added to what's left of one already on.
-        if (potion.antidote) std::erase_if(actor->regen, [](const Regen& regen_entry) { return regen_entry.poison; });
-        if (potion.thawing) actor->chilled = 0;
-        if (potion.antidote || potion.thawing) {
-            auto& state = actor->potion_states[potion.antidote ? 0 : 1];
-            state.stats = potion.state_stats;
-            state.until = std::max(state.until, now_ms) + std::uint32_t(std::max(potion.ticks, 0)) * 40;
+        if (const auto spell = game_data->state_spells.find(code); spell != game_data->state_spells.end()) {
+            drink_state(spell->second, now_ms);
+            cues.cue("item_potion_drink", now_ms, actor->player.x, actor->player.y);
+            return;
         }
         if (potion.stamina) actor->stamina_pot = { potion.stamina, now_ms + std::uint32_t(std::max(potion.ticks, 1)) * 40 };
-        if (potion.antidote || potion.thawing || potion.stamina) { cues.cue("item_potion_drink", now_ms, actor->player.x, actor->player.y); return; }
+        if (potion.stamina) { cues.cue("item_potion_drink", now_ms, actor->player.x, actor->player.y); return; }
         if (potion.percent) {
             actor->character.stats.values[kLife] = std::min(actor->character.stats.values[kMaxLife], actor->character.stats.values[kLife] + actor->character.stats.values[kMaxLife] * potion.life / 100);
             actor->character.stats.values[kMana] = std::min(actor->character.stats.values[kMaxMana], actor->character.stats.values[kMana] + actor->character.stats.values[kMaxMana] * potion.mana / 100);
@@ -365,6 +379,97 @@ auto Fight::potion(const std::string& code, std::uint32_t now_ms) -> void {
             state->until = now_ms + std::uint32_t(left + len) * 40;
         }
         cues.cue("item_potion_drink", now_ms, actor->player.x, actor->player.y);
+    }
+
+// A pSpell 6 drink (FUN_005bef90): each of cstate1 / cstate2 ends (the
+// state list off, FUN_006277e0, and its bit, FUN_00639db0), whichever list
+// of the drinker's holds it (end_player_states; the merc's in
+// merc_drink_state), then FUN_005beda0 puts `state` on (put_drink_state).
+// The antidote clears poison; the thawing potion freeze and cold, the
+// player's chill being cold (FUN_0057b230 -> FUN_0057af80 for a player).
+// The calcs read the drinker's stats live, without the states just ended:
+// the frame's sums (psum) are taken again when one did (update_fighters).
+// staminarecoverybonus (0x1c) above 0 fills the stamina: stat 10 to max
+// stamina + 0x100 (FUN_00627260) when it's under the max.
+auto Fight::drink_state(const GameData::StateSpell& spell, std::uint32_t now_ms) -> void {
+        using namespace d2d::d2s;
+        if (end_player_states([&](std::string_view name) { return cstate_of(spell, name); })) update_fighters(now_ms);
+        std::erase_if(actor->potion_states, [&](const PotionState& state) { return now_ms >= state.until; });
+        auto& stats = actor->character.stats;
+        d2d::rules::CalcEnv env{ nullptr, nullptr, [&](int id) {
+                                     const bool own = id >= kLife && id <= kMaxStamina;   // their totals: gear in already
+                                     const std::int64_t gear = !own && id >= 0 && std::size_t(id) < actor->psum.size() ? actor->psum[std::size_t(id)] : 0;
+                                     return int(stats.get(id) + gear);
+                                 },
+                                 int(stats.get(kLevel)), &actor->seed };
+        env.base_stat = [this](int id) { return int(own_stat(id)); };
+        env.attack_rating = [&] { return actor->player_combat.attack_rating; };
+        for (const auto& [id, value] : put_drink_state(actor->potion_states, spell, env, now_ms))
+            if (id == kStaminaRecoveryBonus && value > 0 && stats.values[kStamina] < stats.values[kMaxStamina])
+                stats.values[kStamina] = stats.values[kMaxStamina] + 0x100;
+    }
+
+// The merc's lists by state: its poison, its potions' states, a monster's
+// curse (the skill's auratarget), its own cast's and a war cry's (aurastate).
+// d2d keeps no chill on the merc for cold to end. Its calcs read its stats
+// (merc_state_stats over its gear, its level, strength, dexterity and life).
+auto Fight::merc_drink_state(const GameData::StateSpell& spell, std::uint32_t now_ms) -> void {
+        using namespace d2d::d2s;
+        const auto ends = [&](std::string_view name) { return !name.empty() && cstate_of(spell, name); };
+        const auto skill_state = [&](int skill_id, bool target) -> std::string_view {
+            const auto* skill = game_data->skills.get(skill_id);
+            return !skill ? std::string_view{} : target ? std::string_view(skill->auratarget) : std::string_view(skill->aurastate);
+        };
+        if (ends("poison")) { actor->merc_poison_until = 0; actor->merc_poison_acc = 0; }
+        std::erase_if(actor->merc_potion_states, [&](const PotionState& state) { return ends(state.state) || now_ms >= state.until; });
+        if (ends(skill_state(actor->curses[1].skill, true))) actor->curses[1] = {};
+        if (ends(skill_state(actor->merc_buff.skill, false))) actor->merc_buff = {};
+        if (ends(skill_state(actor->merc_cry.skill, false))) actor->merc_cry = {};
+        auto sum = merc_gear().sum;
+        merc_state_stats(sum);
+        const auto& merc = actor->merc_st;
+        // Life in 256ths as a unit's stats 6 / 7 hold it: its own maximum (MercStats), its whole one (merc_max_life).
+        const std::int64_t life = actor->merc ? actor->merc->life_fine() : 0;
+        const auto base = [&](int id) -> std::int64_t {
+            return id == kLevel ? merc.level : id == kStr ? merc.str : id == kDex ? merc.dex : id == kLife ? life : id == kMaxLife ? std::int64_t(merc.life) << 8 : 0;
+        };
+        d2d::rules::CalcEnv env{ nullptr, nullptr, [&](int id) {
+                                     if (id == kLife) return int(life);
+                                     if (id == kMaxLife) return int(std::int64_t(merc_max_life()) << 8);
+                                     return int(base(id) + (id >= 0 && std::size_t(id) < sum.size() ? sum[std::size_t(id)] : 0));
+                                 },
+                                 merc.level, actor->merc ? &actor->merc->seed : &rng };
+        env.base_stat = [&](int id) { return int(base(id)); };
+        env.attack_rating = [&] { return merc_fighter().attack_rating; };
+        static_cast<void>(put_drink_state(actor->merc_potion_states, spell, env, now_ms));   // a merc has no stamina to fill
+    }
+
+// FUN_005beda0: `state` on, when States.txt has it, for `len` frames (a
+// calc; under 1 nothing), added to what's left of one already on; each
+// stat whose calc isn't 0 set in it (FUN_00627150; the others keep their
+// value). Every calc runs on the drinker (FUN_00627c20).
+auto Fight::put_drink_state(std::vector<PotionState>& states, const GameData::StateSpell& spell, const d2d::rules::CalcEnv& env,
+                            std::uint32_t now_ms) -> std::vector<std::pair<int, int>> {
+        std::vector<std::pair<int, int>> set;
+        if (!game_data->states.contains(spell.state)) return set;
+        const int length = d2d::rules::eval_item_calc(game_data->skills, spell.length, env);
+        if (length < 1) return set;
+        auto found = std::ranges::find(states, spell.state, &PotionState::state);
+        if (found == states.end()) {
+            found = states.insert(states.end(), PotionState{});
+            found->state = spell.state;
+            found->until = now_ms;
+        }
+        found->until = std::max(found->until, now_ms) + std::uint32_t(length) * 40;
+        for (const auto& [id, calc] : spell.stats) {
+            const int value = d2d::rules::eval_item_calc(game_data->skills, calc, env);
+            if (value == 0) continue;
+            const auto slot = std::ranges::find(found->stats, id, &std::pair<int, int>::first);
+            if (slot != found->stats.end()) slot->second = value;
+            else found->stats.emplace_back(id, value);
+            set.emplace_back(id, value);
+        }
+        return set;
     }
 
 // A healer's and a well's cure (FUN_00578d30 / FUN_00585720): poison
@@ -452,6 +557,7 @@ auto Fight::apply_regen(std::uint32_t now_ms, std::uint32_t last_ms) -> void {
             }
             actor->merc->set_life_fine(int(merc_life));
             if (merc_life == 0) {                                     // the kill (FUN_0057ccb0), as a hit's in hurt_side
+                if (actor->merc->mode != "DT") start_dying(*actor->merc);   // DT's start (FUN_005a6ff0): its room's ring
                 actor->merc->mode = "DT"; actor->merc->unit.mode_ms = now_ms; actor->merc->unit.walking = false; actor->merc->unit.path.clear();
                 actor->merc->mode_until = now_ms + game_data->npc_timing(actor->merc->npc, "DT").length_ms();
             }
@@ -831,8 +937,7 @@ auto Fight::die(std::uint32_t now_ms) -> void {
             if (regen.mana != 0) add_state("manapot");
         }
     }
-    if (actor->potion_states[0].until != 0) add_state("antidote");
-    if (actor->potion_states[1].until != 0) add_state("thawing");
+    for (const auto& state : actor->potion_states) if (state.until != 0) add_state(state.state);
     if (actor->stamina_pot.until != 0) add_state("staminapot");
     if (actor->chilled != 0) add_state("cold");
     if (actor->burning != 0) add_state("inferno");
@@ -847,30 +952,44 @@ auto Fight::die(std::uint32_t now_ms) -> void {
         const int row = info != game_data->states.end() ? info->second.row : -1;
         return row < 0 || (held_bits[std::size_t(row) / 32] >> (row % 32) & 1u) != 0;
     };
-    std::erase_if(actor->self_states, [&](const SelfState& state) {
-        return !state_kept(skill_state(state.skill, false));
-    });
-    std::erase_if(actor->charges, [&](const Charge& charge) {
-        return !state_kept(skill_state(charge.skill, false));
-    });
-    if (!state_kept(skill_state(actor->aura, false))) actor->aura = 0;
-    if (!state_kept(skill_state(actor->curses[0].skill, true))) actor->curses[0] = {};
-    if (!state_kept(skill_state(actor->marks[0].skill, true))) actor->marks[0] = {};
-    std::erase_if(actor->regen, [&](const Regen& regen) {
-        if (regen.poison) return !state_kept("poison");
-        return (regen.life != 0 && !state_kept("healthpot")) || (regen.mana != 0 && !state_kept("manapot"));
-    });
-    if (!state_kept("antidote")) actor->potion_states[0] = {};
-    if (!state_kept("thawing")) actor->potion_states[1] = {};
-    if (!state_kept("staminapot")) actor->stamina_pot = {};
-    if (!state_kept("cold")) actor->chilled = 0;
-    if (!state_kept("inferno")) actor->burning = 0;
-    if (!state_kept("stunned")) actor->stunned = 0;
-    if (!state_kept("nomanaregen")) actor->no_mana_regen = false;
-    if (!state_kept("skilldelay")) actor->skill_delay = 0;
-    if (const int shrine_row = actor->boost.shrine; shrine_row > 0 && std::size_t(shrine_row) < game_data->shrines.size()
-        && !state_kept(d2d::rules::shrine_state(game_data->shrines[std::size_t(shrine_row)].code))) actor->boost = {};
+    static_cast<void>(end_player_states([&](std::string_view state_name) { return !state_kept(state_name); }));   // what ended isn't asked
     d2d::log::info("the player died");
 }
+
+// The player's lists by state: its self casts' and charges' (aurastate), its
+// aura, a monster's curse and mark (auratarget), its potions' (healthpot,
+// manapot, poison, staminapot and the pSpell 6 ones), the chill (cold), the
+// burning (inferno), a stun, nomanaregen, skilldelay and a shrine's.
+auto Fight::end_player_states(const std::function<bool(std::string_view)>& ends) -> bool {
+        bool ended = false;
+        const auto end = [&](std::string_view state_name) {
+            const bool off = !state_name.empty() && ends(state_name);
+            ended = ended || off;
+            return off;
+        };
+        const auto skill_state = [&](int skill_id, bool target) -> std::string_view {
+            const auto* skill = game_data->skills.get(skill_id);
+            return !skill ? std::string_view{} : target ? std::string_view(skill->auratarget) : std::string_view(skill->aurastate);
+        };
+        std::erase_if(actor->self_states, [&](const SelfState& state) { return end(skill_state(state.skill, false)); });
+        std::erase_if(actor->charges, [&](const Charge& charge) { return end(skill_state(charge.skill, false)); });
+        if (end(skill_state(actor->aura, false))) actor->aura = 0;
+        if (end(skill_state(actor->curses[0].skill, true))) actor->curses[0] = {};
+        if (end(skill_state(actor->marks[0].skill, true))) actor->marks[0] = {};
+        std::erase_if(actor->regen, [&](const Regen& regen) {
+            if (regen.poison) return end("poison");
+            return (regen.life != 0 && end("healthpot")) || (regen.mana != 0 && end("manapot"));
+        });
+        std::erase_if(actor->potion_states, [&](const PotionState& state) { return end(state.state); });
+        if (actor->stamina_pot.until != 0 && end("staminapot")) actor->stamina_pot = {};
+        if (actor->chilled != 0 && end("cold")) actor->chilled = 0;
+        if (actor->burning != 0 && end("inferno")) actor->burning = 0;
+        if (actor->stunned != 0 && end("stunned")) actor->stunned = 0;
+        if (actor->no_mana_regen && end("nomanaregen")) actor->no_mana_regen = false;
+        if (actor->skill_delay != 0 && end("skilldelay")) actor->skill_delay = 0;
+        if (const int shrine_row = actor->boost.shrine; shrine_row > 0 && std::size_t(shrine_row) < game_data->shrines.size()
+            && end(d2d::rules::shrine_state(game_data->shrines[std::size_t(shrine_row)].code))) actor->boost = {};
+        return ended;
+    }
 
 }  // namespace d2d::game

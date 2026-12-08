@@ -465,6 +465,7 @@ int main() try {
                     d2d::rules::ThinkIn input;
                     input.difficulty = read(); input.frame = read(); input.target = read() != 0;
                     input.dist = read(); input.in_melee = read() != 0; input.got_hit = read() != 0; input.life_pct = read();
+                    input.target_life_pct = input.life_pct;   // the oracle's FUN_00621f20 answers one life for any unit (Act 5's scene reads its own)
                     for (auto& value : ctrl) value = read();
                     for (auto& value : input.aip) value = read();
                     for (auto& value : input.skill) value = read() != 0;
@@ -500,11 +501,11 @@ int main() try {
                     if (kAis[std::size_t(which)].act4_scene) { input.skill_state = read() != 0; input.young = read(); input.lay_ok = read() != 0; input.kin_x = read(); input.kin_y = read();
                                                                input.kin_id = 4;     // the harness's kin (units +0xc)
                                                                if (ai_of(which) == "Diablo" || ai_of(which) == "BaalCrab" || ai_of(which) == "BaalCrabClone") {
+                                                                   if (ai_of(which) == "Diablo") input.kin_id = 7;   // FUN_005353f0 -> FUN_00552f60(game, 2, 7)
                                                                    input.target = read() != 0; input.score = read(); input.players_looked = read(); input.has_word = read() != 0;
                                                                    input.word_x = read(); input.word_y = read(); input.stuck = read() != 0; input.reach = read() != 0;
                                                                    input.left_skill = read(); input.right_skill = read(); input.target_state_b = read() != 0; input.skill_bonus = read();
                                                                    input.in_chaos = read() != 0; input.target_light_res = read(); input.target_player = read() != 0;
-                                                                   input.target_life_pct = input.life_pct;   // FUN_00621f20 answers one life for any unit
                                                                    input.left_level = input.right_level = input.skill_level;   // FUN_006442a0 answers one level for any skill
                                                                } }
                     if (kAis[std::size_t(which)].act5_scene) {
@@ -967,19 +968,26 @@ int main() try {
             assert(confuse_align(1, false) == 0 && confuse_align(1, true) == 2 && confuse_align(0, true) == 2 && confuse_align(2, true) == 0 && confuse_align(0, false) == 0);
         }
         assert(direction64(0, 0, 5, 0) == 56 && direction64(0, 0, 0, 5) == 7 && direction64(0, 0, 3, 3) == 0 && direction64(9, 9, 6, 6) == 32);
+        // Each spray roll only with a Skill1, the bolt only with a Skill2 (FUN_005f5830).
         const std::array<int, 8> aip{ 30, 10, 30, 50 };
-        for (const bool in_melee : { true, false })
-            for (std::uint32_t seed = 1; seed < 50; ++seed) {
-                Rng roll{ seed }, mirror{ seed };
-                const auto act = andariel_think(in_melee, aip, roll);
-                AndarielAct want = AndarielAct::walk;
-                if (in_melee) want = mirror(100) < 30 ? AndarielAct::spray : AndarielAct::melee;
-                else if (mirror(100) < 10) want = AndarielAct::idle;
-                else if (mirror(100) < 30) want = mirror(100) < 50 ? AndarielAct::spray : AndarielAct::bolt;
-                assert(act == want && roll.low == mirror.low);
-            }
+        constexpr std::array<std::array<bool, 3>, 4> kSkills{ { { true, true, false }, { false, true, false }, { true, false, false }, { false, false, false } } };
+        for (const auto& skill : kSkills)
+            for (const bool in_melee : { true, false })
+                for (std::uint32_t seed = 1; seed < 50; ++seed) {
+                    Rng roll{ seed }, mirror{ seed };
+                    const auto act = andariel_think(in_melee, skill, aip, roll);
+                    AndarielAct want = AndarielAct::walk;
+                    if (in_melee) want = skill[0] && mirror(100) < 30 ? AndarielAct::spray : AndarielAct::melee;
+                    else if (mirror(100) < 10) want = AndarielAct::idle;
+                    else if (mirror(100) < 30) {
+                        if (skill[0] && mirror(100) < 50) want = AndarielAct::spray;
+                        else if (skill[1]) want = AndarielAct::bolt;
+                    }
+                    assert(act == want && roll.low == mirror.low);
+                }
         Rng roll{ 3 };
-        assert(andariel_think(false, { 0, 0, 100, 0 }, roll) == AndarielAct::bolt && andariel_think(true, { 100 }, roll) == AndarielAct::spray);
+        const std::array<bool, 3> both{ true, true, false };
+        assert(andariel_think(false, both, { 0, 0, 100, 0 }, roll) == AndarielAct::bolt && andariel_think(true, both, { 100 }, roll) == AndarielAct::spray);
         // Facing +x+y: frame 4 aims 3 across the ring point, 8 at it, 12 3 the other way.
         assert(andariel_spray_aim(0, 4) == std::pair(0, 6) && andariel_spray_aim(0, 8) == std::pair(3, 3) && andariel_spray_aim(0, 12) == std::pair(6, 0));
         assert(andariel_spray_aim(56, 8) == std::pair(3, 0) && andariel_spray_aim(0, 0) == andariel_spray_aim(0, 4));

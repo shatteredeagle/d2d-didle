@@ -227,6 +227,9 @@ struct MonStats {
     // Its own poison stats 57 / 58 / 59 (MonUMod poison hit, FUN_005a1e00),
     // on every hit it lands (FUN_0057b7d0): per tick in 256ths, ticks.
     int poison_min = 0, poison_max = 0, poison_len = 0;
+    // Mana Burn's (MonUMod, FUN_005a1f90: stats 0x3e / 0x3f), whole points: the mana drain's own stats, so a swing's El
+    // mana drain adds to them and the record rolls the two as one (FUN_0057b7d0).
+    int mana_burn_min = 0, mana_burn_max = 0;
     // A boss's enchants (MonUMod fire / lightning / cold, ghostly's cold): fire, lightning and cold
     // min / max on its own stats, apart from a swing's (FUN_005a4f50 sets those on the hit's list),
     // so each comes on every A1 / A2 blow; the cold's length in frames.
@@ -977,15 +980,15 @@ int direction64(int x, int y, int target_x, int target_y);
 
 // Andariel's think (MonAI 34 "Andariel", FUN_005f5830; the driver
 // FUN_005b1740 calls it once she has a target). aip1..4 by difficulty:
-// in melee, aip1 % AndrialSpray (skill 1) else a swing (A1); at range,
-// aip2 % stand 5 frames, else aip3 % a skill — aip4 % (a second draw)
-// the spray, else AndyPoisonBolt (skill 2) — else walk at the target.
-// One rand(100) on her seed each, as drawn here; her MonStats row has
-// both skills, so their >= 0 tests always pass.
+// in melee, with a Skill1, aip1 % AndrialSpray (skill 1) else a swing (A1);
+// at range, aip2 % stand 5 frames, else aip3 % a skill: with a Skill1,
+// aip4 % (a second draw) the spray, else with a Skill2 AndyPoisonBolt,
+// else walk at the target. One rand(100) on her seed each, as drawn here.
+// skill: her MonStats Skill1..3 set (1.14d's row has the first two).
 enum class AndarielAct : std::uint8_t { spray, melee, idle, bolt, walk };
 // Her two skills' Skills.txt ids: AndrialSpray (Skill1), AndyPoisonBolt (Skill2).
 inline constexpr int kAndrialSpray = 164, kAndyPoisonBolt = 201;
-AndarielAct andariel_think(bool in_melee, const std::array<int, 8>& aip, Rng& rng);
+AndarielAct andariel_think(bool in_melee, const std::array<bool, 3>& skill, const std::array<int, 8>& aip, Rng& rng);
 
 inline constexpr std::array<int, 8> kRing{ 29, 28, 27, 26, 25, 24, 31, 30 };
 inline constexpr std::array<std::array<int, 9>, 8> kSweep{ {
@@ -1008,7 +1011,8 @@ std::pair<int, int> andariel_spray_aim(int dir64, int frame);
 //                type 6, else 5), a walk at it on that side walk, n its steps
 //   wander x y   FUN_005de200: walk to (x, y) subtiles off, four seed steps
 //   none         already on its way (a back-off, FUN_005defe0 / FUN_005df140)
-//   die          FUN_005ddfc0(0): into DT, flagged 0x20000 (a nest done laying)
+//   die          FUN_0057ccb0: it dies (the ElementalBeast in state 2)
+//   gone         FUN_005ddfc0(0, 0, 0): mode 0 at no point, unit flag 0x20000 (no drop): a nest or a hut done
 //   around n x y FUN_005df680: walk to (x, y) subtiles off the target, four seed steps
 //   home         FUN_005dede0: walk back to its spawn point (Blood Raven's command 10)
 //   skill n x y  as skill, at (x, y) subtiles off the target when set (Blood Raven's raise)

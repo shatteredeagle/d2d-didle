@@ -5,7 +5,9 @@
 // draw of its client seed & 7 for one of 8 spots 7 subtiles round its subtile (0x6dbfa8 / 0x6dbfc8), a
 // draw % 3 for cltmissileb / c / a (0 / 1 / 2), and a height rand(cltcalc2) (FUN_004da1d0, up); missile do
 // 60 (FUN_004d8400) then keeps each going round the druid's subtile as it was. Only sights: no game seed is
-// stepped, nothing struck. None in town (FUN_0061ab00).
+// stepped, nothing struck. None in town (FUN_0061ab00). On a joined game the host's state on the player
+// (Hero::host_states, its 0xa8 stats 0x15e / 0x15f) makes them as the own one. The client player's seed is
+// made with it (FUN_00466200 on S->C 0x59): at the game's start and in each new act.
 
 #include <ai/units.hpp>
 #include <character.hpp>
@@ -133,6 +135,50 @@ int main() try {
         rig.world->fight.start_state(hurricane, 1, rig.now);
         rig.step();
         assert(std::ranges::none_of(rig.world->fight.missiles, [](const Missile& missile) { return missile.info && missile.info->clt_do == 60; }));
+    }
+    // A joined game: no state of the player's own, the host's makes them.
+    {
+        Rig rig(*data, d2d::rules::level_ids::kBloodMoor);
+        assert(rig.world->actor->player.client_seeded);                  // made with the game's start
+        rig.world->actor->host_states.emplace_back("hurricane", Fight::SelfState{ .skill = hurricane.id, .level = 1 });
+        rig.step();
+        assert(int(rig.debris(rig.now).size()) == per_frame);
+        rig.world->actor->host_states.clear();
+        rig.step();
+        assert(rig.debris(rig.now).empty());
+        rig.world->actor->host_states.emplace_back("hurricane", Fight::SelfState{ .skill = hurricane.id, .level = 1 });
+        rig.world->enter(rig.character);                                 // left for a game of its own: the host's gone with it
+        assert(rig.world->actor->host_states.empty());
+        std::printf("joined: the host's state makes them\n");
+    }
+    // A new act: the client player made anew, its seed from its new room.
+    {
+        Rig rig(*data, d2d::rules::level_ids::kBloodMoor);
+        auto& unit = rig.world->actor->player;
+        unit.client_seed = d2d::rules::Rng{ 0x1234 };
+        const auto pinned = unit.client_seed;
+        const auto* lut = data->level(d2d::rules::level_ids::kLutGholein);
+        assert(lut);
+        rig.world->arrive(lut, float(lut->start.first), float(lut->start.second), "a test");
+        assert(unit.client_seeded && (unit.client_seed.low != pinned.low || unit.client_seed.high != pinned.high));
+        const auto kept = unit.client_seed;
+        constexpr int kRockyWaste = 41;                                  // Levels.txt: act 2, outside Lut Gholein
+        rig.world->arrive(data->level(kRockyWaste), 20, 20, "a test");  // the same act: kept
+        assert(unit.client_seed.low == kept.low && unit.client_seed.high == kept.high);
+        std::printf("a new act makes the client player's seed anew, a level of the same act keeps it\n");
+    }
+    // Split levels (a player going alone, World::go_alone): the same.
+    {
+        Rig rig(*data, d2d::rules::level_ids::kBloodMoor);
+        rig.world->split_levels = true;
+        auto& unit = rig.world->actor->player;
+        unit.client_seed = d2d::rules::Rng{ 0x1234 };
+        const auto pinned = unit.client_seed;
+        const auto* lut = data->level(d2d::rules::level_ids::kLutGholein);
+        rig.world->arrive(lut, float(lut->start.first), float(lut->start.second), "a test");
+        rig.step();
+        assert(unit.client_seeded && (unit.client_seed.low != pinned.low || unit.client_seed.high != pinned.high));
+        std::printf("split levels: a new act makes it anew too\n");
     }
     std::printf("OK: Hurricane's debris\n");
     return 0;

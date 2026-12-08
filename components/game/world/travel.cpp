@@ -45,6 +45,19 @@
 
 namespace d2d::game {
 
+namespace {
+
+// The client's current skill (skill list +0x10, FUN_00620250): set as a skill
+// starts (FUN_004c6140), cleared as its mode ends (FUN_00463390: the PlrMode
+// classes at 0x711e08), so the swing's while it runs (Fight::skill_in_use).
+// Does it have Skills.txt warp (FUN_004654c0's test)?
+bool current_skill_warps(const GameData& game_data, const Fight& fight) {
+    const auto* skill = fight.skill_in_use() ? game_data.skills.get(fight.actor->swing_skill) : nullptr;
+    return skill && skill->warp;
+}
+
+}  // namespace
+
 // Leaving the level: past its edge, collision and drawing already
 // use the level next to it in the act (Level::nearby), so the player
 // walks straight on; once they stand outside this map they belong to
@@ -85,7 +98,7 @@ auto World::cross_level() -> void {
                     player.interact_npc = -1;
                     player.attack_mon = player.merc_target = -1;   // the monsters stay with the level left (Fight::enter)
                     for (auto& pet : player.pets) pet.target = -1;
-                    act1_enter(*level); act2_enter(*level); act3_enter(*level); act4_enter(*level); act5_enter(*level);
+                    act1_enter(*level, *neighbour.level); act2_enter(*level, *neighbour.level); act3_enter(*level, *neighbour.level); act4_enter(*level, *neighbour.level); act5_enter(*level, *neighbour.level);
                     player.on_level = neighbour.level;
                     owe_returns(*neighbour.level);
                     d2d::log::info("{}: level {} at ({:.1f}, {:.1f})", player.character.name, level_name(*neighbour.level), player.player.x, player.player.y);
@@ -134,9 +147,12 @@ auto World::go_alone(const Level* destination, float arrive_x, float arrive_y, c
             if (traveller != mover) ++around;
             const auto [free_x, free_y] = destination->nearest_free(near_x, near_y);
             fight.pets_relocate(from, destination, actor->player.x - free_x, actor->player.y - free_y, free_x, free_y);
-            actor->events.push_back(ev::LevelChanged{ from, true });
-            act1_enter(*from); act2_enter(*from); act3_enter(*from); act4_enter(*from); act5_enter(*from);   // swap_npcs' hooks, theirs alone
-            if (const int to_act = d2d::rules::level_ids::act_of(destination->id); to_act != d2d::rules::level_ids::act_of(from->id)) set_act(to_act);
+            actor->events.push_back(ev::LevelChanged{ from, true, true, current_skill_warps(*game_data, fight) });
+            act1_enter(*from, *destination); act2_enter(*from, *destination); act3_enter(*from, *destination); act4_enter(*from, *destination); act5_enter(*from, *destination);   // swap_npcs' hooks, theirs alone
+            if (const int to_act = d2d::rules::level_ids::act_of(destination->id); to_act != d2d::rules::level_ids::act_of(from->id)) {
+                set_act(to_act);
+                actor->player.client_seeded = false;         // its client unit made anew in the new act (make_client_players)
+            }
             if (destination != from) owe_returns(*destination);
             actor->on_level = destination;
             actor->player.x = free_x; actor->player.y = free_y;
@@ -259,14 +275,14 @@ auto World::arrive(const Level* destination, float arrive_x, float arrive_y, con
         const auto [free_x, free_y] = destination->nearest_free(arrive_x, arrive_y);
         const float dx = actor->player.x - free_x, dy = actor->player.y - free_y;
         fight.pets_relocate(level, destination, dx, dy, free_x, free_y);
-        actor->events.push_back(ev::LevelChanged{ level, true });
+        actor->events.push_back(ev::LevelChanged{ level, true, true, current_skill_warps(*game_data, fight) });
         const Level* from = level;
         const int from_act = act();
         level = destination;
         leave_town(from);
         if (act() != from_act) {                      // a new act (the caravan, a waypoint): its vendors stock anew; each save starts there
             stocks.clear();
-            each_player([&](Player&) { set_act(act()); });   // the party crosses with the mover (bring_party below)
+            each_player([&](Player& player) { set_act(act()); player.player.client_seeded = false; });   // the party crosses with the mover (bring_party below)
         }
         if (from != level) each_player([&](Player&) { owe_returns(*level); });
         actor->player.x = free_x; actor->player.y = free_y;
@@ -282,6 +298,7 @@ auto World::arrive(const Level* destination, float arrive_x, float arrive_y, con
         bring_party(from, level, free_x, free_y, true);
         fight.enter(level);
         fight.rooms_up(*level, actor->player.x, actor->player.y, true);
+        make_client_players();
         act3_bind_new_bosses();
         init_new_objects();
         drop_new_gold();

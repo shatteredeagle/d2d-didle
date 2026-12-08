@@ -245,7 +245,7 @@ auto World::bring_party(const Level* from, const Level* destination, float x, fl
         ++around;
         // Its pets by their PetType as the mover's (FUN_005754b0 for each player moved), from its own landing spot.
         fight.pets_relocate(from, destination, player.player.x - spot_x, player.player.y - spot_y, spot_x, spot_y);
-        if (tell) player.events.push_back(ev::LevelChanged{ from, keep_map });
+        if (tell) player.events.push_back(ev::LevelChanged{ from, keep_map, keep_map });   // arrive's warp keeps the map, a respawn doesn't
         player.player.x = spot_x; player.player.y = spot_y;
         player.player.walking = false; player.player.path.clear();
         player.target_x = spot_x; player.target_y = spot_y;
@@ -431,6 +431,7 @@ auto World::leave(int id) -> std::string {
         // FUN_00555600 -> FUN_005407a0: out of their party; FUN_005349d0 -> FUN_0055b790: every
         // player's node toward them goes (FUN_0055b1e0), then their own.
         party_remove(**found);
+        quests_left(id);   // the quest records' leave hooks (+0xc8)
         each_player_anywhere([&](Player& other) { other.relations.remove(other.id, id); });
         (*found)->relations = {};
         if (found == players.begin()) {
@@ -459,6 +460,7 @@ auto World::enter(const Character& entering) -> void {
         players.resize(1);
         fight.heroes.assign(1, &lead());
         lead().portal_pair = 0;
+        lead().player.client_seeded = false;          // its client unit made anew (make_client_players)
         loot.next_id = 1;                             // a new game's counters start at 0 (FUN_00530930: game +0x90 .. +0xa4)
         take_character(entering);
         stocks.clear();
@@ -603,7 +605,7 @@ auto World::spawn_merc(bool from_save) -> void {
 
 auto World::swap_npcs(const Level* from) -> void {
         if (from && from != level)                           // each player's level change (event 3): the party moved too (bring_party)
-            each_player([&](Player&) { act1_enter(*from); act2_enter(*from); act3_enter(*from); act4_enter(*from); act5_enter(*from); });
+            each_player([&](Player&) { act1_enter(*from, *level); act2_enter(*from, *level); act3_enter(*from, *level); act4_enter(*from, *level); act5_enter(*from, *level); });
         swap_npc_states(from);
     }
 

@@ -679,7 +679,9 @@ int run_windowed(std::vector<std::uint8_t>& framebuffer,
     d2d::mpq::Stack video_mpqs;
     std::vector<std::string> video_queue;
     if (scene) {
-        // One that won't open (cut short, unreadable) goes without its videos.
+        // One that won't open (cut short, unreadable) goes without its videos. Under -direct a loose
+        // video streams first, as Storm's open looks under the game folder before any archive.
+        if (scene->direct) video_mpqs.push_directory(scene->data_dir);
         for (const char* name : { "d2xvideo.mpq", "d2video.mpq" })
             if (const auto path = d2d::install::find_file(scene->data_dir, name)) {
                 try { video_mpqs.push(*path); }
@@ -2323,7 +2325,7 @@ int main(int argc, char** argv) try {
         if (cfg["data"].empty()) cfg["data"] = user_dir.string();   // the MPQs' folder there (userdir.hpp)
 #endif
         const auto found = d2d::install::resolve_data_dir(data_dir_str, env ? env : "", base ? fs::path(base) : fs::path{},
-                                                          fs::current_path(cwd_ec), cfg["data"]);
+                                                          fs::current_path(cwd_ec), cfg["data"], options.direct);
         if (!found.error.empty()) {
             d2d::log::error("{}", found.error);
             return 1;
@@ -2338,7 +2340,7 @@ int main(int argc, char** argv) try {
 
     std::vector<std::uint8_t> framebuffer(std::size_t(kScreenWidth) * kScreenHeight * 4, 0);
     for (std::size_t i = 3; i < framebuffer.size(); i += 4) framebuffer[i] = 0xFF;
-    auto scene = load_scene(data_dir, patch_layer);   // the menus' part; nullopt if the MPQs won't load
+    auto scene = load_scene(data_dir, patch_layer, options.direct);   // the menus' part; nullopt if the MPQs won't load
     // Nothing to run without them: say so (the log has which MPQ and why)
     // rather than go on to a game with no data.
     if (!scene) {

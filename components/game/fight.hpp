@@ -19,6 +19,7 @@
 #include <hire.hpp>
 #include <hit_records.hpp>
 #include <hud_globe.hpp>
+#include <missile_damage.hpp>
 #include <overlays.hpp>
 #include <rules.hpp>
 #include <sequences.hpp>
@@ -305,6 +306,10 @@ struct Fight {
         // swing does (made with no length; its removal isn't traced), Berserk's
         // calc2 ticks (FUN_005d97f0, 10 when that's 0).
         std::vector<SelfState> self_states;
+        // A joined game's: the host's states on the player with a skill in their stat list (stats 0x15e / 0x15f),
+        // by States.txt name; the client's own state funcs run on them (hurricane_debris).
+        std::vector<std::pair<std::string, SelfState>> host_states;
+        std::array<std::int64_t, 4> attributes_not_gear{};   // stats 0..3 its passives and states add (update_fighters)
         std::uint64_t effect_serial = 0;
         std::uint64_t next_effect_instance() { return effect_serial == UINT64_MAX ? 0 : ++effect_serial; }
         // The blows a do-2 skill's swings built as they started (the record FUN_0057dbf0 builds, with
@@ -374,10 +379,9 @@ struct Fight {
         // Potions working: life / mana (8.8 fixed) a millisecond, until when.
         struct Regen { double life = 0, mana = 0; std::uint32_t until = 0; bool poison = false; };
         struct StaminaPot { int bonus = 0; std::uint32_t until = 0; } stamina_pot;   // the staminapot state
-        // The antidote / thawing states (pSpell 6, FUN_005beda0): their potion's
-        // stats until when; [0] antidote, [1] thawing.
-        struct PotionState { std::vector<std::pair<int, int>> stats; std::uint32_t until = 0; };
-        std::array<PotionState, 2> potion_states;
+        // A potion's state (pSpell 6, FUN_005beda0): its stats until when, and its States.txt name.
+        struct PotionState { std::vector<std::pair<int, int>> stats; std::uint32_t until = 0; std::string state; };
+        std::vector<PotionState> potion_states;   // the player's, one per state
         std::vector<Regen> regen;
         // A shrine's boost (Shrines.txt booster: its stats, FUN_00583b30), one
         // at a time, until when.
@@ -386,7 +390,7 @@ struct Fight {
         std::uint32_t merc_heal_until = 0;
         double merc_poison_rate = 0, merc_poison_acc = 0;  // the merc's poison (FUN_0057ac50, as the player's): life per ms, its fraction
         std::uint32_t merc_poison_until = 0;
-        std::array<PotionState, 2> merc_potion_states;   // the merc's antidote / thawing states (merc_drinks)
+        std::vector<PotionState> merc_potion_states;   // the merc's, one per state (merc_drinks)
         double regen_acc_life = 0, regen_acc_mana = 0;
         d2d::rules::LifeSent life_sent;                // the server's life update: what the client last heard (the globes' preview)
         bool portal_due = false;                       // Town Portal's action frame came
@@ -403,6 +407,7 @@ struct Fight {
     using SkillMove = Hero::SkillMove;
     using MercBuff = Hero::MercBuff;
     using Regen = Hero::Regen;
+    using PotionState = Hero::PotionState;
     using Boost = Hero::Boost;
     using Blessing = Hero::Blessing;
     // The players in the game (the World's, join order) and the one acting
@@ -464,6 +469,7 @@ struct Fight {
     std::vector<int> told;                 // skills logged as not built yet
     // The stats as a save keeps them: the maxima without items or Battle Orders.
     [[nodiscard]] d2d::d2s::Stats own_stats() const;
+    [[nodiscard]] std::int64_t own_stat(int id) const;   // one of own_stats()'s
     [[nodiscard]] int merc_cry_stat(int stat) const;
     void merc_buff_events(Foe& foe, std::uint32_t now_ms);
     // Frozen Armor's event (2, FUN_005cac50) on the monster that struck its wearer: `length` the wearer's calc1, its cold pierce.
@@ -505,6 +511,14 @@ struct Fight {
     void merc_drinks(const std::string& code, std::uint32_t now_ms);
     void drink_item(int id, std::uint32_t now_ms);
     void potion(const std::string& code, std::uint32_t now_ms);
+    // A misc.txt pSpell 6 potion's state on the player (antidote, thawing), or on the merc.
+    void drink_state(const GameData::StateSpell& spell, std::uint32_t now_ms);
+    void merc_drink_state(const GameData::StateSpell& spell, std::uint32_t now_ms);
+    // The spell's state into `states` for its length on `env`, its stats set: the ones set, none when it's too short.
+    std::vector<std::pair<int, int>> put_drink_state(std::vector<PotionState>& states, const GameData::StateSpell& spell,
+                                                     const d2d::rules::CalcEnv& env, std::uint32_t now_ms);
+    // Every state of the player's that `ends` names leaves it, whichever list holds it: true when one did.
+    bool end_player_states(const std::function<bool(std::string_view)>& ends);
     // Potions and poison, then the steady regeneration: replenish life (hpregen, N/256 a tick) and mana.
     void apply_regen(std::uint32_t now_ms, std::uint32_t last_ms);
     // A monster's new mode sounds off (MonSounds.txt): an attack's cry (at
@@ -549,6 +563,8 @@ struct Fight {
     // of the panel defense (the override after), damageresist to DR %;
     // every other aurastat but life joins the stat sum (below).
     void update_fighters(std::uint32_t now_ms);
+    // Stats 0..3 whole as they stand now: its own, the gear's as it is worn now, the passives' and states'.
+    [[nodiscard]] std::array<int, 4> attribute_totals() const;
 
     // What calcs ask of the player (skills.hpp).
     [[nodiscard]] d2d::rules::CalcEnv calc_env();
@@ -624,7 +640,8 @@ struct Fight {
     // The swing's blow on the hostile player it's at (attack_player), into their player_blows.
     // A missile's blow on `target` (strike's, the defender's rolls on `struck_seed`); `function`: the row's damage function.
     d2d::rules::Blow missile_hit_blow(Missile& missile, const d2d::rules::Target& target, d2d::rules::Rng& struck_seed, int& freeze,
-                                      d2d::rules::MissileRoll* roll, bool direct, d2d::rules::MissileFunction& function);
+                                      d2d::rules::MissileRoll* roll, bool direct, d2d::rules::MissileFunction& function,
+                                      const d2d::rules::HitLengths& lengths = {});
     void hit_player(std::uint32_t now_ms, float reach);
     // A blow on a player into their player_blows, the actor's leech with it; true when it hit.
     bool land_on_player(Hero& struck, const d2d::rules::Blow& blow);
@@ -635,9 +652,9 @@ struct Fight {
     bool pet_hits_player(Pet& pet, Hero& struck, const d2d::rules::Blow& blow, std::uint32_t now_ms, bool melee);
     // The actor's missile reaching a hostile player (FUN_005a8730's type 0): true, it ends.
     bool player_missile_hits(Missile& missile, Hero& struck, std::uint32_t now_ms);
-    // The missile's blow on a hostile player, landed as its shooter's (a pet's through pet_hits_player); `freeze`,
+    // The missile's blow on a hostile player, landed as its shooter's (a pet's through pet_hits_player); `lengths`,
     // `roll` and `direct` as strike's.
-    void missile_on_player(Missile& missile, Hero& struck, std::uint32_t now_ms, int freeze, d2d::rules::MissileRoll* roll, bool direct);
+    void missile_on_player(Missile& missile, Hero& struck, std::uint32_t now_ms, const d2d::rules::HitLengths& lengths, d2d::rules::MissileRoll* roll, bool direct);
     // `struck` as a player's blow takes it (rules::player_target), the attacker's game's leech divisors.
     [[nodiscard]] d2d::rules::Target player_struck(const Hero& struck) const;
     // `struck` is a hostile player the actor can strike: another hero, not dying or dead (FUN_00554200).
@@ -840,6 +857,8 @@ struct Fight {
     };
     [[nodiscard]] MercGear merc_gear(const Hero& hero) const;   // any player's merc (a party member's FHR)
     [[nodiscard]] MercGear merc_gear() const { return merc_gear(*actor); }
+    // The merc's curse's, potions' and friendly auras' stats into `sum`.
+    void merc_state_stats(d2d::rules::StatSum& sum) const;
     // Its maximum life with its gear.
     [[nodiscard]] int merc_max_life() const;
     // The Act 1 merc's shot (RogueMissile, do 110) at `skill_lvl`, with its gear's stats 157 / 158: the Missiles row and
@@ -956,17 +975,17 @@ struct Fight {
     // skill's SrcDam, or a row with no Skill its SrcDamage) the weapon's
     // blow at that share; only a ToHit row rolls the attack rating; then
     // the skill's damage (missile_blow).
-    // `freeze`: a Glacial Spike's freeze, frames. `roll`: the burst's one
+    // `lengths`: hit function 13's over the record (a Glacial Spike's freeze), frames. `roll`: the burst's one
     // record, drawn by the first blow and resisted by each unit. `direct`:
     // the missile's own hit, which runs the row's damage function (a burst's doesn't).
-    void strike(Missile& missile, std::size_t monster_index, std::uint32_t now_ms, int freeze = 0, d2d::rules::MissileRoll* roll = nullptr, bool direct = true);
+    void strike(Missile& missile, std::size_t monster_index, std::uint32_t now_ms, const d2d::rules::HitLengths& lengths = {}, d2d::rules::MissileRoll* roll = nullptr, bool direct = true);
     // A blow's freeze length on monster i: its chill goes on the blow; stand() then stands it for the freeze,
     // after the blow lands.
     [[nodiscard]] d2d::rules::Freeze freeze_on(std::size_t monster_index, const d2d::rules::Target& target, d2d::rules::Blow& blow, int freeze);
     void stand(std::size_t monster_index, const d2d::rules::Freeze& frozen, std::uint32_t now_ms);
     // Every monster within r subtiles of (x, y) takes the missile's damage, then every player the owner is
     // hostile to; `one_roll`: from one roll for all of them (hit functions 1 and 13).
-    void area(Missile& missile, float x, float y, int radius, std::uint32_t now_ms, int freeze = 0, bool one_roll = false);
+    void area(Missile& missile, float x, float y, int radius, std::uint32_t now_ms, const d2d::rules::HitLengths& lengths = {}, bool one_roll = false);
     // A missile's hit function where it is.
     // `struck`: the monster the missile struck, -1 none.
     void burst(Missile& missile, std::uint32_t now_ms, int struck = -1);
@@ -1181,6 +1200,16 @@ struct Fight {
     // Whether (x, y) is within 30 cells of a player (the rooms in play).
     [[nodiscard]] bool near_players(float x, float y) const;
     void hurt_side(std::span<Foe> side, std::uint32_t now_ms);
+    // The player's life, mana and stamina as the records so far leave them, for the next record's drain heal.
+    struct DrainPreview { std::int64_t life = 0, mana = 0, stamina = 0, max_life = 0; bool over = false; };
+    [[nodiscard]] DrainPreview drain_preview() const;
+    // One record's strike events on its striker: Iron Maiden's record back, then Thorns'.
+    void iron_maiden_back(const d2d::rules::StruckBlow& blow, std::uint32_t now_ms);
+    void thorns_back(const d2d::rules::StruckBlow& blow, std::uint32_t now_ms);
+    // A monster's record on the player with a life or mana drain heals its striker (FUN_0057c420).
+    void drain_heal(const d2d::rules::StruckBlow& blow, DrainPreview& preview);
+    // The same on a merc or a pet, which keep no mana or stamina: the life drain of the physical, at most `target_life`.
+    void unit_drain_heal(const d2d::rules::StruckBlow& blow, std::int64_t target_life);
     // The pet foes from `pet_foes` on (Foe::pet) back on their pets by id after pets_turn dropped or moved some:
     // each one's seed its own pet's, one gone not alive.
     static void rebind_pet_foes(std::span<Foe> pet_foes, std::vector<Pet>& pets);

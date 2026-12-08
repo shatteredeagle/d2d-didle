@@ -7,6 +7,7 @@
 // The states its skills name on a unit (the knights' armor and curse, the
 // finger mage's 0x54): armor since its cast, the others the foe's.
 #include "ai.hpp"
+#include "ai/units.hpp"
 
 #include "gamedata.hpp"
 #include "internal.hpp"
@@ -29,16 +30,18 @@ namespace d2d::game {
 namespace {
 
 struct Act4Ai : ThinkCtx {
-    // The nearest other unit `wanted` takes within the squared limit: its
-    // index (-1 none) and squared distance.
+    // The nearest other unit `wanted` takes in near_order (FUN_005dd0b0 mode 1)
+    // within the squared limit: its index (-1 none) and squared distance.
     template <class Wanted>
-    std::pair<int, int> nearest_kin(Wanted&& wanted, int limit_squared) const {
+    std::pair<int, int> nearest_kin(Wanted&& wanted, int limit_squared, bool update_equal = false) const {
         int found = -1, found_squared = std::numeric_limits<int>::max();
-        for (std::size_t i = 0; i < pack.size(); ++i) {
-            const auto& other = pack[i];
-            if (&other == &monster || !wanted(other)) continue;
+        for (const int pack_index : near_order([&](const Monster& other) { return &other != &monster && wanted(other); })) {
+            const auto& other = pack[std::size_t(pack_index)];
             const int off_x = subtile(other.unit.x) - x, off_y = subtile(other.unit.y) - y, squared = off_x * off_x + off_y * off_y;
-            if (squared <= limit_squared && squared < found_squared) { found = int(i); found_squared = squared; }
+            if (squared <= limit_squared && (update_equal ? squared <= found_squared : squared < found_squared)) {
+                found = pack_index;
+                found_squared = squared;
+            }
         }
         return std::pair{ found, found_squared };
     }
@@ -54,10 +57,12 @@ struct Act4Ai : ThinkCtx {
             input.skill_state = !own->auratarget.empty() && std::ranges::contains(target->states, own->auratarget);
     }
     void vile_mother() {
-        const auto young = game_data.monsters.by_id.find(type_info.spawn);
-        for (const auto& other : pack)
-            if (young != game_data.monsters.by_id.end() && other.alive() && other.type == young->second
-                && d2d::rules::ai_distance(subtile(other.unit.x) - x, subtile(other.unit.y) - y) <= 25) ++input.young;
+        input.state69 = monster.align != 0;
+        if (const auto young = game_data.monsters.by_id.find(type_info.spawn); young != game_data.monsters.by_id.end())
+            input.young = int(near_order([&](const Monster& other) {
+                return other.alive() && other.type == young->second
+                    && d2d::rules::near_distance(subtile(other.unit.x) - x, subtile(other.unit.y) - y, type_info.size) <= 25;
+            }).size());
         // FUN_005f9e30: eight tries from the target's eighth (DAT_00745600 of
         // FUN_00621dc0) on, each 3 steps of DAT_006ea998 / DAT_006ea978 by
         // {6, 4, 2, 2, 2, 0, 6, 6}[eighth], the first its young can come out
@@ -71,8 +76,10 @@ struct Act4Ai : ThinkCtx {
             input.lay_ok = input.skill[0] && nest_spot_free(game_data, level, crowd, monster.type, lay_x, lay_y, false);
         }
     }
+    // FUN_005fa690: usable corpse with align == 0 (FUN_006259b0) within aip6 squared.
     void regurgitator() {
-        const auto [found, found_squared] = nearest_kin([](const Monster& other) { return other.usable_corpse(); }, input.aip[5] * input.aip[5]);
+        const auto [found, found_squared] = nearest_kin([](const Monster& other) { return other.usable_corpse() && other.align == 0; },
+                                                        input.aip[5] * input.aip[5], true);
         corpse = found;
         input.corpse = found >= 0;
         take(found, found_squared);
@@ -81,8 +88,13 @@ struct Act4Ai : ThinkCtx {
         input.leader_mode = after != pack.end() && after->mode == "DD" ? 12 : 0;
         if (after != pack.end()) { input.kin_x = subtile(after->unit.x); input.kin_y = subtile(after->unit.y); }
     }
+    // FUN_005fae40: living knight sharing BaseId 0x136 (doomknight1),
+    // friends(monster.align, other.align) and other.align == 0, within 50.
     void oblivion_knight() {
-        const auto [found, found_squared] = nearest_kin([&](const Monster& other) { return other.alive() && other.type == 0x136; }, 2500);
+        const auto [found, found_squared] = nearest_kin([&](const Monster& other) {
+            return other.alive() && d2d::rules::friends(monster.align, other.align) && other.align == 0
+                && game_data.monsters.types[std::size_t(other.type)].base == 0x136;
+        }, 2500);
         kin = found;
         input.kin = found >= 0;
         take(found, found_squared);

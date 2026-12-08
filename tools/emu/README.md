@@ -262,6 +262,7 @@ Good: `level 2: 20/20 seeds match game.exe`.
 | A merc's exploding-arrow hit (FUN_005adf10 -> FUN_005b07a0: explodingarrow makes explodingarrowexp2 with RogueMissile's id and level; `--mutation-check` 3 ways) | `$D2_BUILD/tests/test_exploding_arrow --oracle > d.txt && .venv/bin/python merc_exploding_hit.py --d2d-answers d.txt --mutation-check` | `ok: FUN_005b07a0 made the merc's explodingarrowexp2`, then three caught negative controls |
 | A fan side missile skips its shooter's damage event (`FUN_005db410` flag 0x10000 -> `FUN_0059fa30` missile flag 2 -> `FUN_005ad730` record flag 0x80 -> `FUN_0057c6c0`; `--mutation-check` 3 ways) | `.venv/bin/python fan_owner_events.py --mutation-check` | `ok: FUN_005ad730 propagates ...`, then three caught negative controls |
 | Missiles | `uv run python missiles.py 1500 7` | `ok` |
+| A Size 3 missile's rect across rooms (FUN_0064d4a0 -> FUN_0064ceb0) and its path's end in its rooms (FUN_0064fb90): baal inferno | `uv run python missiles.py 600 1 --size3` | `ok (600 flights)` |
 | A missile's damage functions, pSrvDmgFunc 1, 2, 4, 7, 9, 10, 12 and 14 (FUN_005ad050 ... FUN_005ad630), as `rules::missile_damage.hpp` | `uv run python missile_dmg.py check 20000 1` | `1: 2500, 2: 2500, 4: 2500, 7: 2500, 9: 2500, 10: 2500, 12: 2500, 14: 2500 cases, 0 differ` |
 | MissMode.cpp, the 44 functions (FUN_005ab630 ... FUN_005adcc0: hit, damage, srvdo and timer entry points; callees hooked and logged) | `uv run python missmode.py` | `ok: 43 MissMode.cpp function groups (44 functions) against stock game.exe` |
 | A monster's MonEquip gear walk (FUN_005d6b60: rows by level, the item picked on the unit seed, the worn and owner's slots; synthetic tables) | `set -o pipefail; uv run python mon_equip.py gen 2000 20261111 > cases.txt && uv run python mon_equip.py game cases.txt > g.txt && uv run python mon_equip.py inc cases.txt g.txt \| diff ../../tests/monsters/mon_equip_cases.inc -` | no output; then `test_mon_equip` passes |
@@ -309,6 +310,8 @@ Good: `level 2: 20/20 seeds match game.exe`.
 | Quest flag buffer allocation and release (pool boundaries hooked) | `uv run python quest_buffer.py` | `ok: 29 quest buffer lifetime cases` |
 | Quest state cleanup (`FUN_00543800`, allocator and buffer free hooked; `--mutation-check` three ways) | `uv run python quest_destroy.py` | `ok: 24 quest state cleanup cases` |
 | A quest record's state write (`FUN_00544350`, wsprintfA run for real, the debug chat `FUN_0054a930` hooked: only +0xc changes, to EDX's low byte) | `uv run python quest_state.py \| diff ../../tests/quest_state_cases.inc -` | no output |
+| The quest records' leave hooks (+0xc8, the 26 the inits store, `FUN_00545240` / `FUN_00545530` run for real): which list each takes the leaver out of, by the quest's bits 0 and 1, and Prison of Ice's potions out (data +0xd8) | `uv run python quest_leave.py \| diff ../../tests/quest_leave_cases.inc -` | no output |
+| A quest record's player list (`FUN_00545200` add, `00545240` remove, `00545290` contains, `00545300` clear, run for real on one list: the 32-id cap and the swap-in remove) | `uv run python quest_players.py \| diff ../../tests/quest_players_cases.inc -` | no output |
 | Quest list cleanup (`FUN_00543590`, allocator hooked; `--mutation-check` three ways) | `uv run python quest_free_list.py` | `ok: 24 quest list cleanup cases` |
 | Quest frontier accessors (nine functions, lookup hooked; `--mutation-check` nine ways) | `uv run python quest_frontier.py` | `ok: 216 quest frontier cases` |
 | Four small unit helpers (FUN_00622e70, FUN_0063a130, FUN_0062a0a0, FUN_00554120; stat, state-list, item-flag, name and sprintf callees hooked; `--mutation-check` 11 ways) | `uv run python items_objects_helpers.py --exe /path/to/Game.exe` | `ok: 31 cases over 4 functions` |
@@ -680,12 +683,23 @@ Quick capstone helpers for when a Ghidra run is too slow or its decompile
 hides the detail (fastcall registers, stack-built tables). Each finds
 game.exe as `emu.py` does (`--exe PATH` for another).
 
+- `blank_columns.py`: the columns game.exe's loaders ask 1.14d's tables
+  for that the tables lack (`components/game/gamedata/blank_columns.inc`).
+  For each: the loader's list names it, the `.txt` lacks it, and the
+  `.bin` holds 0 in its field in every record. Prints `ok` when all hold.
 - `disasm.py 623f50 [COUNT]`: a function from its address to its end,
   the `ret` followed by 0xCC padding or the next `push ebp; mov ebp, esp`,
   so an early return doesn't stop it (or COUNT instructions). It can run on into an
   unpadded next function with no frame pointer (`40a420`): pass COUNT there. `disasm.py --all out.txt` writes every
   executable section, a line an instruction, to grep for an immediate
   (a string's or a table's address) or an instruction shape.
+- `function_ids.py`: the tables game.exe calls code through by a number
+  from a `.txt` column (function-ids.md): each one's slots, null slots and
+  the bound its dispatcher tests, read from the bytes, and the ids the
+  1.14d rows use. Prints `ok` when game.exe agrees with the bounds and
+  null tests the script holds (the doc's) and no shipped id runs what it
+  shouldn't; it doesn't read the doc itself. `--inc` checks d2d's copy of
+  the bounds and untested empty slots (`function_ids.inc`) instead.
 - `scan_writes.py OFFSET [SIZE] [LO-HI]`: the .text instructions with a
   `[reg + OFFSET]` operand capstone marks as written (`--reads`: read),
   to find who sets a struct field Ghidra's xrefs can't see. Implicit
@@ -722,7 +736,7 @@ stubs for the lowio, environment and Latin-1 locale calls it makes.
   a time) in a Blood Moor game, against a line-for-line copy of
   `rules::MissileFlight`: every frame's 16.16 position and how it ended
   (range, wall / rooms, the foe struck). `uv run python missiles.py 1500 7`
-  should print `ok`; `--break` should not; `--dump` prints the
+  (and `600 1 --size3`, baal inferno's rect across rooms) should print `ok`; `--break` should not; `--dump` prints the
   test_monsters.cpp cases. See `docs/research/re/missiles.md`.
 - `npcs.py`: the camp's NPCs thinking (MonAI Npc, FUN_005e7130) with its
   effects hooked, against `drlg-dump ... npcs` (`rules::npc_think`):

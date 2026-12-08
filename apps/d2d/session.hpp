@@ -60,6 +60,7 @@
 #include <skills.hpp>
 #include <use_marks.hpp>
 #include <vendor.hpp>
+#include <warp_fade.hpp>
 #include <weather.hpp>
 
 #include <algorithm>
@@ -318,6 +319,8 @@ struct ClientSession {
     // FUN_00481600). d2d's act is built: one frame of it drawn, and no input from the mouse, pad or touch
     // at the next input stage.
     d2d::rules::ActLoad act_load;
+    // The fade from black after a warp in the same act (FUN_004654c0 -> FUN_004dbfe0, drawn by FUN_004dc000).
+    d2d::rules::WarpFade warp_fade;
     int net_interact_pending = -1;                           // a level NPC whose host unit we wait for before its 0x13
     int net_trade_pending = -1;                              // the host NPC being walked to for a trade
     // Its C->S 0x38: kind 1 trade, 2 gamble, 0 travel (the extra: the handler's
@@ -341,6 +344,11 @@ struct ClientSession {
     int merc_portrait_x = -1, merc_portrait_y = 0;          // where last frame drew the merc's (DAT_007beed4 / beed8), -1 none
     std::uint32_t merc_hover_at = 0;                        // since when the cursor's been on it (DAT_007beee8), 0 not
     bool merc_hovered = false;                              // 700 ms on it with nothing in hand: drawn mode 7, its hint shown
+    // The warp the cursor took last frame (its level and Level::warps index; -1 none): its record is lit
+    // (FUN_00466de0 -> FUN_0061ac50) while the cursor stays on it, back (FUN_0061ac90) when it leaves.
+    const Level* warp_taken_level = nullptr;
+    int warp_taken = -1;
+    auto warp_under_cursor(int hover_x, int hover_y, float view_x, float view_y) const -> WarpLabel;
     auto event_text(const NetGame::Event& event) const -> std::string;
     auto party_text(int sub, const std::string& who) const -> std::string;
     auto draw_chat(std::vector<std::uint8_t>& framebuffer, bool left_open, bool right_open) const -> void;

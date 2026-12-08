@@ -14,13 +14,13 @@
 namespace d2d::rules {
 
 struct Act4Thinks : Thinker {
-    // VileMother (68, FUN_005fa010): under aip1 laid (state), aip3 %, with
-    // under aip2 young within 25, it lays one toward the target (FUN_005f9e30:
-    // Skill1 at the first of eight spots that fits). In melee aip4 % A1, else
-    // stands aip7; out of it, still laying, aip5 % on: aip6 % circles 4, else
-    // stands 15; else walks in.
+    // VileMother (68, FUN_005fa010): under aip1 laid (state) and align == 0
+    // (FUN_006259b0, !input.state69), aip3 %, with under aip2 young within 25,
+    // it lays one toward the target (FUN_005f9e30: Skill1 at the first of eight
+    // spots that fits). In melee aip4 % A1, else stands aip7; out of it, still
+    // laying, aip5 % on: aip6 % circles 4, else stands 15; else walks in.
     Think vile_mother() {
-        if (*input.state < aip[0] && roll() < aip[2] && input.young < aip[1] && input.lay_ok) { ++*input.state; return { MonAct::spawn, 2 }; }
+        if (*input.state < aip[0] && !input.state69 && roll() < aip[2] && input.young < aip[1] && input.lay_ok) { ++*input.state; return { MonAct::spawn, 2 }; }
         if (input.in_melee) return roll() < aip[3] ? Think{ MonAct::a1 } : Think{ MonAct::idle, aip[6] };
         if (*input.state < aip[0] && roll() >= aip[4]) return roll() < aip[5] ? circle(4, 0, set_off_unused) : Think{ MonAct::idle, 15 };
         return walk;
@@ -33,10 +33,10 @@ struct Act4Thinks : Thinker {
         return roll() < aip[2] ? walk : Think{ MonAct::idle, 10 };
     }
     // DoomKnight (72, FUN_005faa90): in melee aip1 % A1, else stands aip2;
-    // out of it aip3 % runs in, else stands aip4.
+    // out of it aip3 % walks in (FUN_005ded40), else stands aip4.
     Think doom_knight() {
         if (input.in_melee) return roll() < aip[0] ? Think{ MonAct::a1 } : idle2;
-        return roll() < aip[2] ? Think{ MonAct::run, 7 } : Think{ MonAct::idle, aip[3] };
+        return roll() < aip[2] ? Think{ MonAct::walk, 7 } : Think{ MonAct::idle, aip[3] };
     }
     // AbyssKnight (73, FUN_005fab80): Bone Armor (Skill2, at no unit) when its
     // state's off and life under aip1 %, aip2 %. In melee aip3 % A1, else
@@ -230,7 +230,7 @@ struct Act4Thinks : Thinker {
                 if (input.players_looked < 2) weight[6] -= 10;
                 if (input.players_looked > 3) weight[6] += 5;
                 if (input.score > 60) weight[9] += 10;
-                if (input.players_looked < 2 && input.skill_bonus < 2) weight[9] = 0;
+                if (input.players_looked < 2 && input.difficulty < 2) weight[9] = 0;   // FUN_00573930 +0xc (0x5e8d6b: [ebp-0xbc])
                 if (casting && !point_far) { weight[6] += 10; weight[10] = 30; weight[13] = 15; }
                 else if (point_far) { weight[1] = 0; weight[12] = 10; weight[10] = 0; weight[13] = 15; if (weight[9] == 0) weight[9] = 10; }
                 if (point_very_far) { weight[9] = 20; weight[14] = 60; }
@@ -258,25 +258,26 @@ struct Act4Thinks : Thinker {
         }
         *input.state = 0;
         auto skill = [&](int slot) { return slot < 5 ? skill_set(slot) : input.skill678[std::size_t(slot - 5)]; };
-        if (act != 5 && skill(7) && !input.skill_state) return cast(7, input.target ? ThinkUnit::target : ThinkUnit::none);   // Skill8 first, at the target (none: no unit)
+        const ThinkUnit diablo_aim = input.target ? ThinkUnit::target : ThinkUnit::none;
+        if (act != 5 && skill(7) && !input.skill_state) return cast(7, diablo_aim);   // Skill8 first, at the target (none: no unit)
         switch (act) {
         case 1: set_pace(20, 0); return { MonAct::move_to, 0, input.target_x, input.target_y, ThinkUnit::none };
-        case 2: return { MonAct::a1 };
-        case 3: return { MonAct::a2 };
-        case 4: return { MonAct::s4 };
+        case 2: return aimed({ MonAct::a1 }, diablo_aim);
+        case 3: return aimed({ MonAct::a2 }, diablo_aim);
+        case 4: return aimed({ MonAct::s4 }, diablo_aim);
         case 5:
             if (skill(0)) {
-                if (!input.state_c) { *input.state = 5; return cast(0); }
+                if (!input.state_c) { *input.state = 5; return cast(0, diablo_aim); }
                 effect(ThinkEffect::state, 0xc, 0);
             }
             break;
-        case 6: if (skill(2)) return cast(2); return { MonAct::idle, 2 };
-        case 7: if (skill(1)) return cast(1); break;
-        case 8: if (skill(3)) return cast(3); break;
-        case 9: if (skill(6)) return cast(6); break;
-        case 10: if (skill(4)) return cast(4); break;
-        case 12: { bool set_off = false; return circle(4, 0, set_off); }
-        case 13: if (skill(5)) return cast(5); break;
+        case 6: if (skill(2)) return cast(2, diablo_aim); return { MonAct::idle, 2 };
+        case 7: if (skill(1)) return cast(1, diablo_aim); break;
+        case 8: if (skill(3)) return cast(3, diablo_aim); break;
+        case 9: if (skill(6)) return cast(6, diablo_aim); break;
+        case 10: if (skill(4)) return cast(4, diablo_aim); break;
+        case 12: { bool set_off = false; return aimed(circle(4, 0, set_off), diablo_aim); }
+        case 13: if (skill(5)) return cast(5, diablo_aim); break;
         case 14: {                                                                // to his point, else halfway back toward himself
             set_pace(50, 100);
             if (reaches(word_x, word_y)) return { MonAct::move_to, 0, word_x, word_y, ThinkUnit::none };
@@ -289,7 +290,7 @@ struct Act4Thinks : Thinker {
         case 15:
             if (!input.target || !input.target_player) return { MonAct::idle, 3 };
             if (!input.command_unit) break;
-            if (skill(6)) return cast(6, ThinkUnit::none);
+            if (skill(6)) { auto out = cast(6, ThinkUnit::none); out.x = input.kin_id; out.y = 2; return out; }
             break;
         case 16: { set_pace(20, 0); return think_wander(rng, 5); }
         default: return { MonAct::idle, input.difficulty == 1 ? 8 : input.difficulty == 2 ? 4 : 12 };

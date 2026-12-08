@@ -45,9 +45,12 @@ enum CalcFunction : std::uint8_t { kCalcMin, kCalcMax, kCalcRand, kCalcSkill, kC
 // What names mean when compiling: skillcalc.txt's operand names in order,
 // skill names (Skills.txt `skill`) and stat names (ItemStatCost `Stat`);
 // inside miss(), Missiles.txt rows (by row) and misscalc.txt's operands.
+// `items`: an item's calc (misc.txt, FUN_00631530): min, max, rand and
+// stat only, and any other name is 0.
 struct CalcNames {
     std::vector<std::string> operands, miss_operands;
     std::unordered_map<std::string, int> skills, stats, missiles;
+    bool items = false;
 };
 
 // Compiles one calc cell the way game.exe's FUN_006c1ae0 does (skills.md
@@ -98,6 +101,7 @@ enum class ServerStartFunction : int {
     kMaggotDown = 45,              // FUN_005cb270: flags 0xe off, its 0x1000 lifted
     kSubmerge = 51,                // FUN_005cc1d0: flags 0xe off (a tentacle, a swamp dweller under)
     kEmerge = 52,                  // FUN_005cc220: flags 0xe back
+    kMosquito = 55,                // FUN_005cd910: its bites, calc1 + rand(calc2 - calc1)
     kStackingStrike = 56,          // Feral Rage, Maul
     kRabies = 57,
     kFireClaws = 58,               // FUN_005c7e00
@@ -207,6 +211,7 @@ enum class ServerDoFunction : int {
     kRegurgitatorEat = 108,        // FUN_005cdc10: a corpse eaten, life back
     kDesertTurret = 105,           // FUN_005cd6a0: calc1 srvmissilea fanned at the skill's point
     kArcaneTower = 106,            // FUN_005cd870: the nova of its srvmissilea (FUN_0056d400)
+    kMosquito = 107,               // FUN_005cda00: a bite of the skill's record, a heal, the next bite
     kMonFrenzy = 109,              // FUN_005cdf10: a strike (FUN_005cddd0), the frenzy state on
     kRogueMissile = 110,           // FUN_005ce1b0: the Act 1 merc's shot, srvmissilea or its gear's arrow
     kMonCurseCast = 112,           // FUN_005ce2b0: one of five curses (0x6e3228) on rand(5)
@@ -295,6 +300,7 @@ struct Skill {
     bool decquant = false;                 // decquant: a shot spends one ammo (FUN_0056f7f0 -> FUN_0056c3f0)
     bool noammo = false;                   // noammo (flags bit 16, the field table built at 0x616969): a bow needs no quiver (FUN_00643d90)
     bool attack_no_mana = false;
+    bool warp = false;                     // warp (flags bit 0x26, FUN_00613f80 at 0x616282): Teleport, Dragon Flight
     // restrict (+0x228) and State1..3 (+0x22a, FUN_00644060): 0 not in a restrict state (wolf, bear,
     // delerium), 2 in one and in one of the listed states, any other value anywhere.
     int restrict_form = 0;
@@ -460,7 +466,7 @@ int mana_paid(const Skill& skill, int lvl, std::int64_t mana);
 struct CalcEnv {
     std::function<int(int skill)> base_level;   // blvl: points in the skill
     std::function<int(int skill)> level;        // lvl: with item bonuses
-    std::function<int(int stat)> stat;          // stat('x'.accr)
+    std::function<int(int stat)> stat;          // stat('x'): the unit's whole value
     int clvl = 1;                               // ulvl
     Rng* rng = nullptr;                         // rand()
     // The SkillDesc missiles' operands (m1en..m3rn, m1eo..me3y; codes 26..37,
@@ -469,7 +475,16 @@ struct CalcEnv {
     // miss('row'.operand): a misscalc.txt operand of a Missiles.txt row at
     // the calc's level (FUN_00643740 -> FUN_0064b340), GameData's too.
     std::function<int(int skill, int missile, int code, int lvl)> missile;
+    // stat('x'.base) in a skill's calc, stat('x'.accr) in an item's: the unit's own stats, without its
+    // items' or states'. Unset: 0.
+    std::function<int(int stat)> base_stat;
+    // stat('tohit') in either: the unit's attack rating, not the stat. Unset: 0.
+    std::function<int()> attack_rating;
 };
+
+// An item's calc (compiled with CalcNames::items) on the unit using it:
+// env.stat and env.rng only (FUN_00627c20).
+int eval_item_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& env);
 
 int eval_calc(const SkillTables& skill_tables, const Calc& calc, const CalcEnv& env, int skill, int lvl, int depth = 0);
 
