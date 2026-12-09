@@ -1,14 +1,14 @@
-# d.idle fork only (no upstream counterpart). didle/mac-lab: the LAB engine commit (rebase-20261130 d7e6d776, lockstep clock + lab verbs) on macOS arm64, macos-15 leg only. The macOS arm64 engine as the
+# d.idle fork only (no upstream counterpart). The macOS arm64 engine as the
 # bot's bundle uses it: d2d plus its dylibs in one folder, no Qt launcher, no
 # Homebrew needed to run it. Same configure flags as the Linux line's `build`
 # job (ci.yml: RelWithDebInfo, tests without debug info, no -Werror), crash
 # reports off. Not a release: the line's tag run still publishes the .dmg.
-name: d.idle macOS lab engine
+name: d.idle macOS engine
 
 on:
   push:
     branches:
-      - 'didle/line-ci-mac-lab'
+      - 'didle/line-ci-mac-20261209'
   workflow_dispatch:
 
 permissions:
@@ -113,7 +113,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: d2d-lab-macOS-arm64-${{ matrix.os }}
+          name: d2d-macOS-arm64-${{ matrix.os }}
           retention-days: 14
           path: |
             d2d-macos-arm64.tar.gz
