@@ -8,6 +8,11 @@ Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-
 
 ## Updates
 
+### 2026-12-08
+
+- **A2A-D3 Black Vulture Nest / Vultures (`special` search):** fixed upstream in PR #1011 (`bbd74710d`, merged 2026-12-08): Vulture weak-life target uses the 256ths threshold with near-room reach (`FUN_005f30f0`, 14/14 oracle cases in `tools/emu/vulture_vilemother_search.py`). `A2A-D3` stays `MATCH` (`proven`).
+- **A2A-D6 / A2B-F13 Claw Viper (`special` Charge gate) and A2A-D7 Sand Leaper (`special` Leap gate):** fixed upstream in PR #1012 (`5ff63d564`, merged 2026-12-08) to match `FUN_005fd470` (`0x5fd470..0x5fd7a9`; 227/227 oracle cases in `tools/emu/skill_usable.py`): Charge needs a non-town near room and a clear 0xc01 line; Leap checks the exact unshifted landing `2*target - self` (0x3c01 spot, 0xc01 line, non-town near room) instead of a shifted free spot. These rows stay `UNTESTED` (`UNPROVEN`) while the skill effects and flight remain open.
+
 ### 2026-12-07
 
 - **A2B-F9 Black Locusts (`melee_element`) and A2C-C7 Wraith (`special`): MATCH (V run).** Upstream commits `9baf321c1`..`ac114c90f` ported monster `El` life, mana, and stamina drains (`FUN_005a4f50`, `FUN_0057a8e0`, `FUN_0057aa60`; verified by 4,000 cases in `tools/emu/monster_drain.py`). `A2B-F9` and `A2C-C7` move from `DEVIATES` to `MATCH` (`proven`).

@@ -8,6 +8,11 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-07, see Up
 
 ## Updates
 
+### 2026-12-08
+
+- **F13 Putrid Defiler (`special` Impregnate host test) and shared AI filters:** fixed upstream in PR #1010 (`06ede8b25`, merged 2026-12-08): `impregnable()` uses `BaseId` with bounds checks (`FUN_005d2140`), `war_cry_reach()` uses `friends()`, and the leash search uses near rooms, non-town and `targetable()`. `F13` stays `UNTESTED` (`UNPROVEN`) while painworm outcomes remain open.
+- **Desert turret (skill 0xcb gate, `FUN_005e0980` -> `FUN_005fd470`) and Claw Viper Ex (Charge gate):** fixed upstream in PR #1012 (`5ff63d564`, merged 2026-12-08): the turret per-step rays and target line also require a non-town near room (`0x5fd66b..0x5fd6d8`). Rows stay `UNTESTED` (`UNPROVEN`).
+
 ### 2026-12-07
 
 - **F13 Putrid Defiler (`special` search distance):** fixed upstream in PR #996 (`ce498c64e`, merged 2026-12-07) to use `FUN_005dc380` `near_distance` (18/18 oracle cases in `tools/emu/ai_near_search.py`). `F13` stays `UNTESTED` (`UNPROVEN`) while Impregnate state and painworm outcomes remain open.

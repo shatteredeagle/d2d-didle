@@ -8,6 +8,11 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 ## Updates
 
+### 2026-12-08
+
+- **A4F2 Vile Mother line (`special` young count and align gate):** fixed upstream in PR #1011 (`bbd74710d`, merged 2026-12-08): `align == 0` gate and near-order young count (`FUN_005fa010`, 14/14 oracle cases in `tools/emu/vulture_vilemother_search.py`). `A4F2` stays `UNTESTED` (`UNPROVEN`) while the lay/hatch effects remain open.
+- **A4F1 Razor Pit Demon (Leap gate):** fixed upstream in PR #1012 (`5ff63d564`, merged 2026-12-08) via `FUN_005fd470` (see Act 2 `A2A-D7`). `A4F1` stays `UNTESTED` (`UNPROVEN`).
+
 ### 2026-12-07
 
 - **A4B2 Diablo (think, D1): `UNTESTED` (`UNPROVEN`), think `MATCH` (`V run`).** Fixed upstream in PR #994 (`39b189c60` / `8caf3f3e6`, merged 2026-12-07) for `FUN_005e8810` difficulty gate `+0xc`, null target unit (`005e93b5..005e93cf`), and act 15 portal-prison `(0, id, 2)` args (`005e9655`). `A4B2` moves from `DEVIATES` to `UNTESTED` (`UNPROVEN`) while Diablo's skill effects, missile flight, and cadence stay open.

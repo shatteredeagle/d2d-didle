@@ -1247,7 +1247,7 @@
      "tag": "S",
      "count": null,
      "unproven": true,
-     "note": "Impregnate (do 133): find and order checked upstream (act5_search); state 0x6e and the painworm on its death never compared PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in PutridDefiler search (18/18 cases in tools/emu/ai_near_search.py)."
+     "note": "Impregnate (do 133): find and order checked upstream (act5_search); state 0x6e and the painworm on its death never compared PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in PutridDefiler search (18/18 cases in tools/emu/ai_near_search.py).; PR #1010 (06ede8b25): impregnable() BaseId and bounds, war_cry_reach friends, leash near rooms"
     },
     "uniques_champions": {
      "value": "UNTESTED",

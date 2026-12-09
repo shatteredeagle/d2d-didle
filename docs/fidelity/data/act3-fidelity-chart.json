@@ -495,7 +495,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "ZakarumHeal (do 96 as Bestow, ai.cpp:2814), MonTeleport (ai.cpp:2821), summons its zealot; the effects never compared ",
+          "note": "ZakarumHeal (do 96 as Bestow, ai.cpp:2814), MonTeleport (ai.cpp:2821), summons its zealot; the effects never compared ; PR #1012 (5ff63d564): Teleport usable gate (skill 0xb8) added, 227/227 cases",
           "partial": true
         },
         "uniques_champions": {
@@ -872,7 +872,7 @@
           "tag": "I",
           "count": null,
           "unproven": false,
-          "note": "flyer: crowd and door path cases U (L9)"
+          "note": "flyer: crowd and door path cases U (L9); PR #1011 (bbd74710d): Vulture weak-life 256ths threshold and near-room reach, 14/14 cases"
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -2366,7 +2366,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "Leap landing wait and spot test read, never run; Run 8",
+          "note": "Leap landing wait and spot test read, never run; Run 8; PR #1012 (5ff63d564): Leap exact-landing gate, 227/227 cases",
           "partial": true
         },
         "uniques_champions": {
@@ -2644,7 +2644,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "Serpent Charge (do 67): path mask 0xc01 read, never run ",
+          "note": "Serpent Charge (do 67): path mask 0xc01 read, never run ; PR #1012 (5ff63d564): Charge usable needs non-town near room and 0xc01 line (FUN_005fd470 srvdofunc 67), 227/227 cases",
           "partial": true
         },
         "uniques_champions": {

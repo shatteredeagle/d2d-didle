@@ -291,7 +291,7 @@
           "tag": "V run",
           "count": 3000,
           "unproven": false,
-          "note": "FoulCrowNest ends gone via FUN_005ddfc0(0,0,0) in PR #986 (ff94232f0); 0 of 3,000 differ"
+          "note": "FoulCrowNest ends gone via FUN_005ddfc0(0,0,0) in PR #986 (ff94232f0); 0 of 3,000 differ; PR #1011 (bbd74710d): Vulture weak-life 256ths threshold and near-room reach, 14/14 cases"
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -561,7 +561,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "SerpentCharge (srvstfunc 31, FUN_005cf6b0) runs at Run 10 / 12 with path cap 0x14; usable gate needs a clear path mask 0xc01 (monsterskill D1): head feeds usable only for two AIs"
+          "note": "SerpentCharge (srvstfunc 31, FUN_005cf6b0) runs at Run 10 / 12 with path cap 0x14; usable gate needs a clear path mask 0xc01 (monsterskill D1): head feeds usable only for two AIs; PR #1012 (5ff63d564): Charge usable needs non-town near room and 0xc01 line (FUN_005fd470 srvdofunc 67), 227/227 cases"
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -651,7 +651,7 @@
           "tag": "V run",
           "count": null,
           "unproven": true,
-          "note": "landing wait FUN_005da120 V run (leap_land_wait.py, upstream, S); leap start spot FUN_005d9d50, leaper knockback 10 vs 5 and the 15-frame think instead of GH (FUN_005a8520) V read only"
+          "note": "landing wait FUN_005da120 V run (leap_land_wait.py, upstream, S); leap start spot FUN_005d9d50, leaper knockback 10 vs 5 and the 15-frame think instead of GH (FUN_005a8520) V read only; PR #1012 (5ff63d564): Leap checks exact unshifted 2*target-self landing, 0x3c01 spot and 0xc01 line (FUN_005fd470 srvdofunc 77/78), 227/227 cases"
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -2898,7 +2898,7 @@
           "tag": "V read",
           "count": 0,
           "unproven": true,
-          "note": "SerpentCharge (srvstfunc 31, FUN_005cf6b0): runs at the target at Run 10 / 12, swings at the end; usable test (path) fed by charge_line; charge hit FUN_005cf900; none run"
+          "note": "SerpentCharge (srvstfunc 31, FUN_005cf6b0): runs at the target at Run 10 / 12, swings at the end; usable test (path) fed by charge_line; charge hit FUN_005cf900; none run; PR #1012 (5ff63d564): Charge usable needs non-town near room and 0xc01 line (FUN_005fd470 srvdofunc 67), 227/227 cases"
         },
         "uniques_champions": {
           "value": "UNTESTED",

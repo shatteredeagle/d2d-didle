@@ -8,6 +8,11 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ## Updates
 
+### 2026-12-08
+
+- **F9 Vulture AI (`special` search):** fixed upstream in PR #1011 (`bbd74710d`, merged 2026-12-08), 14/14 oracle cases (`tools/emu/vulture_vilemother_search.py`). `F9` stays `MATCH` (`proven`).
+- **F5 Zakarum Priest (`special` teleport gate), F25 Tree Lurker (Leap gate), F28 Serpent Magus (Charge gate):** fixed upstream in PR #1012 (`5ff63d564`, merged 2026-12-08) to match `FUN_005fd470` (227/227 oracle cases in `tools/emu/skill_usable.py`). The priest never set `usable` before: its Teleport (skill 0xb8) now needs a non-town near room, an open 0x3c01 landing and a clear 0xc01 line at `target + (target - self) << (in_melee ? 2 : 0)`. `F5`, `F25` and `F28` stay `UNTESTED` (`UNPROVEN`) while skill effects remain open.
+
 ### 2026-12-07
 
 - **F17 Mosquito (`special` D2 and `melee_roll` stamina drain): MATCH (V run).** Upstream commits `4a0de480b` / `07d4d619a` / `e6a1f340e` ported Mosquito `srvstfunc 55` / `srvdofunc 107` (`FUN_005cd910` / `FUN_005cda00`; 2,000 cases in `tools/emu/mosquito_bite.py`, issue #988), and `9baf321c1`..`ac114c90f` ported monster `El` drains (`4,000` cases in `tools/emu/monster_drain.py`). `F17` moves from `DEVIATES` to `MATCH` (`proven`).

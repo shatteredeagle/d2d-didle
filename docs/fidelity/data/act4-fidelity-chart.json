@@ -111,7 +111,7 @@
      "tag": "V read",
      "count": null,
      "unproven": true,
-     "note": "Leap (Skill1 level 5, do-func 77, d2d kLeap): spot test FUN_005d9d50 and landing wait FUN_005da120 (S upstream leap_land_wait.py), knockback and the 15-frame think after a leap V read only; outcome never differenced"
+     "note": "Leap (Skill1 level 5, do-func 77, d2d kLeap): spot test FUN_005d9d50 and landing wait FUN_005da120 (S upstream leap_land_wait.py), knockback and the 15-frame think after a leap V read only; outcome never differenced; PR #1012 (5ff63d564): Leap exact-landing gate, 227/227 cases"
     },
     "uniques_champions": {
      "value": "UNTESTED",
@@ -207,7 +207,7 @@
      "tag": "V read",
      "count": null,
      "unproven": true,
-     "note": "Nest (Skill1, do-func 91, d2d kNest FUN_005cbe00): the lay spot search FUN_005f9e30 (eight tries, FUN_005fd350), the young's class and count, d2d feeds them from game/ai/act4.cpp:2-8; Nest is never usable through the generic gate (FUN_005fd470 id 0xa7); outcome never run PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in VileMother young scan (18/18 cases in tools/emu/ai_near_search.py)."
+     "note": "Nest (Skill1, do-func 91, d2d kNest FUN_005cbe00): the lay spot search FUN_005f9e30 (eight tries, FUN_005fd350), the young's class and count, d2d feeds them from game/ai/act4.cpp:2-8; Nest is never usable through the generic gate (FUN_005fd470 id 0xa7); outcome never run PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in VileMother young scan (18/18 cases in tools/emu/ai_near_search.py).; PR #1011 (bbd74710d): align==0 gate and near-order young count, 14/14 cases"
     },
     "uniques_champions": {
      "value": "UNTESTED",
