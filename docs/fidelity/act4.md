@@ -10,7 +10,7 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 ### 2026-12-12
 
-- **In progress (Claude Code, 2026-12-12):** A4F8 Megademon line: an emulator differential of the Inferno breath (srvdofunc 95, `FUN_005cc4e0` / `FUN_005cc2e0`) against d2d's.
+- **In progress (Claude Code, 2026-12-12):** A4F8 Megademon line, the Inferno breath's schedule: DEVIATES found (V run, `tools/emu/breath_schedule.py`: the end from the cast's start `FUN_005cc240`, flames before the check, the mode held to the end + InfernoLen `FUN_005cc3b0`); fix in upstream PR #1066 (open). Row unchanged until it merges.
 
 ### 2026-12-08
 
