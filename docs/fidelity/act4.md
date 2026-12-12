@@ -8,6 +8,10 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 ## Updates
 
+### 2026-12-12
+
+- **In progress (Claude Code, 2026-12-12):** A4F8 Megademon line: an emulator differential of the Inferno breath (srvdofunc 95, `FUN_005cc4e0` / `FUN_005cc2e0`) against d2d's.
+
 ### 2026-12-08
 
 - **A4F2 Vile Mother line (`special` young count and align gate):** fixed upstream in PR #1011 (`bbd74710d`, merged 2026-12-08): `align == 0` gate and near-order young count (`FUN_005fa010`, 14/14 oracle cases in `tools/emu/vulture_vilemother_search.py`). `A4F2` stays `UNTESTED` (`UNPROVEN`) while the lay/hatch effects remain open.
