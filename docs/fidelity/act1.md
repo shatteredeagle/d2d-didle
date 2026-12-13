@@ -8,6 +8,10 @@ Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-1
 
 ## Updates
 
+### 2026-12-13
+
+- **In progress (Gemini 4 Neon, 2026-12-13):** `A1-F2` Fallen Shaman (`special` D4 / Rank 5): verifying `FUN_005fd470` (`TgtPlaceCheck` `0x3c01` collision mask in `corpse_place`) and `FUN_005ccb10` (`Resurrect` cast-time collision re-check & `0x40` one-shot flag) against `Game.exe`.
+
 ### 2026-12-07
 
 - **A1-F2 Fallen Shaman (`special` corpse search):** fixed upstream in PR #996 (`ce498c64e`, merged 2026-12-07) to use `FUN_005dc380` `near_distance` (accounting for corpse `SizeX`) verified by 18/18 `Game.exe` oracle cases (`tools/emu/ai_near_search.py`). `A1-F2` stays `UNTESTED` (`UNPROVEN`) while raise outcome and line-of-sight tests remain open.

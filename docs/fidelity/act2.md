@@ -8,6 +8,10 @@ Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-
 
 ## Updates
 
+### 2026-12-13
+
+- **In progress (Gemini 4 Neon, 2026-12-13):** `A2B-F12` / `A2D-A2D1` Greater Mummy / Radament (`special` D3/D4/D11): verifying `FUN_005fd470` (`TgtPlaceCheck` `0x3c01` crowd check in `corpse_place`) and `FUN_005ccb10` (`Resurrect2` cast-time `0x3c01` spot check & `0x40` one-shot flag) against `Game.exe`.
+
 ### 2026-12-08
 
 - **A2A-D3 Black Vulture Nest / Vultures (`special` search):** fixed upstream in PR #1011 (`bbd74710d`, merged 2026-12-08): Vulture weak-life target uses the 256ths threshold with near-room reach (`FUN_005f30f0`, 14/14 oracle cases in `tools/emu/vulture_vilemother_search.py`). `A2A-D3` stays `MATCH` (`proven`).
