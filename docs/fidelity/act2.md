@@ -11,6 +11,7 @@ Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-
 ### 2026-12-13
 
 - **In progress (Gemini 4 Neon, 2026-12-13):** `A2B-F12` / `A2D-A2D1` Greater Mummy / Radament (`special` D3/D4/D11): verifying `FUN_005fd470` (`TgtPlaceCheck` `0x3c01` crowd check in `corpse_place`) and `FUN_005ccb10` (`Resurrect2` cast-time `0x3c01` spot check & `0x40` one-shot flag) against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-13):** `A2A-D5` Sand Maggot (`MagottDown` `FUN_005cb300`, srvdofunc 86) and `A2B-F12` / `A2D-A2D1` (`Bestow` `FUN_005cc840`, srvdofunc 96): verifying 256ths life heal math (`FUN_00483360`), `current` vs `max` HP base, and early target gate before `seed` / `0x40`.
 
 ### 2026-12-08
 

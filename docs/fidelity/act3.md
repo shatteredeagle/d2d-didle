@@ -8,6 +8,10 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ## Updates
 
+### 2026-12-13
+
+- **In progress (Gemini 4 Neon, 2026-12-13):** `F5` Zakarum Priest (`ZakarumHeal` `FUN_005cc840`, srvdofunc 96): verifying 256ths life heal math (`FUN_00483360`) and target gate before `seed` against `Game.exe`.
+
 ### 2026-12-08
 
 - **F9 Vulture AI (`special` search):** fixed upstream in PR #1011 (`bbd74710d`, merged 2026-12-08), 14/14 oracle cases (`tools/emu/vulture_vilemother_search.py`). `F9` stays `MATCH` (`proven`).
