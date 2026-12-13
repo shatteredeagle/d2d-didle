@@ -10,6 +10,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-07, see Up
 
 ### 2026-12-13
 
+- **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Minion Spawner / Evil Hut (`FUN_005fd350`, `objgroups.cpp` `ObjectRooms::fits`): verifying `game_data.mon_bin[0x210]` (`528`) nest laying-spot clearance `(2, 4)` with mask `0x3c01` against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Act 5 Barbarians (`FUN_0063ee90`, `Monster::target().hireling` & `Monster::crush_divisor()`): verifying `game_data.mon_bin` lookup for classes `0x230` (`act5hire1`) and `0x231` (`act5hire2`) against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F19` / `F20` Teleportation MonUMod 26 (`FUN_005b11f0`, `teleport_mod`): verifying `mon_bin[0x22d]` (`baalhighpriest`) melee gate, `< 30%` whole-HP gate, non-town check, and `level << 8` fine heal clamp against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F2` Siege Beast / `F9` Imp / `F21` Barricade Tower (`ImpTeleport` `srvdofunc 129`, `FUN_005d1ab0` / `FUN_005d18e0` / `FUN_005d19d0` / `FUN_00621f20`): verifying mount/dismount `BaseId`s via `mon_bin`, whole-HP `< 10%` death check, and `0x1c09` fallback against `Game.exe`.
