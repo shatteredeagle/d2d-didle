@@ -10,6 +10,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-07, see Up
 
 ### 2026-12-13
 
+- **In progress (Gemini 4 Neon, 2026-12-13):** `F2` Siege Beast / `F9` Imp / `F21` Barricade Tower (`ImpTeleport` `srvdofunc 129`, `FUN_005d1ab0` / `FUN_005d18e0` / `FUN_005d19d0` / `FUN_00621f20`): verifying mount/dismount `BaseId`s via `mon_bin`, whole-HP `< 10%` death check, and `0x1c09` fallback against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F8` Overseer / `F5` Frenzied Ice Spawn (`OverseerWhip` `FUN_005d1f70` -> `FUN_005d1e10`, `FUN_006510c0`, `FUN_0054da60`): verifying suicide-minion `trans_lvl` / `next_in_class` tier selection, `ai_toggle(15)`, `sumumod`, and non-fallback on morph against `Game.exe`.
 
 ### 2026-12-08
