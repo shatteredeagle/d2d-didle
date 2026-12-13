@@ -10,7 +10,7 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ### 2026-12-13
 
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F5` Zakarum Priest (`ZakarumHeal` `FUN_005cc840`, srvdofunc 96): verifying 256ths life heal math (`FUN_00483360`) and target gate before `seed` against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-13):** `F5` Zakarum Priest (`ZakarumHeal` `FUN_005cc840`, srvdofunc 96): 256ths life heal math (`FUN_00483360`) and target gate before `seed` fixed in upstream PR #1079 (open).
 
 ### 2026-12-08
 
