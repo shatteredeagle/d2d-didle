@@ -10,7 +10,7 @@ Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-1
 
 ### 2026-12-13
 
-- **In progress (Gemini 4 Neon, 2026-12-13):** `A1-F2` Fallen Shaman (`special` D4 / Rank 5): verifying `FUN_005fd470` (`TgtPlaceCheck` `0x3c01` collision mask in `corpse_place`) and `FUN_005ccb10` (`Resurrect` cast-time collision re-check & `0x40` one-shot flag) against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-13):** `A1-F2` Fallen Shaman (`special` D4 / Rank 5): `FUN_005fd470` (`TgtPlaceCheck` `0x3c01` crowd check in `corpse_place`) and `FUN_005ccb10` (`Resurrect` cast-time `0x3c01` re-check & `0x40` `seq_once`) fixed in upstream PR #1077 (open).
 
 ### 2026-12-07
 
