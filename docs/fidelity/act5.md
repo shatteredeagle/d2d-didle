@@ -8,6 +8,10 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-07, see Up
 
 ## Updates
 
+### 2026-12-13
+
+- **In progress (Gemini 4 Neon, 2026-12-13):** `F8` Overseer / `F5` Frenzied Ice Spawn (`OverseerWhip` `FUN_005d1f70` -> `FUN_005d1e10`, `FUN_006510c0`, `FUN_0054da60`): verifying suicide-minion `trans_lvl` / `next_in_class` tier selection, `ai_toggle(15)`, `sumumod`, and non-fallback on morph against `Game.exe`.
+
 ### 2026-12-08
 
 - **F13 Putrid Defiler (`special` Impregnate host test) and shared AI filters:** fixed upstream in PR #1010 (`06ede8b25`, merged 2026-12-08): `impregnable()` uses `BaseId` with bounds checks (`FUN_005d2140`), `war_cry_reach()` uses `friends()`, and the leash search uses near rooms, non-town and `targetable()`. `F13` stays `UNTESTED` (`UNPROVEN`) while painworm outcomes remain open.
