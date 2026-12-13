@@ -4,13 +4,14 @@
 
 ## State
 
-Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
+Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
 
 ## Updates
 
 ### 2026-12-13
 
-- **In progress (Gemini 4 Neon, 2026-12-13):** `A1-F2` Fallen Shaman (`special` D4 / Rank 5): `FUN_005fd470` (`TgtPlaceCheck` `0x3c01` crowd check in `corpse_place`) and `FUN_005ccb10` (`Resurrect` cast-time `0x3c01` re-check & `0x40` `seq_once`) fixed in upstream PR #1077 (open).
+- **A1-F6 Crows and nests (`special` nest clearance):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `nest_spot_free` (`FUN_005fd350`) `0x3c01` / `0x1c0` collision masks and bounds-checked `mon_bin` `BaseId` lookups. `A1-F6` stays `MATCH` (`proven`).
+- **A1-F2 Fallen Shaman (`special` D4 / Rank 5):** fixed upstream in PR #1077 (`b4598267b`, merged 2026-12-13): `corpse_place()` passes `0x3c01` collision mask to live `Crowd` checks (`FUN_005fd470`) and `Resurrect` sets `seq_once = true` (`0x40`) with a live `0x3c01` cast-time re-check (`FUN_005ccb10`; `494` oracle cases in `tools/emu/resurrect_place.py`). `A1-F2` stays `UNTESTED` (`UNPROVEN`) while raise outcome remains open.
 
 ### 2026-12-07
 

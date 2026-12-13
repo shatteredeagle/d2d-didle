@@ -4,11 +4,13 @@
 
 ## State
 
-Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
+Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
 
 ## Updates
 
 ### 2026-12-13
+
+- **F21 Minion Spawner / Evil Hut (`nest_spot_free`):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `FUN_005fd350` `0x3c01` collision mask and bounds-checked `mon_bin[0x210]` lookup in `nest_spot_free` (`ai.cpp`). `F21` stays `UNTESTED` (`UNPROVEN`).
 
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Minion Spawner / Evil Hut (`FUN_005fd350`, `objgroups.cpp` `ObjectRooms::fits`): verifying `game_data.mon_bin[0x210]` (`528`) nest laying-spot clearance `(2, 4)` with mask `0x3c01` against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Act 5 Barbarians (`FUN_0063ee90`, `Monster::target().hireling` & `Monster::crush_divisor()`): verifying `game_data.mon_bin` lookup for classes `0x230` (`act5hire1`) and `0x231` (`act5hire2`) against `Game.exe`.

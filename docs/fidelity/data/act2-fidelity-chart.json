@@ -472,7 +472,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "MagottUp / Down / Lay (FUN_005cb170, 005cb270, 005cb300, 005cb3c0), egg hatch (FUN_005cafa0), burrow heal calc1 percent: head V read, no run"
+          "note": "MagottUp / Down / Lay (FUN_005cb170, 005cb270, 005cb300, 005cb3c0), egg hatch (FUN_005cafa0), burrow heal calc1 percent: head V read, no run PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -2346,7 +2346,7 @@
           "tag": "V read",
           "count": 0,
           "unproven": true,
-          "note": "burrow (MagottDown), emerge spot (FUN_005cb170 mask 0x1c09), egg lay two subtiles toward the target (FUN_005cb3c0), hatch calc1 larvae (FUN_005cafa0): ported with addresses, outcome never run"
+          "note": "burrow (MagottDown), emerge spot (FUN_005cb170 mask 0x1c09), egg lay two subtiles toward the target (FUN_005cb3c0), hatch calc1 larvae (FUN_005cafa0): ported with addresses, outcome never run PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py)."
         },
         "uniques_champions": {
           "value": "MATCH",
@@ -2788,7 +2788,7 @@
           "tag": "V read",
           "count": 0,
           "unproven": true,
-          "note": "Resurrect2 corpse pick (low undead, within aip5, Radament aip5 + 10) and place test FUN_005fd470 mask 0x3c01 read two ways; raised unit full life, flags 0x4020000; Bestow heal; none run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py)."
+          "note": "Resurrect2 corpse pick (low undead, within aip5, Radament aip5 + 10) and place test FUN_005fd470 mask 0x3c01 read two ways; raised unit full life, flags 0x4020000; Bestow heal; none run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py). PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -4645,7 +4645,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "raise (Resurrect2), Bestow, death kill-around and missile 347: read on both sides, game side V run by boss_deaths.py WANT lines, d2d S tests; raise outcome and search not compared (D9, D11) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py).",
+          "note": "raise (Resurrect2), Bestow, death kill-around and missile 347: read on both sides, game side V run by boss_deaths.py WANT lines, d2d S tests; raise outcome and search not compared (D9, D11) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py). PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py).",
           "partial": true
         },
         "uniques_champions": {

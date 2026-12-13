@@ -495,7 +495,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "ZakarumHeal (do 96 as Bestow, ai.cpp:2814), MonTeleport (ai.cpp:2821), summons its zealot; the effects never compared ; PR #1012 (5ff63d564): Teleport usable gate (skill 0xb8) added, 227/227 cases",
+          "note": "ZakarumHeal (do 96 as Bestow, ai.cpp:2814), MonTeleport (ai.cpp:2821), summons its zealot; the effects never compared ; PR #1012 (5ff63d564): Teleport usable gate (skill 0xb8) added, 227/227 cases PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py).",
           "partial": true
         },
         "uniques_champions": {
@@ -779,7 +779,7 @@
           "tag": "U",
           "count": null,
           "unproven": true,
-          "note": "Resurrect2 and Bestow (seq_mummyres): raise outcome and the line or corpse test were never differenced ",
+          "note": "Resurrect2 and Bestow (seq_mummyres): raise outcome and the line or corpse test were never differenced PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py). PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py).",
           "partial": true
         },
         "uniques_champions": {
@@ -2551,7 +2551,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "MagottUp, MagottDown, MagottLay and the egg and hatch loop: d2d ai.cpp:1758; never compared ",
+          "note": "MagottUp, MagottDown, MagottLay and the egg and hatch loop: d2d ai.cpp:1758; never compared PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py).",
           "partial": true
         },
         "uniques_champions": {

@@ -4,14 +4,14 @@
 
 ## State
 
-Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
+Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
 
 ## Updates
 
 ### 2026-12-13
 
-- **In progress (Gemini 4 Neon, 2026-12-13):** `A2B-F12` / `A2D-A2D1` Greater Mummy / Radament (`special` D3/D4/D11): `FUN_005fd470` (`TgtPlaceCheck` `0x3c01` crowd check in `corpse_place`) and `FUN_005ccb10` (`Resurrect2` cast-time `0x3c01` spot check & `0x40` `seq_once`) fixed in upstream PR #1077 (open).
-- **In progress (Gemini 4 Neon, 2026-12-13):** `A2A-D5` Sand Maggot (`MagottDown` `FUN_005cb300`, srvdofunc 86) and `A2B-F12` / `A2D-A2D1` (`Bestow` `FUN_005cc840`, srvdofunc 96): 256ths life heal math (`FUN_00483360`), current vs max HP base, and target gate before `seed` / `0x40` fixed in upstream PR #1079 (open).
+- **A2A-D5 / A2B-F8 Sand Maggot (`MagottDown`) and A2B-F12 / A2D-A2D1 Greater Mummy / Radament (`Bestow`, D11):** fixed upstream in PR #1079 (`fe70fb534`, merged 2026-12-13) to compute `FUN_00483360` `mul_div` against current (`FUN_005cb300`) and max (`FUN_005cc840`) fine life in `256`ths capped at `max_life_fine()`, and check `skill_unit` before `seq_once` (`0x40`) or `caster.seed` (`235` oracle cases in `tools/emu/monster_heals.py`). Rows stay `UNTESTED` (`UNPROVEN`) while remaining maggot/raise outcomes stay open.
+- **A2B-F12 / A2D-A2D1 Greater Mummy / Radament (`special` D4 / D5 / D11):** fixed upstream in PR #1077 (`b4598267b`, merged 2026-12-13) to pass `0x3c01` into live `corpse_place()` `Crowd` checks (`FUN_005fd470`) and enforce `seq_once = true` + live cast-time `0x3c01` clearance in `Resurrect2` (`FUN_005ccb10`; `494` oracle cases in `tools/emu/resurrect_place.py`). Rows stay `UNTESTED` (`UNPROVEN`) while remaining raise/skill outcomes stay open.
 
 ### 2026-12-08
 

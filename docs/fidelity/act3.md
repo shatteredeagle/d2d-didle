@@ -4,13 +4,13 @@
 
 ## State
 
-Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
+Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
 
 ## Updates
 
 ### 2026-12-13
 
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F5` Zakarum Priest (`ZakarumHeal` `FUN_005cc840`, srvdofunc 96): 256ths life heal math (`FUN_00483360`) and target gate before `seed` fixed in upstream PR #1079 (open).
+- **F5 Zakarum Priest (`ZakarumHeal`), F8 Horadrim Ancient (`Bestow`/`Resurrect2`), and F27 Giant Lamprey (`MagottDown`):** fixed upstream in PR #1079 (`fe70fb534`, merged 2026-12-13) for `256`ths fine-life `mul_div` heal math and `skill_unit` gating (`FUN_005cb300`, `FUN_005cc840`, `235` oracle cases in `tools/emu/monster_heals.py`), and in PR #1077 (`b4598267b`, merged 2026-12-13) for `FUN_005fd470`/`FUN_005ccb10` `0x3c01` `corpse_place` and `Resurrect2` cast-time checks (`494` oracle cases in `tools/emu/resurrect_place.py`). Rows stay `UNTESTED` (`UNPROVEN`) while remaining skill effects stay open.
 
 ### 2026-12-08
 

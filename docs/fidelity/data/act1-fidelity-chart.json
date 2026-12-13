@@ -209,7 +209,7 @@
           "tag": "V run",
           "count": 12000,
           "unproven": true,
-          "note": "raise outcome (life, mode, delay, group links) and line test FUN_005fd470 never differenced; corpse callback run on 12,000 candidates game side; 2026-12-06: the raise (FUN_005cc960) read equal to d2d's Resurrect (life to max, flags 0x4020000, AI reset; TgtPlaceCheck under 0x3c01), V read; the level's dead count not modelled PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance (corpse SizeX) in FallenShaman corpse search (18/18 cases in tools/emu/ai_near_search.py)."
+          "note": "raise outcome (life, mode, delay, group links) and line test FUN_005fd470 never differenced; corpse callback run on 12,000 candidates game side; 2026-12-06: the raise (FUN_005cc960) read equal to d2d's Resurrect (life to max, flags 0x4020000, AI reset; TgtPlaceCheck under 0x3c01), V read; the level's dead count not modelled PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance (corpse SizeX) in FallenShaman corpse search (18/18 cases in tools/emu/ai_near_search.py). PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -583,7 +583,7 @@
           "tag": "V run",
           "count": 3000,
           "unproven": false,
-          "note": "FoulCrowNest ends gone via FUN_005ddfc0(0,0,0) in PR #986 (ff94232f0); 0 of 3,000 differ"
+          "note": "FoulCrowNest ends gone via FUN_005ddfc0(0,0,0) in PR #986 (ff94232f0); 0 of 3,000 differ PR #1075 (841480c36, merged 2026-12-13) fixed nest_spot_free (FUN_005fd350) collision masks and bounds-checked mon_bin BaseId lookups."
         },
         "uniques_champions": {
           "value": "UNTESTED",

@@ -4,9 +4,14 @@
 
 ## State
 
-Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-12-07, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
+Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
 
 ## Updates
+
+### 2026-12-13
+
+- **A4F2 Vile Mother (`nest_spot_free`):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `FUN_005fd350` collision masks (`0x3c01`) and bounds-checked `mon_bin` `BaseId` lookups (`0x12a`). `A4F2` stays `UNTESTED` (`UNPROVEN`).
+- **A4F7 Oblivion Knight (`Bestow`) and A4F12 World Killer (`MagottDown`):** fixed upstream in PR #1079 (`fe70fb534`, merged 2026-12-13) for `256`ths fine-life `mul_div` heal math and `skill_unit` gating (`FUN_005cb300`, `FUN_005cc840`, `235` oracle cases in `tools/emu/monster_heals.py`). Rows stay `UNTESTED` (`UNPROVEN`) while remaining skill effects stay open.
 
 ### 2026-12-12
 
