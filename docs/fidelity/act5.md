@@ -14,6 +14,8 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-14, see Up
 - **F2 Siege Beast / F9 Imp / F21 Barricade Tower (`ImpTeleport` `srvdofunc 129`):** fixed upstream in PR #1085 (`16af76d7d`, merged 2026-12-14) for `mon_bin` `BaseId` lookups (`0x1ec`, `0x1b3`, `0x1b9`), `aurastate` and alive/`!DT`/`!DD` mount gates, `life_fine() >> 8` `< 10%` dismount death check (`FUN_00621f20`), orphaned `riding` dismount across level seams, and `0x1c09` fallback (`205` oracle cases). `F2`, `F9`, and `F21` stay `UNTESTED` (`UNPROVEN`).
 - **F19 / F20 Teleportation MonUMod 26 (`teleport_mod`):** fixed upstream in PR #1087 (`a34381936`, merged 2026-12-14) for `mon_bin` `BaseId` lookups (`0xa`, `0x159`, `0x22d`), `life_fine() >> 8` `< 30%` threshold (`FUN_00621f20`), `is_town` check, and `level << 8` `heal_fine` clamp (`199` oracle cases). `F19` and `F20` stay `UNTESTED` (`UNPROVEN`).
 
+- **In progress (Gemini 4 Neon, 2026-12-14):** `F13` Putrid Defiler (`Impregnate` death painworm spawn `FUN_005d21b0` -> `FUN_005b2490` -> `FUN_0063ec70`): verifying skill/summon/mode fallback, `mon_bin[0x227]` bounds check, `summode` `std::string_view` lifetime, and `level_monster` `BaseId` chain walk against `Game.exe`.
+
 ### 2026-12-13
 
 - **F21 Minion Spawner / Evil Hut (`nest_spot_free`):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `FUN_005fd350` `0x3c01` collision mask and bounds-checked `mon_bin[0x210]` lookup in `nest_spot_free` (`ai.cpp`). `F21` stays `UNTESTED` (`UNPROVEN`).
