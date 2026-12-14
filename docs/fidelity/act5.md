@@ -4,9 +4,15 @@
 
 ## State
 
-Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
+Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-14, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
 
 ## Updates
+
+### 2026-12-14
+
+- **F8 Overseer / F5 Frenzied Ice Spawn (`OverseerWhip` `srvdofunc 131`):** fixed upstream in PR #1082 (`a7bb09422`, merged 2026-12-14) for `mon_bin[0x1c5]` base check, `NextInClass` tier walk by `trans_lvl` (`FUN_006510c0`, `FUN_0054da60`), `ai_toggle(15)` + `special == 15` (`SuicideMinion`, `FUN_005e1d30`) dispatch, `sumumod`, non-fallback on morph, and `summode` `std::string_view` lifetime (`216` oracle cases). `F5` and `F8` stay `UNTESTED` (`UNPROVEN`).
+- **F2 Siege Beast / F9 Imp / F21 Barricade Tower (`ImpTeleport` `srvdofunc 129`):** fixed upstream in PR #1085 (`16af76d7d`, merged 2026-12-14) for `mon_bin` `BaseId` lookups (`0x1ec`, `0x1b3`, `0x1b9`), `aurastate` and alive/`!DT`/`!DD` mount gates, `life_fine() >> 8` `< 10%` dismount death check (`FUN_00621f20`), orphaned `riding` dismount across level seams, and `0x1c09` fallback (`205` oracle cases). `F2`, `F9`, and `F21` stay `UNTESTED` (`UNPROVEN`).
+- **F19 / F20 Teleportation MonUMod 26 (`teleport_mod`):** fixed upstream in PR #1087 (`a34381936`, merged 2026-12-14) for `mon_bin` `BaseId` lookups (`0xa`, `0x159`, `0x22d`), `life_fine() >> 8` `< 30%` threshold (`FUN_00621f20`), `is_town` check, and `level << 8` `heal_fine` clamp (`199` oracle cases). `F19` and `F20` stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13
 
@@ -14,9 +20,6 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-13, see Up
 
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Minion Spawner / Evil Hut (`FUN_005fd350`, `objgroups.cpp` `ObjectRooms::fits`): verifying `game_data.mon_bin[0x210]` (`528`) nest laying-spot clearance `(2, 4)` with mask `0x3c01` against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Act 5 Barbarians (`FUN_0063ee90`, `Monster::target().hireling` & `Monster::crush_divisor()`): verifying `game_data.mon_bin` lookup for classes `0x230` (`act5hire1`) and `0x231` (`act5hire2`) against `Game.exe`.
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F19` / `F20` Teleportation MonUMod 26 (`FUN_005b11f0`, `FUN_00621f20`, `teleport_mod`): `mon_bin[0x22d]` (`baalhighpriest`) / `0xa` / `0x159` `BaseId`s, `life_fine() >> 8` `< 30%` gate, `is_town` check, and `level << 8` fine heal clamp fixed in upstream PR #1087 (open).
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F2` Siege Beast / `F9` Imp / `F21` Barricade Tower (`ImpTeleport` `srvdofunc 129`, `FUN_005d1ab0` / `FUN_005d18e0` / `FUN_005d19d0` / `FUN_00621f20`): mount/dismount `BaseId`s via `mon_bin`, `aurastate` / `mode` gates, whole-HP `< 10%` death check, and `0x1c09` fallback fixed in upstream PR #1085 (open).
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F8` Overseer / `F5` Frenzied Ice Spawn (`OverseerWhip` `FUN_005d1f70` -> `FUN_005d1e10`, `FUN_006510c0`, `FUN_0054da60`): suicide-minion `trans_lvl` / `next_in_class` tier selection, `ai_toggle(15)`, `sumumod`, and non-fallback on morph fixed in upstream PR #1082 (open).
 
 ### 2026-12-08
 
