@@ -16,7 +16,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-13, see Up
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Act 5 Barbarians (`FUN_0063ee90`, `Monster::target().hireling` & `Monster::crush_divisor()`): verifying `game_data.mon_bin` lookup for classes `0x230` (`act5hire1`) and `0x231` (`act5hire2`) against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F19` / `F20` Teleportation MonUMod 26 (`FUN_005b11f0`, `teleport_mod`): verifying `mon_bin[0x22d]` (`baalhighpriest`) melee gate, `< 30%` whole-HP gate, non-town check, and `level << 8` fine heal clamp against `Game.exe`.
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F2` Siege Beast / `F9` Imp / `F21` Barricade Tower (`ImpTeleport` `srvdofunc 129`, `FUN_005d1ab0` / `FUN_005d18e0` / `FUN_005d19d0` / `FUN_00621f20`): verifying mount/dismount `BaseId`s via `mon_bin`, whole-HP `< 10%` death check, and `0x1c09` fallback against `Game.exe`.
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F8` Overseer / `F5` Frenzied Ice Spawn (`OverseerWhip` `FUN_005d1f70` -> `FUN_005d1e10`, `FUN_006510c0`, `FUN_0054da60`): verifying suicide-minion `trans_lvl` / `next_in_class` tier selection, `ai_toggle(15)`, `sumumod`, and non-fallback on morph against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-13):** `F8` Overseer / `F5` Frenzied Ice Spawn (`OverseerWhip` `FUN_005d1f70` -> `FUN_005d1e10`, `FUN_006510c0`, `FUN_0054da60`): suicide-minion `trans_lvl` / `next_in_class` tier selection, `ai_toggle(15)`, `sumumod`, and non-fallback on morph fixed in upstream PR #1082 (open).
 
 ### 2026-12-08
 
