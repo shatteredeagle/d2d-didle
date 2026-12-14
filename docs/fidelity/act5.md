@@ -20,7 +20,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-14, see Up
 
 - **F21 Minion Spawner / Evil Hut (`nest_spot_free`):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `FUN_005fd350` `0x3c01` collision mask and bounds-checked `mon_bin[0x210]` lookup in `nest_spot_free` (`ai.cpp`). `F21` stays `UNTESTED` (`UNPROVEN`).
 
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Minion Spawner / Evil Hut (`FUN_005fd350`, `objgroups.cpp` `ObjectRooms::fits`): verifying `game_data.mon_bin[0x210]` (`528`) nest laying-spot clearance `(2, 4)` with mask `0x3c01` against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Minion Spawner / Evil Hut (`FUN_005fd350`, `objgroups.cpp` `ObjectRooms::fits`): bounds-checked `game_data.mon_bin` lookup for `{ 0xce, 0xe4, 0x14e, 0x210 }` (`529` on LoD vs `528`) with mask `0x3c01` (`98` `FUN_005b2a00` cases) fixed in upstream PR #1091 (open).
 - **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Act 5 Barbarians (`FUN_0063ee90`, `Monster::target().hireling` & `Monster::crush_divisor()`): `game_data.mon_bin` lookup for `{ 0x10f, 0x152, 0x167, 0x230, 0x231 }` (`Monster::is_hireling`) and `--crush` `mon_bin` translation fixed in upstream PR #1090 (open).
 
 ### 2026-12-08
