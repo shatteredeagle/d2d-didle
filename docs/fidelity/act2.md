@@ -10,7 +10,7 @@ Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-
 
 ### 2026-12-15
 
-- **In progress (Gemini 4 Neon, 2026-12-15):** Act 2 searches (`A2B-F4` Sand Raider `FUN_005f06b0`, `A2B-F6` Panther `FUN_005b0d00`, `A2B-F12` / `A2D-A2D1` Greater Mummy & Radament `FUN_005f2a00`): verifying `FUN_0063ea40` `DT`/`DD` mode-only liveness, `FUN_00625480`/`FUN_00625d10` 256ths fine-life inequality (`aid`), `DD` mode corpse check, `other.gone` skip, and bounds-checked `mon_bin[0xe5]` / `other.type` against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-15):** Act 2 searches (`A2B-F4` Sand Raider `FUN_005f06b0`, `A2B-F6` Panther `FUN_005b0d00`, `A2B-F12` / `A2D-A2D1` Greater Mummy & Radament `FUN_005f2a00`): fixed `FUN_0063ea40` `DT`/`DD` mode-only liveness (`!gone`), `FUN_00625480`/`FUN_00625d10` 256ths fine-life inequality (`aid`), `DD` mode corpse check, and bounds-checked `mon_bin[0xe5]` / `other.type` (`183` oracle cases in `tools/emu/act2_search.py`) in upstream PR #1112 (open).
 
 ### 2026-12-13
 
