@@ -10,7 +10,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-15, see Up
 
 ### 2026-12-15
 
-- **In progress (Gemini 4 Neon, 2026-12-15):** Shared `FUN_00621f20` monster/pet life percentage (`Monster::life_pct()`, affecting `F6`/`F7` Succubus `self_life_pct`, all monster AIs' `input.life_pct`, pet `foe.life_pct`, Shadow `shadow_nova` `FUN_005a2910`, and Shadow Master `master.life`): verifying whole-point `(life_fine() >> 8) * 100 / (max_life_fine() >> 8)` (`max_hp <= 0 -> 0`) against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-15):** Shared `FUN_00621f20` monster/pet life percentage (`Monster::life_pct()`, affecting `F6`/`F7` Succubus `self_life_pct`, all monster AIs' `input.life_pct`, pet `foe.life_pct`, Shadow `shadow_nova` `FUN_005a2910`, and Shadow Master `master.life`): switched 9 call sites to `(life_fine() >> 8) * 100 / (max_life_fine() >> 8)` (`max_hp <= 0 -> 0`, `184` oracle cases in `tools/emu/monster_life_pct.py`) in upstream PR #1113 (open).
 
 - **F21 Minion Spawner / Evil Hut (`ObjectRooms::fits`, `FUN_005fd350`):** fixed upstream in PR #1091 (`d19b608b1`, merged 2026-12-15) for bounds-checked `game_data.mon_bin` lookup of `{ 0xce, 0xe4, 0x14e, 0x210 }` (`529` on LoD vs `528`) with mask `0x3c01` (`98` `FUN_005b2a00` oracle cases). `F21` stays `UNTESTED` (`UNPROVEN`).
 - **F21 Act 5 Barbarians (`Monster::is_hireling` & `Monster::crush_divisor()`, `FUN_0063ee90`):** fixed upstream in PR #1090 (`d4194157f`, merged 2026-12-15) for bounds-checked `game_data.mon_bin` lookup of `{ 0x10f, 0x152, 0x167, 0x230, 0x231 }` and `--crush` `mon_bin` translation. `F21` stays `UNTESTED` (`UNPROVEN`).
