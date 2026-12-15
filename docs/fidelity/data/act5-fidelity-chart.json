@@ -774,7 +774,7 @@
           "tag": "S",
           "count": null,
           "unproven": true,
-          "note": "Cry Help, Overseer Whip (bloodlust on a minion), Healing Vortex, Smite: read upstream (monster-ai.md, do 128 / 131); the Cry Help overlay has its own d2d test; effects never compared with game.exe PR #1082 (a7bb09422, merged 2026-12-14) fixed OverseerWhip (FUN_005d1f70/FUN_005d1e10) mon_bin[0x1c5], NextInClass tier walk, special == 15 SuicideMinion dispatch, sumumod, and non-fallback (216 cases).",
+          "note": "Cry Help, Overseer Whip (bloodlust on a minion), Healing Vortex, Smite: read upstream (monster-ai.md, do 128 / 131); the Cry Help overlay has its own d2d test; effects never compared with game.exe PR #1082 (a7bb09422, merged 2026-12-14) fixed OverseerWhip (FUN_005d1f70/FUN_005d1e10) mon_bin[0x1c5], NextInClass tier walk, special == 15 SuicideMinion dispatch, sumumod, and non-fallback (216 cases). PR #1109 (5de9ee5b1, merged 2026-12-15) fixed FUN_005e26d0 minion_search mon_bin[0x1c5]/other.type bounds, DT/DD mode-only liveness, life_fine() >> 8 whole-point %, and Overseer ThinkUnit::kin Bestow aiming (194 cases).",
           "partial": true
         },
         "uniques_champions": {
@@ -1716,7 +1716,7 @@
           "tag": "U",
           "count": null,
           "unproven": true,
-          "note": "his teleport, Corpse Explosion, Bone Armor-like skills and the minion call never compared; the quest marker tries have an upstream oracle (S nihlathak_tries)"
+          "note": "his teleport, Corpse Explosion, Bone Armor-like skills and the minion call never compared; the quest marker tries have an upstream oracle (S nihlathak_tries). PR #1109 (5de9ee5b1, merged 2026-12-15) fixed FUN_005e26d0 minion_search mon_bin[0x1c5]/other.type bounds, DT/DD mode-only liveness, and life_fine() >> 8 whole-point % (194 cases)."
         },
         "uniques_champions": {
           "value": "UNTESTED",

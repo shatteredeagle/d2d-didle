@@ -495,7 +495,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "ZakarumHeal (do 96 as Bestow, ai.cpp:2814), MonTeleport (ai.cpp:2821), summons its zealot; the effects never compared ; PR #1012 (5ff63d564): Teleport usable gate (skill 0xb8) added, 227/227 cases PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py).",
+          "note": "ZakarumHeal (do 96 as Bestow, ai.cpp:2814), MonTeleport (ai.cpp:2821), summons its zealot; the effects never compared ; PR #1012 (5ff63d564): Teleport usable gate (skill 0xb8) added, 227/227 cases PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py). PR #1110 (44485bd8d, merged 2026-12-15) fixed Act3Ai::heal_search (FUN_005f7240) DT/DD mode-only liveness, life_fine() >> 8 whole-point %, and mon_bin 0xeb/0xee + other.type bounds (181 cases in tools/emu/act3_heal_search.py).",
           "partial": true
         },
         "uniques_champions": {
@@ -3017,7 +3017,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "Hydra and ZakarumHeal skills (S1 mode); three of six spawn per game (U which); placement is a DS1 preset (U)",
+          "note": "Hydra and ZakarumHeal skills (S1 mode); three of six spawn per game (U which); placement is a DS1 preset (U). PR #1110 (44485bd8d, merged 2026-12-15) fixed Act3Ai::heal_search (FUN_005e0430) DT/DD mode-only liveness, life_fine() >> 8 whole-point %, and mon_bin/other.type bounds (181 cases in tools/emu/act3_heal_search.py).",
           "partial": true
         },
         "uniques_champions": {

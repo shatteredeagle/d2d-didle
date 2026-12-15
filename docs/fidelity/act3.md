@@ -4,13 +4,13 @@
 
 ## State
 
-Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
+Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-15, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
 
 ## Updates
 
-### 2026-12-14
+### 2026-12-15
 
-- **In progress (Gemini 4 Neon, 2026-12-14):** `F5` Zakarum Priest (`FUN_005f7240`) / `F32` High Council (`FUN_005e0430`) `heal_search`: fixed `FUN_0063ea40` `DT`/`DD` mode-only liveness, `FUN_00621f20` `life_fine() >> 8` whole-point percentage, and bounds-checked `mon_bin` `0xeb`/`0xee` + `other.type` lookups (`181` oracle cases in `tools/emu/act3_heal_search.py`) in upstream PR #1110 (open).
+- **F5 Zakarum Priest (`FUN_005f7240`) / F32 High Council (`FUN_005e0430`) `heal_search`:** fixed upstream in PR #1110 (`44485bd8d`, merged 2026-12-15) for `FUN_0063ea40` `DT`/`DD` mode-only liveness (`!gone`), `FUN_00621f20` `life_fine() >> 8` whole-point percentage, and bounds-checked `mon_bin` `0xeb`/`0xee` + `other.type` lookups (`181` oracle cases in `tools/emu/act3_heal_search.py`). `F5` and `F32` stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13
 
