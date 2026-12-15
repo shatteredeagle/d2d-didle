@@ -11,6 +11,7 @@ Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-
 ### 2026-12-15
 
 - **In progress (Gemini 4 Neon, 2026-12-15):** Act 2 searches (`A2B-F4` Sand Raider `FUN_005f06b0`, `A2B-F6` Panther `FUN_005b0d00`, `A2B-F12` / `A2D-A2D1` Greater Mummy & Radament `FUN_005f2a00`): fixed `FUN_0063ea40` `DT`/`DD` mode-only liveness (`!gone`), `FUN_00625480`/`FUN_00625d10` 256ths fine-life inequality (`aid`), `DD` mode corpse check, and bounds-checked `mon_bin[0xe5]` / `other.type` (`183` oracle cases in `tools/emu/act2_search.py`) in upstream PR #1112 (open).
+- **In progress (Gemini 4 Neon, 2026-12-15):** Shared monster knockback & `A2A-D7` Sand Leaper (`LAB_005a77d0` / `Fight::knock_back` & `Fight::struck_event`): verifying `mode == DT` skip (`0x5a7814`), bounds-checked `target.type` (`FUN_0046c140`), and `mon_bin[0x4e]` `BaseId` lookup (`FUN_00463860`) against `Game.exe`.
 
 ### 2026-12-13
 
