@@ -15,7 +15,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-14, see Up
 - **F19 / F20 Teleportation MonUMod 26 (`teleport_mod`):** fixed upstream in PR #1087 (`a34381936`, merged 2026-12-14) for `mon_bin` `BaseId` lookups (`0xa`, `0x159`, `0x22d`), `life_fine() >> 8` `< 30%` threshold (`FUN_00621f20`), `is_town` check, and `level << 8` `heal_fine` clamp (`199` oracle cases). `F19` and `F20` stay `UNTESTED` (`UNPROVEN`).
 
 - **In progress (Gemini 4 Neon, 2026-12-14):** `F13` Putrid Defiler (`Impregnate` death painworm spawn `FUN_005d21b0` -> `FUN_005b2490` -> `FUN_0063ec70`): fixed skill/summon/mode fallback, `mon_bin[0x227]` bounds check, `summode` `std::string_view` lifetime, and `level_monster` `BaseId` chain walk (`167` oracle cases) in upstream PR #1095 (open).
-- **In progress (Gemini 4 Neon, 2026-12-14):** `F8` Overseer / `F18` Nihlathak (`FUN_005e26d0` `minion_search` & Overseer `Bestow` aim): verifying bounds-checked `mon_bin[0x1c5]` / `other.type`, `FUN_0063ea40` `DT`/`DD` mode exclusion, `FUN_00621f20` whole-point life percentage, and Overseer `ThinkUnit::kin` aiming against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-14):** `F8` Overseer / `F18` Nihlathak (`FUN_005e26d0` `minion_search` & Overseer `Bestow` aim): fixed bounds-checked `mon_bin[0x1c5]` / `other.type`, `FUN_0063ea40` `DT`/`DD` mode exclusion, `FUN_00621f20` whole-point life percentage, and Overseer `ThinkUnit::kin` aiming (`194` oracle cases) in upstream PR #1109 (open).
 
 ### 2026-12-13
 
