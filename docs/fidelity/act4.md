@@ -8,6 +8,10 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 ## Updates
 
+### 2026-12-15
+
+- **In progress (Gemini 4 Neon, 2026-12-15):** `A4F4` Regurgitator (`FUN_005fa690`) & `A4F7` Oblivion Knight (`FUN_005fae40`) searches: verifying `MonStats2.soft` (`FUN_004638a0(cls, 0xc)`), `FUN_0063ea40` `DT`/`DD` mode-only checks (`!gone`), and bounds-checked `mon_bin[0x136]` / `other.type` lookups against `Game.exe`.
+
 ### 2026-12-13
 
 - **A4F2 Vile Mother (`nest_spot_free`):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `FUN_005fd350` collision masks (`0x3c01`) and bounds-checked `mon_bin` `BaseId` lookups (`0x12a`). `A4F2` stays `UNTESTED` (`UNPROVEN`).
