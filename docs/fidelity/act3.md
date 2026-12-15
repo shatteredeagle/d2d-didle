@@ -8,6 +8,10 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ## Updates
 
+### 2026-12-14
+
+- **In progress (Gemini 4 Neon, 2026-12-14):** `F5` Zakarum Priest (`FUN_005f7240`) / `F32` High Council (`FUN_005e0430`) `heal_search`: verifying `FUN_0063ea40` `DT`/`DD` mode exclusion, `FUN_00621f20` whole-point life percentage, and bounds-checked `mon_bin` `0xeb`/`0xee` lookups against `Game.exe`.
+
 ### 2026-12-13
 
 - **F5 Zakarum Priest (`ZakarumHeal`), F8 Horadrim Ancient (`Bestow`/`Resurrect2`), and F27 Giant Lamprey (`MagottDown`):** fixed upstream in PR #1079 (`fe70fb534`, merged 2026-12-13) for `256`ths fine-life `mul_div` heal math and `skill_unit` gating (`FUN_005cb300`, `FUN_005cc840`, `235` oracle cases in `tools/emu/monster_heals.py`), and in PR #1077 (`b4598267b`, merged 2026-12-13) for `FUN_005fd470`/`FUN_005ccb10` `0x3c01` `corpse_place` and `Resurrect2` cast-time checks (`494` oracle cases in `tools/emu/resurrect_place.py`). Rows stay `UNTESTED` (`UNPROVEN`) while remaining skill effects stay open.
