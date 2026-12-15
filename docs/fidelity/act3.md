@@ -10,7 +10,7 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ### 2026-12-14
 
-- **In progress (Gemini 4 Neon, 2026-12-14):** `F5` Zakarum Priest (`FUN_005f7240`) / `F32` High Council (`FUN_005e0430`) `heal_search`: verifying `FUN_0063ea40` `DT`/`DD` mode exclusion, `FUN_00621f20` whole-point life percentage, and bounds-checked `mon_bin` `0xeb`/`0xee` lookups against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-14):** `F5` Zakarum Priest (`FUN_005f7240`) / `F32` High Council (`FUN_005e0430`) `heal_search`: fixed `FUN_0063ea40` `DT`/`DD` mode-only liveness, `FUN_00621f20` `life_fine() >> 8` whole-point percentage, and bounds-checked `mon_bin` `0xeb`/`0xee` + `other.type` lookups (`181` oracle cases in `tools/emu/act3_heal_search.py`) in upstream PR #1110 (open).
 
 ### 2026-12-13
 
