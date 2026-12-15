@@ -10,7 +10,7 @@ Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-1
 
 ### 2026-12-15
 
-- **In progress (Gemini 4 Neon, 2026-12-15):** `A1-F2` Fallen Shaman (`FUN_005f1380` unique & `FUN_005dcda0` group) corpse search: verifying `align == 0` (`FUN_006259b0`), `DD` mode-only / `!gone` / self-exclusion checks, and bounds-checked `mon_bin` `0x13`/`0x3a` + `other.type` lookups against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-15):** `A1-F2` Fallen Shaman (`FUN_005f1380` unique & `FUN_005dcda0` group) corpse search verified against `Game.exe` (180 oracle cases in `tools/emu/act1_search.py`): `align == 0`, `DD` mode-only, `!gone`, self-exclusion, and bounds-checked `mon_bin` `0x13`/`0x3a` + `other.type` lookups in [upstream PR #1117](https://github.com/psi29a/d2decomped/pull/1117) (open).
 
 ### 2026-12-13
 
