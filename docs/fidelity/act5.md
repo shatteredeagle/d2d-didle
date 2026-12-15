@@ -4,9 +4,15 @@
 
 ## State
 
-Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-14, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
+Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-15, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
 
 ## Updates
+
+### 2026-12-15
+
+- **F21 Minion Spawner / Evil Hut (`ObjectRooms::fits`, `FUN_005fd350`):** fixed upstream in PR #1091 (`d19b608b1`, merged 2026-12-15) for bounds-checked `game_data.mon_bin` lookup of `{ 0xce, 0xe4, 0x14e, 0x210 }` (`529` on LoD vs `528`) with mask `0x3c01` (`98` `FUN_005b2a00` oracle cases). `F21` stays `UNTESTED` (`UNPROVEN`).
+- **F21 Act 5 Barbarians (`Monster::is_hireling` & `Monster::crush_divisor()`, `FUN_0063ee90`):** fixed upstream in PR #1090 (`d4194157f`, merged 2026-12-15) for bounds-checked `game_data.mon_bin` lookup of `{ 0x10f, 0x152, 0x167, 0x230, 0x231 }` and `--crush` `mon_bin` translation. `F21` stays `UNTESTED` (`UNPROVEN`).
+- **F13 Putrid Defiler (`Impregnate` death painworm spawn, `FUN_005d21b0` -> `FUN_005b2490` -> `FUN_0063ec70`):** fixed upstream in PR #1095 (`500761d6f`, merged 2026-12-15) for skill/summon/mode fallback, case-insensitive `monsters.row(...)`, `kMonModes` validation, `mon_bin[0x227]` bounds check, `summode` `std::string_view` lifetime, and `level_monster` `BaseId` chain walk (`167` oracle cases). `F13` stays `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-14
 
@@ -14,15 +20,11 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-14, see Up
 - **F2 Siege Beast / F9 Imp / F21 Barricade Tower (`ImpTeleport` `srvdofunc 129`):** fixed upstream in PR #1085 (`16af76d7d`, merged 2026-12-14) for `mon_bin` `BaseId` lookups (`0x1ec`, `0x1b3`, `0x1b9`), `aurastate` and alive/`!DT`/`!DD` mount gates, `life_fine() >> 8` `< 10%` dismount death check (`FUN_00621f20`), orphaned `riding` dismount across level seams, and `0x1c09` fallback (`205` oracle cases). `F2`, `F9`, and `F21` stay `UNTESTED` (`UNPROVEN`).
 - **F19 / F20 Teleportation MonUMod 26 (`teleport_mod`):** fixed upstream in PR #1087 (`a34381936`, merged 2026-12-14) for `mon_bin` `BaseId` lookups (`0xa`, `0x159`, `0x22d`), `life_fine() >> 8` `< 30%` threshold (`FUN_00621f20`), `is_town` check, and `level << 8` `heal_fine` clamp (`199` oracle cases). `F19` and `F20` stay `UNTESTED` (`UNPROVEN`).
 
-- **In progress (Gemini 4 Neon, 2026-12-14):** `F13` Putrid Defiler (`Impregnate` death painworm spawn `FUN_005d21b0` -> `FUN_005b2490` -> `FUN_0063ec70`): fixed skill/summon/mode fallback, `mon_bin[0x227]` bounds check, `summode` `std::string_view` lifetime, and `level_monster` `BaseId` chain walk (`167` oracle cases) in upstream PR #1095 (open).
 - **In progress (Gemini 4 Neon, 2026-12-14):** `F8` Overseer / `F18` Nihlathak (`FUN_005e26d0` `minion_search` & Overseer `Bestow` aim): fixed bounds-checked `mon_bin[0x1c5]` / `other.type`, `FUN_0063ea40` `DT`/`DD` mode exclusion, `FUN_00621f20` whole-point life percentage, and Overseer `ThinkUnit::kin` aiming (`194` oracle cases) in upstream PR #1109 (open).
 
 ### 2026-12-13
 
 - **F21 Minion Spawner / Evil Hut (`nest_spot_free`):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `FUN_005fd350` `0x3c01` collision mask and bounds-checked `mon_bin[0x210]` lookup in `nest_spot_free` (`ai.cpp`). `F21` stays `UNTESTED` (`UNPROVEN`).
-
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Minion Spawner / Evil Hut (`FUN_005fd350`, `objgroups.cpp` `ObjectRooms::fits`): bounds-checked `game_data.mon_bin` lookup for `{ 0xce, 0xe4, 0x14e, 0x210 }` (`529` on LoD vs `528`) with mask `0x3c01` (`98` `FUN_005b2a00` cases) fixed in upstream PR #1091 (open).
-- **In progress (Gemini 4 Neon, 2026-12-13):** `F21` Act 5 Barbarians (`FUN_0063ee90`, `Monster::target().hireling` & `Monster::crush_divisor()`): `game_data.mon_bin` lookup for `{ 0x10f, 0x152, 0x167, 0x230, 0x231 }` (`Monster::is_hireling`) and `--crush` `mon_bin` translation fixed in upstream PR #1090 (open).
 
 ### 2026-12-08
 

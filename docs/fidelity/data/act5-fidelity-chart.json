@@ -1251,7 +1251,7 @@
           "tag": "S",
           "count": null,
           "unproven": true,
-          "note": "Impregnate (do 133): find and order checked upstream (act5_search); state 0x6e and the painworm on its death never compared PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in PutridDefiler search (18/18 cases in tools/emu/ai_near_search.py).; PR #1010 (06ede8b25): impregnable() BaseId and bounds, war_cry_reach friends, leash near rooms"
+          "note": "Impregnate (do 133): find and order checked upstream (act5_search); state 0x6e and the painworm on its death never compared PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in PutridDefiler search (18/18 cases in tools/emu/ai_near_search.py).; PR #1010 (06ede8b25): impregnable() BaseId and bounds, war_cry_reach friends, leash near rooms. PR #1095 (500761d6f, merged 2026-12-15) fixed Impregnate death painworm spawn fallback, skill tracking, kMonModes validation, mon_bin[0x227] bounds, summode string_view lifetime, and level_monster BaseId chain (167 cases)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -2022,7 +2022,7 @@
           "tag": "V run",
           "count": 5,
           "unproven": true,
-          "note": "catapult launcher 5, spawner lay 9, minion detach / remove / retreat cases 0 differ (this run); the quest chain, the Baal Taunt effect (600 runs S) and the siege events never compared PR #1007 (merged 2026-12-07) fixed FUN_005e2b70 near-rooms and mon_bin bounds checks in MinionSpawner and FUN_005e1720 friends() in mount_search (21/21 cases in tools/emu/act5_search_filters.py). PR #1075 (841480c36, merged 2026-12-13) fixed nest_spot_free (FUN_005fd350) collision masks and bounds-checked mon_bin BaseId lookups. PR #1085 (16af76d7d, merged 2026-12-14) fixed ImpTeleport (FUN_005d1ab0) mon_bin BaseIds, aurastate/mode gates, whole-HP < 10% death check, orphaned dismount, and 0x1c09 fallback (205 cases).",
+          "note": "catapult launcher 5, spawner lay 9, minion detach / remove / retreat cases 0 differ (this run); the quest chain, the Baal Taunt effect (600 runs S) and the siege events never compared PR #1007 (merged 2026-12-07) fixed FUN_005e2b70 near-rooms and mon_bin bounds checks in MinionSpawner and FUN_005e1720 friends() in mount_search (21/21 cases in tools/emu/act5_search_filters.py). PR #1075 (841480c36, merged 2026-12-13) fixed nest_spot_free (FUN_005fd350) collision masks and bounds-checked mon_bin BaseId lookups. PR #1085 (16af76d7d, merged 2026-12-14) fixed ImpTeleport (FUN_005d1ab0) mon_bin BaseIds, aurastate/mode gates, whole-HP < 10% death check, orphaned dismount, and 0x1c09 fallback (205 cases). PR #1091 (d19b608b1, merged 2026-12-15) fixed ObjectRooms::fits bounds-checked mon_bin lookup for {0xce, 0xe4, 0x14e, 0x210} with mask 0x3c01 (98 cases). PR #1090 (d4194157f, merged 2026-12-15) fixed Monster::is_hireling and Monster::crush_divisor mon_bin resolution.",
           "partial": true
         },
         "uniques_champions": {
