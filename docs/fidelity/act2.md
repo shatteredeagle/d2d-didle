@@ -8,6 +8,10 @@ Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-
 
 ## Updates
 
+### 2026-12-15
+
+- **In progress (Gemini 4 Neon, 2026-12-15):** Act 2 searches (`A2B-F4` Sand Raider `FUN_005f06b0`, `A2B-F6` Panther `FUN_005b0d00`, `A2B-F12` / `A2D-A2D1` Greater Mummy & Radament `FUN_005f2a00`): verifying `FUN_0063ea40` `DT`/`DD` mode-only liveness, `FUN_00625480`/`FUN_00625d10` 256ths fine-life inequality (`aid`), `DD` mode corpse check, `other.gone` skip, and bounds-checked `mon_bin[0xe5]` / `other.type` against `Game.exe`.
+
 ### 2026-12-13
 
 - **A2A-D5 / A2B-F8 Sand Maggot (`MagottDown`) and A2B-F12 / A2D-A2D1 Greater Mummy / Radament (`Bestow`, D11):** fixed upstream in PR #1079 (`fe70fb534`, merged 2026-12-13) to compute `FUN_00483360` `mul_div` against current (`FUN_005cb300`) and max (`FUN_005cc840`) fine life in `256`ths capped at `max_life_fine()`, and check `skill_unit` before `seq_once` (`0x40`) or `caster.seed` (`235` oracle cases in `tools/emu/monster_heals.py`). Rows stay `UNTESTED` (`UNPROVEN`) while remaining maggot/raise outcomes stay open.
