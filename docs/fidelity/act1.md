@@ -8,6 +8,10 @@ Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-1
 
 ## Updates
 
+### 2026-12-15
+
+- **In progress (Gemini 4 Neon, 2026-12-15):** `A1-F2` Fallen Shaman (`FUN_005f1380` unique & `FUN_005dcda0` group) corpse search: verifying `align == 0` (`FUN_006259b0`), `DD` mode-only / `!gone` / self-exclusion checks, and bounds-checked `mon_bin` `0x13`/`0x3a` + `other.type` lookups against `Game.exe`.
+
 ### 2026-12-13
 
 - **A1-F6 Crows and nests (`special` nest clearance):** fixed upstream in PR #1075 (`841480c36`, merged 2026-12-13) for `nest_spot_free` (`FUN_005fd350`) `0x3c01` / `0x1c0` collision masks and bounds-checked `mon_bin` `BaseId` lookups. `A1-F6` stays `MATCH` (`proven`).
