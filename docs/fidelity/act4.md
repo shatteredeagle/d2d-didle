@@ -10,7 +10,7 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 ### 2026-12-15
 
-- **In progress (Gemini 4 Neon, 2026-12-15):** `A4F4` Regurgitator (`FUN_005fa690`) & `A4F7` Oblivion Knight (`FUN_005fae40`) searches: verifying `MonStats2.soft` (`FUN_004638a0(cls, 0xc)`), `FUN_0063ea40` `DT`/`DD` mode-only checks (`!gone`), and bounds-checked `mon_bin[0x136]` / `other.type` lookups against `Game.exe`.
+- **In progress (Gemini 4 Neon, 2026-12-15):** `A4F4` Regurgitator (`FUN_005fa690`) & `A4F7` Oblivion Knight (`FUN_005fae40`) searches verified against `Game.exe` (174 oracle cases in `tools/emu/act4_search.py`): `MonStats2.soft`, `DT`/`DD` mode-only liveness, `!gone`, and `mon_bin[0x136]` / `other.type` bounds in [upstream PR #1114](https://github.com/psi29a/d2decomped/pull/1114) (open).
 
 ### 2026-12-13
 
