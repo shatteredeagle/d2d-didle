@@ -8,6 +8,13 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ## Updates
 
+### 2026-12-20
+
+- **In progress (claimed):** Act 3 search/prep batch (`fix/act3-search-fidelity`):
+  - **F3 Flayer Shaman (`FUN_005f99a0` corpse search):** `mon_bin` `0x8d`/`0x18c` translation + bounds checks and `!gone && mode == "DD"` (replacing `usable_corpse()` which matched `gone` units and skipped `DD` with `hit_points > 0`).
+  - **F15 Water Watcher Tentacle (`FUN_005f8f80` / `FUN_0058f0d0` / `FUN_00552f60`):** `!head.gone` instead of `head.alive() || head.mode == "DD"` (fixing premature 100% tentacle death while head is in `DT` or `NU` with `hp == 0`).
+  - **F19 Gloam Will-o'-Wisp (`FUN_005f3960` / `FUN_0065a6b0` / `FUN_0065ac70`):** act-subtile coordinates (`level.world_x * 5`, `level.world_y * 5`) against `missile_rooms`, `!gone && mode != "DT" && mode != "DD"`, `mon_bin` `0x76` + bounds check, and `room_stamp` newest-first ordering.
+
 ### 2026-12-15
 
 - **F5 Zakarum Priest (`FUN_005f7240`) / F32 High Council (`FUN_005e0430`) `heal_search`:** fixed upstream in PR #1110 (`44485bd8d`, merged 2026-12-15) for `FUN_0063ea40` `DT`/`DD` mode-only liveness (`!gone`), `FUN_00621f20` `life_fine() >> 8` whole-point percentage, and bounds-checked `mon_bin` `0xeb`/`0xee` + `other.type` lookups (`181` oracle cases in `tools/emu/act3_heal_search.py`). `F5` and `F32` stay `UNTESTED` (`UNPROVEN`).
