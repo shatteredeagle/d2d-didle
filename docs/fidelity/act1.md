@@ -4,13 +4,13 @@
 
 ## State
 
-Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
+Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-20, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
 
 ## Updates
 
-### 2026-12-15
+### 2026-12-20
 
-- **In progress (Gemini 4 Neon, 2026-12-15):** `A1-F2` Fallen Shaman (`FUN_005f1380` unique & `FUN_005dcda0` group) corpse search verified against `Game.exe` (180 oracle cases in `tools/emu/act1_search.py`): `align == 0`, `DD` mode-only, `!gone`, self-exclusion, and bounds-checked `mon_bin` `0x13`/`0x3a` + `other.type` lookups in [upstream PR #1117](https://github.com/psi29a/d2decomped/pull/1117) (open).
+- **A1-F2 Fallen Shaman (`FUN_005f1380` unique & `FUN_005dcda0` group corpse search):** fixed upstream in PR #1117 (`1b78f04d6`, merged 2026-12-16) for `align == 0`, `DD` mode-only, `!gone`, self-exclusion, and bounds-checked `mon_bin` `0x13`/`0x3a` + `other.type` lookups (`180` oracle cases in `tools/emu/act1_search.py`). `A1-F2` stays `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13
 

@@ -4,13 +4,13 @@
 
 ## State
 
-Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
+Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-12-20, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
 
 ## Updates
 
-### 2026-12-15
+### 2026-12-20
 
-- **In progress (Gemini 4 Neon, 2026-12-15):** `A4F4` Regurgitator (`FUN_005fa690`) & `A4F7` Oblivion Knight (`FUN_005fae40`) searches verified against `Game.exe` (174 oracle cases in `tools/emu/act4_search.py`): `MonStats2.soft`, `DT`/`DD` mode-only liveness, `!gone`, and `mon_bin[0x136]` / `other.type` bounds in [upstream PR #1114](https://github.com/psi29a/d2decomped/pull/1114) (open).
+- **`A4F4` Regurgitator (`FUN_005fa690`) & `A4F7` Oblivion Knight (`FUN_005fae40`) searches:** fixed upstream in PR #1114 (`2a3770595`, merged 2026-12-16) for `MonStats2.soft`, `DT`/`DD` mode-only liveness, `!gone`, and `mon_bin[0x136]` / `other.type` bounds (`174` oracle cases in `tools/emu/act4_search.py`). Both stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13
 

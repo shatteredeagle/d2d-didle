@@ -4,14 +4,14 @@
 
 ## State
 
-Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-12-13, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
+Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-12-20, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
 
 ## Updates
 
-### 2026-12-15
+### 2026-12-20
 
-- **In progress (Gemini 4 Neon, 2026-12-15):** Act 2 searches (`A2B-F4` Sand Raider `FUN_005f06b0`, `A2B-F6` Panther `FUN_005b0d00`, `A2B-F12` / `A2D-A2D1` Greater Mummy & Radament `FUN_005f2a00`): fixed `FUN_0063ea40` `DT`/`DD` mode-only liveness (`!gone`), `FUN_00625480`/`FUN_00625d10` 256ths fine-life inequality (`aid`), `DD` mode corpse check, and bounds-checked `mon_bin[0xe5]` / `other.type` (`183` oracle cases in `tools/emu/act2_search.py`) in upstream PR #1112 (open).
-- **In progress (Gemini 4 Neon, 2026-12-15):** Shared monster knockback & `A2A-D7` Sand Leaper (`LAB_005a77d0` / `Fight::knock_back` & `Fight::struck_event`): verified `mode == DT` skip (`0x5a7814`), bounds-checked `target.type` (`FUN_0046c140`), `mon_bin[0x4e]` `BaseId` lookup (`FUN_00463860`), and `level == nullptr` guard (`160` oracle cases in `tools/emu/monster_knockback.py`) in [upstream PR #1118](https://github.com/psi29a/d2decomped/pull/1118) (open).
+- **Act 2 AI searches (`A2B-F4` Sand Raider `FUN_005f06b0`, `A2B-F6` Panther `FUN_005b0d00`, `A2B-F12` / `A2D-A2D1` Greater Mummy & Radament `FUN_005f2a00`):** fixed upstream in PR #1112 (`83a071d96`, merged 2026-12-16) for `FUN_0063ea40` `DT`/`DD` mode-only liveness (`!gone`), `FUN_00625480`/`FUN_00625d10` 256ths fine-life inequality (`aid`), `DD` mode corpse check, and bounds-checked `mon_bin[0xe5]` / `other.type` (`183` oracle cases in `tools/emu/act2_search.py`). `A2B-F6` stays `MATCH` (`proven`); `A2B-F4`, `A2B-F12`, and `A2D-A2D1` stay `UNTESTED` (`UNPROVEN`).
+- **Shared monster knockback & `A2A-D7` Sand Leaper (`LAB_005a77d0` / `Fight::knock_back` & `Fight::struck_event`):** fixed upstream in PR #1118 (`5b1dd2603`, merged 2026-12-16) for `mode == DT` skip (`0x5a7814`), bounds-checked `target.type` (`FUN_0046c140`), `mon_bin[0x4e]` `BaseId` lookup (`FUN_00463860`), and `level == nullptr` guard (`160` oracle cases in `tools/emu/monster_knockback.py`). `A2A-D7` stays `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13
 

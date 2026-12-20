@@ -651,7 +651,7 @@
           "tag": "V run",
           "count": null,
           "unproven": true,
-          "note": "landing wait FUN_005da120 V run (leap_land_wait.py, upstream, S); leap start spot FUN_005d9d50, leaper knockback 10 vs 5 and the 15-frame think instead of GH (FUN_005a8520) V read only; PR #1012 (5ff63d564): Leap checks exact unshifted 2*target-self landing, 0x3c01 spot and 0xc01 line (FUN_005fd470 srvdofunc 77/78), 227/227 cases"
+          "note": "landing wait FUN_005da120 V run (leap_land_wait.py, upstream, S); leap start spot FUN_005d9d50, leaper knockback 10 vs 5 and the 15-frame think instead of GH (FUN_005a8520) V read only; PR #1012 (5ff63d564): Leap checks exact unshifted 2*target-self landing, 0x3c01 spot and 0xc01 line (FUN_005fd470 srvdofunc 77/78), 227/227 cases. PR #1118 (5b1dd2603, merged 2026-12-16) fixed LAB_005a77d0 / Fight::knock_back DT skip, target.type bounds, mon_bin[0x4e] BaseId lookup, and level guard (160 cases in tools/emu/monster_knockback.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -1904,7 +1904,7 @@
           "tag": "V read",
           "count": 0,
           "unproven": true,
-          "note": "Fire Hit (srvstfunc 42, FUN_005cae40): the hit is its S1 damage; ported with addresses, never run; overlay and state 0x5a / 0x5b timing in the think V run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py)."
+          "note": "Fire Hit (srvstfunc 42, FUN_005cae40): the hit is its S1 damage; ported with addresses, never run; overlay and state 0x5a / 0x5b timing in the think V run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1112 (83a071d96, merged 2026-12-16) fixed FUN_0063ea40 DT/DD mode-only liveness, 256ths aid fine-life inequality, and mon_bin/other.type bounds (183 cases in tools/emu/act2_search.py)."
         },
         "uniques_champions": {
           "value": "MATCH",
@@ -2122,7 +2122,7 @@
           "tag": "V run",
           "count": 1500,
           "unproven": false,
-          "note": "run pace 75 in the think; kin search is the feed (U, L12) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py)."
+          "note": "run pace 75 in the think; kin search is the feed (U, L12) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1112 (83a071d96, merged 2026-12-16) fixed FUN_0063ea40 DT/DD mode-only liveness and other.type bounds (183 cases in tools/emu/act2_search.py)."
         },
         "uniques_champions": {
           "value": "MATCH",
@@ -2788,7 +2788,7 @@
           "tag": "V read",
           "count": 0,
           "unproven": true,
-          "note": "Resurrect2 corpse pick (low undead, within aip5, Radament aip5 + 10) and place test FUN_005fd470 mask 0x3c01 read two ways; raised unit full life, flags 0x4020000; Bestow heal; none run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py). PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py)."
+          "note": "Resurrect2 corpse pick (low undead, within aip5, Radament aip5 + 10) and place test FUN_005fd470 mask 0x3c01 read two ways; raised unit full life, flags 0x4020000; Bestow heal; none run PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py). PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py). PR #1112 (83a071d96, merged 2026-12-16) fixed FUN_0063ea40 DT/DD mode-only liveness, DD mode corpse check, and mon_bin[0xe5]/other.type bounds (183 cases in tools/emu/act2_search.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -4645,7 +4645,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "raise (Resurrect2), Bestow, death kill-around and missile 347: read on both sides, game side V run by boss_deaths.py WANT lines, d2d S tests; raise outcome and search not compared (D9, D11) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py). PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py).",
+          "note": "raise (Resurrect2), Bestow, death kill-around and missile 347: read on both sides, game side V run by boss_deaths.py WANT lines, d2d S tests; raise outcome and search not compared (D9, D11) PR #997 (merged 2026-12-07) matched FUN_005b0d00 / FUN_005f06b0 / FUN_005f2a00 search filters (16/16 cases in tools/emu/act2_search.py). PR #1077 (b4598267b, merged 2026-12-13) enforced 0x3c01 corpse_place live Crowd check (FUN_005fd470) and Resurrect/Resurrect2 seq_once + cast-time check (FUN_005ccb10, 494 cases in tools/emu/resurrect_place.py). PR #1079 (fe70fb534, merged 2026-12-13) fixed MagottDown (FUN_005cb300) and Bestow/ZakarumHeal (FUN_005cc840) 256ths mul_div heal math and pre-seed skill_unit gate (235 cases in tools/emu/monster_heals.py). PR #1112 (83a071d96, merged 2026-12-16) fixed FUN_0063ea40 DT/DD mode-only liveness, DD mode corpse check, and mon_bin[0xe5]/other.type bounds (183 cases in tools/emu/act2_search.py).",
           "partial": true
         },
         "uniques_champions": {

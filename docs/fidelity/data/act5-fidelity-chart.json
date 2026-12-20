@@ -586,7 +586,7 @@
           "tag": "U",
           "count": null,
           "unproven": true,
-          "note": "Defense Curse and Blood Mana (skills 1 to 3) as put on the hero never compared"
+          "note": "Defense Curse and Blood Mana (skills 1 to 3) as put on the hero never compared. PR #1113 (7de94088f, merged 2026-12-16) fixed FUN_00621f20 Monster::life_pct() whole-point life percentage for self_life_pct (184 cases in tools/emu/monster_life_pct.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -679,7 +679,7 @@
           "tag": "U",
           "count": null,
           "unproven": true,
-          "note": "Amplify Damage, Weaken, Defense Curse, Blood Mana put on the hero never compared"
+          "note": "Amplify Damage, Weaken, Defense Curse, Blood Mana put on the hero never compared. PR #1113 (7de94088f, merged 2026-12-16) fixed FUN_00621f20 Monster::life_pct() whole-point life percentage for self_life_pct (184 cases in tools/emu/monster_life_pct.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
