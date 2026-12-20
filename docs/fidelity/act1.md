@@ -10,7 +10,7 @@ Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-1
 
 ### 2026-12-20
 
-- **Claimed (in progress):** shared second-target / pet search batch (`components/game/ai/search.cpp`, `components/game/fight/pets.cpp`, affecting all acts):
+- **Open PR #1192 (`fix/second-target-fidelity`, opened 2026-12-20):** shared second-target / pet search batch (`components/game/ai/search.cpp`, `components/game/fight/pets.cpp`, affecting all acts):
   - `second_target` (`FUN_005ddc30` / `FUN_005dce60` / `FUN_005dcbd0` / `FUN_005dc970` / `FUN_005541b0` / `FUN_00451f30` / `FUN_005dc920`): `rules::room_order` (`room_stamp` desc) and mode-only liveness + attackable flag `0x04`.
   - `Fight::pet_second_foe` (`FUN_005ddc30` mode 6): searcher mode-only liveness, `rules::room_order` (monsters + hostile players interleaved by `room_stamp`), bounds-checked `other.type`, and mode-only liveness + attackable flag `0x04`.
   - `Fight::pet_nears` (`FUN_005dd0b0` mode 5 / `FUN_005dcf70` / `FUN_005dca70`): searcher mode-only liveness, bounds-checked `other.type`, and mode-only liveness + attackable flag `0x04`.
