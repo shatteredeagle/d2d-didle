@@ -10,7 +10,7 @@ Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-1
 
 ### 2026-12-20
 
-- **In progress (claimed, `fix/monster-units-fidelity`):** shared `Monster` helpers (`components/game/ai/units.hpp`, affecting all acts):
+- **Open PR #1191 (`fix/monster-units-fidelity`, opened 2026-12-20):** shared `Monster` helpers (`components/game/ai/units.hpp`, affecting all acts):
   - `Monster::usable_corpse()` (`FUN_00645680` / `FUN_0063a770`): `!gone && mode == "DD" && !corpse_used && !shatter` (fixing `!alive()` matching `gone` corpses and rejecting `DD` corpses with `hit_points > 0`).
   - `Monster::block_chance()` (`FUN_00622720`): bounds-checked `type` and clamped `difficulty` (`std::clamp(difficulty, 0, 2)`).
   - `Monster::crush_divisor()` (`FUN_005bffc0` / `FUN_0063e9f0`): bounds-checked `type` before reading `boss_column` (`OOB -> false`).
