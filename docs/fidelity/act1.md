@@ -10,6 +10,10 @@ Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-1
 
 ### 2026-12-20
 
+- **In progress (claimed, `fix/monster-units-fidelity`):** shared `Monster` helpers (`components/game/ai/units.hpp`, affecting all acts):
+  - `Monster::usable_corpse()` (`FUN_00645680` / `FUN_0063a770`): `!gone && mode == "DD" && !corpse_used && !shatter` (fixing `!alive()` matching `gone` corpses and rejecting `DD` corpses with `hit_points > 0`).
+  - `Monster::block_chance()` (`FUN_00622720`): bounds-checked `type` and clamped `difficulty` (`std::clamp(difficulty, 0, 2)`).
+  - `Monster::crush_divisor()` (`FUN_005bffc0` / `FUN_0063e9f0`): bounds-checked `type` before reading `boss_column` (`OOB -> false`).
 - **A1-F2 Fallen Shaman (`FUN_005f1380` unique & `FUN_005dcda0` group corpse search):** fixed upstream in PR #1117 (`1b78f04d6`, merged 2026-12-16) for `align == 0`, `DD` mode-only, `!gone`, self-exclusion, and bounds-checked `mon_bin` `0x13`/`0x3a` + `other.type` lookups (`180` oracle cases in `tools/emu/act1_search.py`). `A1-F2` stays `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13
