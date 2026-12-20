@@ -10,6 +10,7 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 ### 2026-12-20
 
+- **In progress (claimed, `fix/ai-liveness-bounds`):** `A4F2` Vile Mother (`FUN_005fa010` -> `FUN_005dce10` -> `FUN_005541b0` mode-only liveness) and `A4B2` Diablo Bone Prison (`Act4Ai::chooser` `mon_bin[0x154..0x157]` translation + `mon_npc` bounds check).
 - **`A4F4` Regurgitator (`FUN_005fa690`) & `A4F7` Oblivion Knight (`FUN_005fae40`) searches:** fixed upstream in PR #1114 (`2a3770595`, merged 2026-12-16) for `MonStats2.soft`, `DT`/`DD` mode-only liveness, `!gone`, and `mon_bin[0x136]` / `other.type` bounds (`174` oracle cases in `tools/emu/act4_search.py`). Both stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13
