@@ -10,6 +10,7 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ### 2026-12-22
 
+- **PR #1212 open (in review):** Shared player melee reach / target moving bonus (`components/game/fight/tick.cpp`, `FUN_00622c40` / `FUN_00622dc0` / `FUN_00463860` / `FUN_00463900`, affecting `F9` Hell Buzzard / Winged Nightmare and `F15` Water Watcher): bounds-checked `monster.type` / `actor->attack_mon` and `mon_bin` `0x102`/`0x105`/`0x6e` `BaseId` resolution, `WL`/`RN` moving reach, and `d2d::rules::melee_reach` in `in_reach()` (`36` oracle cases in `tools/emu/player_melee_reach.py`).
 - **Act 3 AI rules and search-type batch (`components/game/ai/act3.cpp`, `30` oracle cases in `tools/emu/act3_ai_rules.py`):** fixed upstream in PR #1207 (`e979e43c4`, merged 2026-12-22):
   - **Hydra (`MonAI[86]`, `FUN_005e9e60`):** adds `.thinks_alone = true` (`search_type = 2`), so Mephisto's Hydra expires (`ai_state < frame`) and idles `10` frames when untargeted.
   - **F2 Flayer dart (`FetishBlowgun`, `MonAI[96]`, `FUN_005e1250`):** adds `Act3Ai::fetish_blowgun()` for AI command `14` (`0xe`) non-`gone` corpse tracking (matching `Act1Ai::fetish()`).
