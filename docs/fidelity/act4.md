@@ -10,6 +10,7 @@ Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-1
 
 ### 2026-12-21
 
+- **PR #1202 open (in review):** `A4B2` Diablo (`FUN_005e8f20` / `FUN_005e8530`) and Act 5 Baal / BaalClone (`FUN_005fbdd0` / `FUN_005fbb00`) target chooser batch (`components/game/ai/act4.cpp`): `eval_chooser()` called in `chooser()` (surviving `ai.cpp:1686`'s reset), `MonStats.threat > 1` / valid class gate for pets and monsters (`players_looked` still counts them), Baal/BaalClone `point = nullptr`, per-player `< 0x3fc` (hireling follows owner), mode-only monster liveness, neutral fallback `top_score`, and `target_player = !pet && !monster` (`41` oracle cases in `tools/emu/diablo_baal_chooser.py`).
 - **`A4F2` Vile Mother & `A4B2` Diablo Bone Prison dry run:** fixed upstream in PR #1190 (`632b5c321`, merged 2026-12-21; `20` oracle cases in `tools/emu/ai_liveness_misc.py`) for `FUN_005fa010` -> `FUN_005dce10` -> `FUN_005541b0` mode-only liveness and `Act4Ai::chooser` `mon_bin[0x154..0x157]` translation + `mon_npc` bounds check. Both stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-20

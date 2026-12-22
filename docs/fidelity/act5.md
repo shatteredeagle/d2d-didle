@@ -10,6 +10,7 @@ Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-21, see Up
 
 ### 2026-12-21
 
+- **PR #1202 open (in review):** `F19` Baal / BaalClone (`FUN_005fbdd0` / `FUN_005fbb00` / `FUN_005fcfe0` / `FUN_005fd210`, shared `components/game/ai/act4.cpp`): `eval_chooser()` survives `ai.cpp:1686`'s reset, `MonStats.threat > 1` / valid class gate, `point = nullptr` (no `+100` bonus), per-player `< 0x3fc`, mode-only monster liveness, neutral fallback `top_score`, and `target_player = !pet && !monster` (`41` oracle cases in `tools/emu/diablo_baal_chooser.py`).
 - **`F19` Baal Vile Effigy / Tentacle (`ThinkCtx::baal_rider`):** fixed upstream in PR #1190 (`632b5c321`, merged 2026-12-21; `20` oracle cases in `tools/emu/ai_liveness_misc.py`) for `FUN_005ef820` -> `FUN_00552fd0` -> `FUN_005541b0` mode-only liveness + `other.type` bounds check. `F19` stays `UNTESTED` (`UNPROVEN`).
 - **Act 5 search/liveness batch (`components/game/ai/act5.cpp`, `F2`, `F9`, `F18`, `F19`, `F21`):** fixed upstream in PR #1189 (`1aab93a2a`, merged 2026-12-21; `44` oracle cases in `tools/emu/act5_search_liveness.py`):
   - **F18 Nihlathak (`FUN_0056e390` -> `FUN_0056e370` -> `FUN_00645680`, `FUN_004638a0`, `FUN_0065aa40`):** `!gone && mode == "DD"` and bounds-checked `other.type` before reading `.corpse_sel`.
