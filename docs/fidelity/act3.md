@@ -10,6 +10,7 @@ Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-
 
 ### 2026-12-22
 
+- **PR #1213 open (in review):** Shared AI Charge swing (`A2` vs `A1`) and `in_melee` `BaseId` resolution (`components/game/ai.cpp`, `FUN_005cf6b0` / `FUN_00622c40` / `FUN_00463860` / `FUN_00463900`, affecting `F15` Water Watcher `in_melee` and `F28` Serpent Magus Charge `A2`): resolves `BaseId` `0x49`/`0xd3`/`0x102`/`0x105` via `mon_bin` with bounds checks on `monster.type` and `target.monster->type` (`19` oracle cases in `tools/emu/ai_charge_melee_baseid.py`).
 - **PR #1212 open (in review):** Shared player melee reach / target moving bonus (`components/game/fight/tick.cpp`, `FUN_00622c40` / `FUN_00622dc0` / `FUN_00463860` / `FUN_00463900`, affecting `F9` Hell Buzzard / Winged Nightmare and `F15` Water Watcher): bounds-checked `monster.type` / `actor->attack_mon` and `mon_bin` `0x102`/`0x105`/`0x6e` `BaseId` resolution, `WL`/`RN` moving reach, and `d2d::rules::melee_reach` in `in_reach()` (`36` oracle cases in `tools/emu/player_melee_reach.py`).
 - **Act 3 AI rules and search-type batch (`components/game/ai/act3.cpp`, `30` oracle cases in `tools/emu/act3_ai_rules.py`):** fixed upstream in PR #1207 (`e979e43c4`, merged 2026-12-22):
   - **Hydra (`MonAI[86]`, `FUN_005e9e60`):** adds `.thinks_alone = true` (`search_type = 2`), so Mephisto's Hydra expires (`ai_state < frame`) and idles `10` frames when untargeted.
