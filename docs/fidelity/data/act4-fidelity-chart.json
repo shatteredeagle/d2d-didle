@@ -207,7 +207,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "Nest (Skill1, do-func 91, d2d kNest FUN_005cbe00): the lay spot search FUN_005f9e30 (eight tries, FUN_005fd350), the young's class and count, d2d feeds them from game/ai/act4.cpp:2-8; Nest is never usable through the generic gate (FUN_005fd470 id 0xa7); outcome never run PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in VileMother young scan (18/18 cases in tools/emu/ai_near_search.py).; PR #1011 (bbd74710d): align==0 gate and near-order young count, 14/14 cases PR #1075 (841480c36, merged 2026-12-13) fixed nest_spot_free (FUN_005fd350) collision masks and bounds-checked mon_bin BaseId lookups."
+          "note": "Nest (Skill1, do-func 91, d2d kNest FUN_005cbe00): the lay spot search FUN_005f9e30 (eight tries, FUN_005fd350), the young's class and count, d2d feeds them from game/ai/act4.cpp:2-8; Nest is never usable through the generic gate (FUN_005fd470 id 0xa7); outcome never run PR #996 (merged 2026-12-07) fixed FUN_005dc380 near_distance in VileMother young scan (18/18 cases in tools/emu/ai_near_search.py).; PR #1011 (bbd74710d): align==0 gate and near-order young count, 14/14 cases PR #1075 (841480c36, merged 2026-12-13) fixed nest_spot_free (FUN_005fd350) collision masks and bounds-checked mon_bin BaseId lookups. PR #1190 (632b5c321, merged 2026-12-21) fixed VileMother young counter (FUN_005fa010 -> FUN_005dce10 -> FUN_005541b0) mode-only !gone && !DT && !DD liveness (20 cases in tools/emu/ai_liveness_misc.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -1581,7 +1581,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "weighted chooser over 17 acts (covmonai2 Q2) equal in the replay except D4 / D5; the skills' outcomes, Bone Prison fitting (FUN_005b34c0 dry run) and the seal / spawn event never run; DamageRegen 0, resists 33 fire / light / cold, 50 poison (D)"
+          "note": "weighted chooser over 17 acts (covmonai2 Q2) equal in the replay except D4 / D5; the skills' outcomes, Bone Prison fitting (FUN_005b34c0 dry run) and the seal / spawn event never run; DamageRegen 0, resists 33 fire / light / cold, 50 poison (D) PR #1190 (632b5c321, merged 2026-12-21) fixed Act4Ai::chooser Diablo Bone Prison mon_bin[0x154..0x157] translation and mon_npc bounds check."
         },
         "uniques_champions": {
           "value": "UNTESTED",

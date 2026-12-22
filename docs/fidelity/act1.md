@@ -4,20 +4,18 @@
 
 ## State
 
-Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-20, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
+Families audited: 23. Verdicts: DEVIATES 0, MATCH 18, UNTESTED 5 (updated 2026-12-21, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act1-fidelity-chart.json](data/act1-fidelity-chart.json).
 
 ## Updates
 
+### 2026-12-21
+
+- **Claimed (in progress):** Shadow Master near-room scan / worth-chasing batch (`components/game/fight/pets.cpp`, `FUN_005eb6d0` / `FUN_005eb650`, affecting all acts): mode-only liveness (`!gone && mode != "DT" && mode != "DD"`), attackable flag `0x04`, alignment (`!friends(2, align)` / `friends(2, align)`), `mon_bin` trap ID resolution (`0x19a..0x1a0` excl. `0x19e`), and bounds-checked `type`/`mon_is_npc`/`pet.target`.
+- **Shared second-target / pet search (`components/game/ai/search.cpp`, `components/game/fight/pets.cpp`, affecting all acts):** fixed upstream in PR #1192 (`3258fda6e`, merged 2026-12-21): `rules::room_order` (`room_stamp` desc, including mixed monster + hostile player interleaving in `pet_second_foe`), mode-only liveness + attackable flag `0x04`, searcher liveness gating in `pet_second_foe`/`pet_nears`, and bounds-checked `other.type` (`32` oracle cases in `tools/emu/second_target_search.py`).
+- **Shared `Monster` helpers (`components/game/ai/units.hpp`, affecting all acts):** fixed upstream in PR #1191 (`8e24d2a01`, merged 2026-12-21): `Monster::usable_corpse()` (`!gone && mode == "DD" && !corpse_used && !shatter`), bounds-safe `block_chance()`, `target()`, and `crush_divisor()`, and direct `#include <npc.hpp>` in `tests/game/test_countess_mist.cpp` (`20` oracle cases in `tools/emu/monster_units_helpers.py`).
+
 ### 2026-12-20
 
-- **Open PR #1192 (`fix/second-target-fidelity`, opened 2026-12-20):** shared second-target / pet search batch (`components/game/ai/search.cpp`, `components/game/fight/pets.cpp`, affecting all acts):
-  - `second_target` (`FUN_005ddc30` / `FUN_005dce60` / `FUN_005dcbd0` / `FUN_005dc970` / `FUN_005541b0` / `FUN_00451f30` / `FUN_005dc920`): `rules::room_order` (`room_stamp` desc) and mode-only liveness + attackable flag `0x04`.
-  - `Fight::pet_second_foe` (`FUN_005ddc30` mode 6): searcher mode-only liveness, `rules::room_order` (monsters + hostile players interleaved by `room_stamp`), bounds-checked `other.type`, and mode-only liveness + attackable flag `0x04`.
-  - `Fight::pet_nears` (`FUN_005dd0b0` mode 5 / `FUN_005dcf70` / `FUN_005dca70`): searcher mode-only liveness, bounds-checked `other.type`, and mode-only liveness + attackable flag `0x04`.
-- **Open PR #1191 (`fix/monster-units-fidelity`, opened 2026-12-20):** shared `Monster` helpers (`components/game/ai/units.hpp`, affecting all acts):
-  - `Monster::usable_corpse()` (`FUN_00645680` / `FUN_0063a770`): `!gone && mode == "DD" && !corpse_used && !shatter` (fixing `!alive()` matching `gone` corpses and rejecting `DD` corpses with `hit_points > 0`).
-  - `Monster::block_chance()` (`FUN_00622720`): bounds-checked `type` and clamped `difficulty` (`std::clamp(difficulty, 0, 2)`).
-  - `Monster::crush_divisor()` (`FUN_005bffc0` / `FUN_0063e9f0`): bounds-checked `type` before reading `boss_column` (`OOB -> false`).
 - **A1-F2 Fallen Shaman (`FUN_005f1380` unique & `FUN_005dcda0` group corpse search):** fixed upstream in PR #1117 (`1b78f04d6`, merged 2026-12-16) for `align == 0`, `DD` mode-only, `!gone`, self-exclusion, and bounds-checked `mon_bin` `0x13`/`0x3a` + `other.type` lookups (`180` oracle cases in `tools/emu/act1_search.py`). `A1-F2` stays `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13

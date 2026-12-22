@@ -4,16 +4,20 @@
 
 ## State
 
-Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-20, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
+Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-21, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
 
 ## Updates
 
+### 2026-12-21
+
+- **`F19` Baal Vile Effigy / Tentacle (`ThinkCtx::baal_rider`):** fixed upstream in PR #1190 (`632b5c321`, merged 2026-12-21; `20` oracle cases in `tools/emu/ai_liveness_misc.py`) for `FUN_005ef820` -> `FUN_00552fd0` -> `FUN_005541b0` mode-only liveness + `other.type` bounds check. `F19` stays `UNTESTED` (`UNPROVEN`).
+- **Act 5 search/liveness batch (`components/game/ai/act5.cpp`, `F2`, `F9`, `F18`, `F19`, `F21`):** fixed upstream in PR #1189 (`1aab93a2a`, merged 2026-12-21; `44` oracle cases in `tools/emu/act5_search_liveness.py`):
+  - **F18 Nihlathak (`FUN_0056e390` -> `FUN_0056e370` -> `FUN_00645680`, `FUN_004638a0`, `FUN_0065aa40`):** `!gone && mode == "DD"` and bounds-checked `other.type` before reading `.corpse_sel`.
+  - **F21 Minion Spawner (`FUN_005e2b70` -> `FUN_0063ea40`), F2 Siege Beast / F21 Barricade Tower (`FUN_005e1720`, `FUN_00552fd0`, `FUN_005541b0`), F9 Imp (`FUN_005e2ff0`, `FUN_005e2d80`, `FUN_00552f60`, `FUN_005541b0`), and F19 BaalThrone (`FUN_005dc870` -> `FUN_005541b0`):** mode-only `DT`/`DD` liveness, `!gone` bound/mount hash lookups, empty-`mon_bin` fallback, and bounds-checked `mon_bin[0x1ec + k]`/`types` access in `Act5Ai::imp()`.
+  - All five stay `UNTESTED` (`UNPROVEN`).
+
 ### 2026-12-20
 
-- **Open PR #1190 (`fix/ai-liveness-bounds`, opened 2026-12-20):** `F19` Baal Vile Effigy / Tentacle (`ThinkCtx::baal_rider`, `FUN_005ef820` -> `FUN_00552fd0` -> `FUN_005541b0` mode-only liveness + `other.type` bounds check).
-- **Open PR #1189 (`fix/act5-search-liveness-fidelity`, opened 2026-12-20):** Act 5 search/liveness batch (`components/game/ai/act5.cpp`):
-  - **F18 Nihlathak (`FUN_0056e390` -> `FUN_0056e370` -> `FUN_00645680`, `FUN_004638a0`, `FUN_0065aa40`):** `!gone && mode == "DD"` (replacing `usable_corpse()`) and bounds-checked `other.type` before reading `.corpse_sel`.
-  - **F21 Minion Spawner (`FUN_005e2b70` -> `FUN_0063ea40`), F2 Siege Beast / F21 Barricade Tower (`FUN_005e1720`, `FUN_00552fd0`, `FUN_005541b0`), F9 Imp (`FUN_005e2ff0`, `FUN_005e2d80`, `FUN_00552f60`, `FUN_005541b0`), and F19 BaalThrone (`FUN_005dc870` -> `FUN_005541b0`):** mode-only `DT`/`DD` liveness (`!gone && mode != "DT" && mode != "DD"`), `!gone` bound/mount hash lookups, empty-`mon_bin` fallback, and bounds-checked `mon_bin[0x1ec + k]`/`types` access in `Act5Ai::imp()`.
 - **Shared `FUN_00621f20` monster/pet life percentage (`Monster::life_pct()`, affecting `F6`/`F7` Succubus `self_life_pct` and 9 call sites):** fixed upstream in PR #1113 (`7de94088f`, merged 2026-12-16) to compute `(life_fine() >> 8) * 100 / (max_life_fine() >> 8)` (`max_hp <= 0 -> 0`, `184` oracle cases in `tools/emu/monster_life_pct.py`). `F6` and `F7` stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-15

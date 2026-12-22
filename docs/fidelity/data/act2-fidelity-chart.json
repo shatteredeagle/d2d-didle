@@ -291,7 +291,7 @@
           "tag": "V run",
           "count": 3000,
           "unproven": false,
-          "note": "FoulCrowNest ends gone via FUN_005ddfc0(0,0,0) in PR #986 (ff94232f0); 0 of 3,000 differ; PR #1011 (bbd74710d): Vulture weak-life 256ths threshold and near-room reach, 14/14 cases"
+          "note": "FoulCrowNest ends gone via FUN_005ddfc0(0,0,0) in PR #986 (ff94232f0); 0 of 3,000 differ; PR #1011 (bbd74710d): Vulture weak-life 256ths threshold and near-room reach, 14/14 cases PR #1190 (632b5c321, merged 2026-12-21) fixed Act2Ai::vulture (FUN_005f30f0 -> FUN_0063ea40) mode-only !gone && !DT && !DD liveness (20 cases in tools/emu/ai_liveness_misc.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",

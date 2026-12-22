@@ -4,16 +4,17 @@
 
 ## State
 
-Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-15, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
+Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-21, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
 
 ## Updates
 
-### 2026-12-20
+### 2026-12-21
 
-- **Open PR #1188 (`fix/act3-search-fidelity`, opened 2026-12-20):** Act 3 search/prep batch:
-  - **F3 Flayer Shaman (`FUN_005f99a0` corpse search):** `mon_bin` `0x8d`/`0x18c` translation + bounds checks and `!gone && mode == "DD"` (replacing `usable_corpse()` which matched `gone` units and skipped `DD` with `hit_points > 0`).
-  - **F15 Water Watcher Tentacle (`FUN_005f8f80` / `FUN_0058f0d0` / `FUN_00552f60`):** `!head.gone` instead of `head.alive() || head.mode == "DD"` (fixing premature 100% tentacle death while head is in `DT` or `NU` with `hp == 0`).
-  - **F19 Gloam Will-o'-Wisp (`FUN_005f3960` / `FUN_0065a6b0` / `FUN_0065ac70`):** act-subtile coordinates (`level.world_x * 5`, `level.world_y * 5`) against `missile_rooms`, `!gone && mode != "DT" && mode != "DD"`, `mon_bin` `0x76` + bounds check, and `room_stamp` newest-first ordering.
+- **Act 3 search/prep batch (`F3`, `F15`, `F19`):** fixed upstream in PR #1188 (`654c3b817`, merged 2026-12-21; `42` oracle cases in `tools/emu/act3_search.py`):
+  - **F3 Flayer Shaman (`FUN_005f99a0` corpse search):** `mon_bin` `0x8d`/`0x18c` translation + bounds checks and `!gone && mode == "DD"`.
+  - **F15 Water Watcher Tentacle (`FUN_005f8f80` / `FUN_0058f0d0` / `FUN_00552f60`):** `!head.gone` instead of `head.alive() || head.mode == "DD"`.
+  - **F19 Gloam Will-o'-Wisp (`FUN_005f3960` / `FUN_0065a6b0` / `FUN_0065ac70`):** act-subtile coordinates against `missile_rooms`, `!gone && mode != "DT" && mode != "DD"`, `mon_bin` `0x76` + bounds check, and `room_stamp` newest-first ordering.
+  - All three stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-15
 

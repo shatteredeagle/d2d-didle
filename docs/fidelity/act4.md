@@ -4,13 +4,16 @@
 
 ## State
 
-Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-12-20, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
+Families audited: 20. Verdicts: DEVIATES 0, MATCH 4, UNTESTED 16 (updated 2026-12-21, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act4-fidelity-chart.json](data/act4-fidelity-chart.json).
 
 ## Updates
 
+### 2026-12-21
+
+- **`A4F2` Vile Mother & `A4B2` Diablo Bone Prison dry run:** fixed upstream in PR #1190 (`632b5c321`, merged 2026-12-21; `20` oracle cases in `tools/emu/ai_liveness_misc.py`) for `FUN_005fa010` -> `FUN_005dce10` -> `FUN_005541b0` mode-only liveness and `Act4Ai::chooser` `mon_bin[0x154..0x157]` translation + `mon_npc` bounds check. Both stay `UNTESTED` (`UNPROVEN`).
+
 ### 2026-12-20
 
-- **Open PR #1190 (`fix/ai-liveness-bounds`, opened 2026-12-20):** `A4F2` Vile Mother (`FUN_005fa010` -> `FUN_005dce10` -> `FUN_005541b0` mode-only liveness) and `A4B2` Diablo Bone Prison (`Act4Ai::chooser` `mon_bin[0x154..0x157]` translation + `mon_npc` bounds check).
 - **`A4F4` Regurgitator (`FUN_005fa690`) & `A4F7` Oblivion Knight (`FUN_005fae40`) searches:** fixed upstream in PR #1114 (`2a3770595`, merged 2026-12-16) for `MonStats2.soft`, `DT`/`DD` mode-only liveness, `!gone`, and `mon_bin[0x136]` / `other.type` bounds (`174` oracle cases in `tools/emu/act4_search.py`). Both stay `UNTESTED` (`UNPROVEN`).
 
 ### 2026-12-13

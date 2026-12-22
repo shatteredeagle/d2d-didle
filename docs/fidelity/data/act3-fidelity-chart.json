@@ -306,7 +306,7 @@
           "tag": "V read",
           "count": null,
           "unproven": false,
-          "note": "FetishAura (Skill2, do 111 FUN_005ce670) is never cast in 1.14d: FUN_005f9a80's only FUN_005dead0 call (0x5f9b3a) casts Skill1 (+0x170 / +0x180), and nothing else calls FUN_005ce670; d2d casting none matches PR #999 (merged 2026-12-07) fixed FUN_005f99a0 align == 0 corpse filter in FetishShaman search (tools/emu/fetish_shaman_search.py).",
+          "note": "FetishAura (Skill2, do 111 FUN_005ce670) is never cast in 1.14d: FUN_005f9a80's only FUN_005dead0 call (0x5f9b3a) casts Skill1 (+0x170 / +0x180), and nothing else calls FUN_005ce670; d2d casting none matches PR #999 (merged 2026-12-07) fixed FUN_005f99a0 align == 0 corpse filter in FetishShaman search (tools/emu/fetish_shaman_search.py). PR #1188 (654c3b817, merged 2026-12-21) fixed FetishShaman corpse search (FUN_005f99a0) mon_bin 0x8d/0x18c bounds and !gone && mode == DD (42 cases in tools/emu/act3_search.py).",
           "partial": true
         },
         "uniques_champions": {
@@ -1434,7 +1434,7 @@
           "tag": "I",
           "count": null,
           "unproven": false,
-          "note": "stationary (Velocity 0); sits in the swamp levels"
+          "note": "stationary (Velocity 0); sits in the swamp levels PR #1188 (654c3b817, merged 2026-12-21) fixed Tentacle leader check (FUN_005f8f80 -> FUN_0058f0d0 -> FUN_00552f60) to use !head.gone (42 cases in tools/emu/act3_search.py)."
         },
         "uniques_champions": {
           "value": "UNTESTED",
@@ -1811,7 +1811,7 @@
           "tag": "V read",
           "count": null,
           "unproven": true,
-          "note": "dance of four or five wisps and the magic-find blessing: d2d effect `bless` (ai.cpp:1536); value never compared",
+          "note": "dance of four or five wisps and the magic-find blessing: d2d effect `bless` (ai.cpp:1536); value never compared PR #1188 (654c3b817, merged 2026-12-21) fixed WillOWisp room search (FUN_005f3960 / FUN_0065a6b0) act-subtile coords, mode-only liveness, mon_bin 0x76 bounds, and room_stamp order (42 cases in tools/emu/act3_search.py).",
           "partial": true
         },
         "uniques_champions": {
