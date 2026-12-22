@@ -4,13 +4,16 @@
 
 ## State
 
-Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-12-21, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
+Families audited: 62. Verdicts: DEVIATES 0, MATCH 23, UNTESTED 39 (updated 2026-12-22, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act2-fidelity-chart.json](data/act2-fidelity-chart.json).
 
 ## Updates
 
+### 2026-12-22
+
+- **Shared mercenary melee reach (`FUN_00622c40` / `FUN_005e5050`, `components/game/fight/merc.cpp`, affecting all acts):** fixed upstream in PR #1204 (`ecf1e0acb`, merged 2026-12-22): wired `d2d::rules::melee_reach(...)` with `0x804` sight check (bypassed at `apart <= 0`) and `< MeleeRng + 8` tentacle/watcher bonus (`BaseId` `0x102` / `0x105` via `mon_bin`), bounds-checked `actor->merc_target` / `merc->type` / `target.type`, and used mode-only liveness (`!gone && !DT && !DD`) on SQ hits, melee blows, and chase stops (`25` oracle cases in `tools/emu/merc_melee_reach.py`).
+
 ### 2026-12-21
 
-- **PR #1204 open (in review):** Shared mercenary melee reach (`FUN_00622c40` / `FUN_005e5050`, `components/game/fight/merc.cpp`, affecting all acts): wired `d2d::rules::melee_reach(...)` with `0x804` sight check (bypassed at `apart <= 0`) and `< MeleeRng + 8` tentacle/watcher bonus (`BaseId` `0x102` / `0x105` via `mon_bin`), bounds-checked `actor->merc_target` / `merc->type` / `target.type`, and used mode-only liveness (`!gone && !DT && !DD`) on SQ hits, melee blows, and chase stops (`25` oracle cases in `tools/emu/merc_melee_reach.py`).
 - **`A2A-D3` Vulture (`Act2Ai::vulture`, `FUN_005f30f0` -> `FUN_0063ea40`):** fixed upstream in PR #1190 (`632b5c321`, merged 2026-12-21) for mode-only `!gone && mode != "DT" && mode != "DD"` liveness (`20` oracle cases in `tools/emu/ai_liveness_misc.py`). `A2A-D3` stays `MATCH` (`proven`).
 
 ### 2026-12-20

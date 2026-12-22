@@ -4,14 +4,17 @@
 
 ## State
 
-Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-21, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
+Families audited: 21. Verdicts: MATCH 5, UNTESTED 16 (updated 2026-12-22, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act5-fidelity-chart.json](data/act5-fidelity-chart.json).
 
 ## Updates
 
+### 2026-12-22
+
+- **`F19` `BaalThrone` (`FUN_005ef320`) and `BaalToStairs` (`FUN_005ef620` / `FUN_005ef5e0`, `components/game/ai/act5.cpp`):** fixed upstream in PR #1203 (`4deeab182`, merged 2026-12-22): `frame < ai_state3` wait clamped to `idle(1)`, `Skill1 > 0` / null target / self `aurastate` / target `auratargetstate` checks without RNG roll, `SuperUnique` `61 + wave` missing/bad-class guard, `BaalToStairs` near-room search over object `563` using `unit_range` (`FUN_006416d0`) for both `<= 25` and `< aip1`, and `MonAI` search types (`Wussie` 2, `BaalThrone` 2, `BaalToStairs` 1; `34` oracle cases in `tools/emu/baal_throne_stairs.py`). `F19` stays `UNTESTED` (`UNPROVEN`).
+- **`F19` Baal / BaalClone (`FUN_005fbdd0` / `FUN_005fbb00` / `FUN_005fcfe0` / `FUN_005fd210`, shared `components/game/ai/act4.cpp`):** fixed upstream in PR #1202 (`fffbf9de1`, merged 2026-12-22): `eval_chooser()` survives `ai.cpp:1686`'s reset, `MonStats.threat > 1` / valid class gate, `point = nullptr` (no `+100` bonus), per-player `< 0x3fc`, mode-only monster liveness, neutral fallback `top_score`, and `target_player = !pet && !monster` (`41` oracle cases in `tools/emu/diablo_baal_chooser.py`). `F19` stays `UNTESTED` (`UNPROVEN`).
+
 ### 2026-12-21
 
-- **PR #1203 open (in review):** `F19` `BaalThrone` (`FUN_005ef320`) and `BaalToStairs` (`FUN_005ef620` / `FUN_005ef5e0`, `components/game/ai/act5.cpp`): `frame < ai_state3` wait clamped to `idle(1)`, `Skill1 > 0` / null target / self `aurastate` / target `auratargetstate` checks without RNG roll, `SuperUnique` `61 + wave` missing/bad-class guard, `BaalToStairs` near-room search over object `563` using `unit_range` (`FUN_006416d0`) for both `<= 25` and `< aip1`, and `MonAI` search types (`Wussie` 2, `BaalThrone` 2, `BaalToStairs` 1; `34` oracle cases in `tools/emu/baal_throne_stairs.py`).
-- **PR #1202 open (in review):** `F19` Baal / BaalClone (`FUN_005fbdd0` / `FUN_005fbb00` / `FUN_005fcfe0` / `FUN_005fd210`, shared `components/game/ai/act4.cpp`): `eval_chooser()` survives `ai.cpp:1686`'s reset, `MonStats.threat > 1` / valid class gate, `point = nullptr` (no `+100` bonus), per-player `< 0x3fc`, mode-only monster liveness, neutral fallback `top_score`, and `target_player = !pet && !monster` (`41` oracle cases in `tools/emu/diablo_baal_chooser.py`).
 - **`F19` Baal Vile Effigy / Tentacle (`ThinkCtx::baal_rider`):** fixed upstream in PR #1190 (`632b5c321`, merged 2026-12-21; `20` oracle cases in `tools/emu/ai_liveness_misc.py`) for `FUN_005ef820` -> `FUN_00552fd0` -> `FUN_005541b0` mode-only liveness + `other.type` bounds check. `F19` stays `UNTESTED` (`UNPROVEN`).
 - **Act 5 search/liveness batch (`components/game/ai/act5.cpp`, `F2`, `F9`, `F18`, `F19`, `F21`):** fixed upstream in PR #1189 (`1aab93a2a`, merged 2026-12-21; `44` oracle cases in `tools/emu/act5_search_liveness.py`):
   - **F18 Nihlathak (`FUN_0056e390` -> `FUN_0056e370` -> `FUN_00645680`, `FUN_004638a0`, `FUN_0065aa40`):** `!gone && mode == "DD"` and bounds-checked `other.type` before reading `.corpse_sel`.

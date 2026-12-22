@@ -4,13 +4,13 @@
 
 ## State
 
-Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-21, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
+Families audited: 34. Verdicts: DEVIATES 0, MATCH 10, UNTESTED 24 (updated 2026-12-22, see Updates). Families whose verdict is UNTESTED are UNPROVEN as a whole. Machine-readable chart: [data/act3-fidelity-chart.json](data/act3-fidelity-chart.json).
 
 ## Updates
 
 ### 2026-12-22
 
-- **PR #1207 open (in review):** Act 3 AI rules and search-type batch (`components/game/ai/act3.cpp`, `30` oracle cases in `tools/emu/act3_ai_rules.py`):
+- **Act 3 AI rules and search-type batch (`components/game/ai/act3.cpp`, `30` oracle cases in `tools/emu/act3_ai_rules.py`):** fixed upstream in PR #1207 (`e979e43c4`, merged 2026-12-22):
   - **Hydra (`MonAI[86]`, `FUN_005e9e60`):** adds `.thinks_alone = true` (`search_type = 2`), so Mephisto's Hydra expires (`ai_state < frame`) and idles `10` frames when untargeted.
   - **F2 Flayer dart (`FetishBlowgun`, `MonAI[96]`, `FUN_005e1250`):** adds `Act3Ai::fetish_blowgun()` for AI command `14` (`0xe`) non-`gone` corpse tracking (matching `Act1Ai::fetish()`).
   - **Dark Wanderer (`MonAI[91]`, `FUN_005ea130` / `FUN_005bd0d0`):** clears `ai_state3 = 0` on `0 -> 1`, clears stale `next_path_type` / `next_path_steps` on `ai_state == 1`, clears `next_path_steps` on `ai_state == 2` retries with path type `7`, and idles `40` frames for any `ai_state` outside `{0, 1, 2}`.

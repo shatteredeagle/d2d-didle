@@ -152,7 +152,7 @@
           "tag": "V run",
           "count": 3000,
           "unproven": false,
-          "note": "FetishBlowgun 0 of 3000 differ against the compared d2d build (this run, seed 20261206)"
+          "note": "FetishBlowgun 0 of 3000 differ against the compared d2d build (this run, seed 20261206) PR #1207 (e979e43c4, merged 2026-12-22) added Act3Ai::fetish_blowgun() (MonAI[96], FUN_005e1250) command 14 non-gone corpse tracking along with Hydra thinks_alone and DarkWanderer state fixes (30 cases in tools/emu/act3_ai_rules.py)."
         },
         "wake": {
           "value": "MATCH",
